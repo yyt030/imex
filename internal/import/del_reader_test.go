@@ -673,3 +673,40 @@ func TestDelReader_BindFixups(t *testing.T) {
 		t.Errorf("adapter saw %q, want the canonical date text", saw)
 	}
 }
+
+// TestDelReaderTypedBinaryNull pins the mssql-specific NULL form: a binary
+// column's NULL must reach the driver as a typed []byte(nil) so go-mssqldb
+// declares varbinary(max), not nvarchar(1). Non-binary NULLs and every reader
+// that leaves the flag off keep binding a bare nil.
+func TestDelReaderTypedBinaryNull(t *testing.T) {
+	mod := &config.DelModifier{CharDel: `"`, ColDel: ",", RowDel: "\n", Escape: `"`}
+	line := ",0xaa,\n" // col0 NULL (text), col1 binary payload, col2 NULL (binary)
+
+	d := NewDelReader(bufio.NewReader(strings.NewReader(line)), mod, false)
+	d.SetBinaryColumns([]bool{false, true, true})
+	d.SetTypedBinaryNull(true)
+	got, err := d.ReadRow()
+	if err != nil {
+		t.Fatalf("ReadRow: %v", err)
+	}
+	if got[0] != nil {
+		t.Errorf("text NULL = %#v, want bare nil", got[0])
+	}
+	if b, ok := got[1].([]byte); !ok || len(b) != 1 || b[0] != 0xaa {
+		t.Errorf("binary payload = %#v, want [0xaa]", got[1])
+	}
+	if b, ok := got[2].([]byte); !ok || b != nil {
+		t.Errorf("binary NULL = %#v (type %T), want typed []byte(nil)", got[2], got[2])
+	}
+
+	// Flag off: binary NULL is a bare nil (the other engines' behaviour).
+	plain := NewDelReader(bufio.NewReader(strings.NewReader(line)), mod, false)
+	plain.SetBinaryColumns([]bool{false, true, true})
+	row, err := plain.ReadRow()
+	if err != nil {
+		t.Fatalf("ReadRow plain: %v", err)
+	}
+	if row[2] != nil {
+		t.Errorf("binary NULL without flag = %#v, want bare nil", row[2])
+	}
+}

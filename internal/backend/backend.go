@@ -50,6 +50,11 @@ const (
 	// inherited from postgresBackend, and none of the PostgreSQL statements are
 	// rewritten to accommodate it (contract face ⑤ stays byte-identical for pg).
 	EngineGauss Engine = "gauss"
+	// EngineMSSQL is Microsoft SQL Server (and Azure SQL), reached through the
+	// official microsoft/go-mssqldb driver's pure-Go TDS implementation. This is
+	// a first-cut port: DEL/Parquet export, insert/replace import and `list` are
+	// supported; upsert and `show` are refused at the CLI (see refusals_sqlserver.go).
+	EngineMSSQL Engine = "mssql"
 )
 
 // engineOrder is the order --engine values are listed in help text and in the
@@ -58,7 +63,7 @@ const (
 // part of the error-text contract. gauss sits last: it was a hidden spike until
 // round 185 and appending it keeps the three released values in their original
 // positions, so a message that lists them reads in the order operators know.
-var engineOrder = []Engine{EngineMySQL, EnginePG, EngineDM, EngineGauss}
+var engineOrder = []Engine{EngineMySQL, EnginePG, EngineDM, EngineGauss, EngineMSSQL}
 
 // Engines returns the accepted --engine values in contract order.
 func Engines() []string {
@@ -87,6 +92,10 @@ func Parse(s string) (Engine, error) {
 		// itself is listed by Engines(); the aliases are accepted input, not
 		// additional help values.
 		return EngineGauss, nil
+	case EngineMSSQL, "sqlserver", "sqlsrv":
+		// "sqlserver" and "sqlsrv" are accepted aliases; only "mssql" is listed
+		// by Engines(), keeping the help/rejection text stable.
+		return EngineMSSQL, nil
 	default:
 		return "", errors.Errorf("invalid --engine %q: must be one of %s", s, strings.Join(Engines(), "/"))
 	}
@@ -315,6 +324,16 @@ type Backend interface {
 	// silently overriding what the operator asked for.
 	HexBlobMandatory() bool
 
+	// BinaryNullAsBytes reports whether a NULL in a binary target column must
+	// reach the driver as a typed []byte(nil) rather than a bare Go nil. The
+	// distinction matters on go-mssqldb: a bare nil is emitted as TDS typeNull,
+	// which sp_executesql declares as nvarchar(1) and SQL Server then refuses to
+	// insert into a varbinary/uniqueidentifier column ("Implicit conversion
+	// from nvarchar to varbinary"). A typed []byte(nil) is declared
+	// varbinary(max) and stores a genuine NULL. Every other engine answers
+	// false and keeps binding a bare nil, which its driver already accepts.
+	BinaryNullAsBytes() bool
+
 	// DefaultPort is the port the engine listens on when neither --port nor
 	// IMEX_PORT named one.
 	DefaultPort() int
@@ -432,6 +451,7 @@ var backends = map[Engine]Backend{
 	EnginePG:    postgresBackend{},
 	EngineDM:    damengBackend{},
 	EngineGauss: gaussBackend{},
+	EngineMSSQL: sqlserverBackend{},
 }
 
 // Get returns the backend for one engine. The returned value is a stateless

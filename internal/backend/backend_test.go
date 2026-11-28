@@ -53,8 +53,8 @@ func TestParseEngine(t *testing.T) {
 			t.Fatalf("Parse(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
-	if got := Engines(); len(got) != 4 || got[0] != "mysql" || got[1] != "pg" || got[2] != "dm" || got[3] != "gauss" {
-		t.Fatalf("Engines() = %v, want [mysql pg dm gauss]: the order is printed in help and in the rejection", got)
+	if got := Engines(); len(got) != 5 || got[0] != "mysql" || got[1] != "pg" || got[2] != "dm" || got[3] != "gauss" || got[4] != "mssql" {
+		t.Fatalf("Engines() = %v, want [mysql pg dm gauss mssql]: the order is printed in help and in the rejection", got)
 	}
 }
 

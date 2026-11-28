@@ -83,7 +83,7 @@ func TestEngineRefusalMatrix(t *testing.T) {
 			name: "export_unknown_engine",
 			sub:  "export",
 			args: append(append([]string{}, pgConnFlags...), "-o", "/tmp/x.del", "-q", "SELECT 1", "--engine", "oracle"),
-			want: `invalid --engine "oracle": must be one of mysql/pg/dm/gauss`,
+			want: `invalid --engine "oracle": must be one of mysql/pg/dm/gauss/mssql`,
 		},
 		{
 			name: "export_no_hex_blob",
@@ -107,7 +107,7 @@ func TestEngineRefusalMatrix(t *testing.T) {
 			name: "import_engine_typo",
 			sub:  "import",
 			args: append(append([]string{}, pgConnFlags...), "-i", "/tmp/x.del", "-t", "rt", "--engine", "postgres"),
-			want: `invalid --engine "postgres": must be one of mysql/pg/dm/gauss`,
+			want: `invalid --engine "postgres": must be one of mysql/pg/dm/gauss/mssql`,
 		},
 
 		// --engine dm. What the Dameng surface still refuses has to stop here
@@ -120,7 +120,7 @@ func TestEngineRefusalMatrix(t *testing.T) {
 			name: "dm_export_engine_dm8",
 			sub:  "export",
 			args: append(append([]string{}, dmConnFlags...), "-o", "/tmp/x.del", "-q", "SELECT 1", "--engine", "dm8"),
-			want: `invalid --engine "dm8": must be one of mysql/pg/dm/gauss`,
+			want: `invalid --engine "dm8": must be one of mysql/pg/dm/gauss/mssql`,
 		},
 		{
 			name: "dm_export_no_hex_blob",
@@ -727,7 +727,7 @@ func TestEngineFlagFace(t *testing.T) {
 		if f.DefValue != "" {
 			t.Errorf("%s --engine default = %q, want empty (required)", name, f.DefValue)
 		}
-		if f.Usage != "Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE" {
+		if f.Usage != "Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE" {
 			t.Errorf("%s --engine usage = %q", name, f.Usage)
 		}
 		if f.Shorthand != "E" {
@@ -963,7 +963,7 @@ func TestGaussAliasesResolve(t *testing.T) {
 // and in the invalid-value list, in the order backend.Engines() reports. A
 // released engine that is absent from help is a hidden engine by another name.
 func TestGaussIsListedInHelp(t *testing.T) {
-	want := "mysql, pg, dm, gauss"
+	want := "mysql, pg, dm, gauss, mssql"
 	if got := strings.Join(backend.Engines(), ", "); got != want {
 		t.Fatalf("Engines() = %q, want %q", got, want)
 	}

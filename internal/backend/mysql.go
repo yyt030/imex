@@ -284,6 +284,8 @@ func (mysqlBackend) DefaultPort() int { return 3306 }
 // --blob-encoding auto, and the dump carries the raw bytes.
 func (mysqlBackend) HexBlobMandatory() bool { return false }
 
+func (mysqlBackend) BinaryNullAsBytes() bool { return false }
+
 // CellFixups returns a nil rewriter for every column: the MySQL driver's text
 // protocol already hands over the bytes the server stores.
 func (mysqlBackend) CellFixups(colTypes []*sql.ColumnType) []func([]byte) []byte {

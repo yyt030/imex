@@ -652,6 +652,18 @@
 # <= 118 bytes. The `## version` body is still the 4934dd2 snapshot and was not
 # regenerated. See requirements.md 194.
 
+# Re-baselined note 43 (2026-11-29): mssql became a released fifth engine, so
+# face ① lists it. The 19 live bodies that carry the --engine row now print
+# `Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE`
+# (113 bytes, was 106; no column moved, the other 3 live bodies do not carry
+# this row). Every other help row is untouched -- export/import/root/exec
+# descriptions still name the four original engines as historical prose, which
+# is unchanged code and therefore not a drift. All 22 live bodies were
+# re-diffed against the rebuilt binary: identical=22, drift=0 (the tool's own
+# count reads sections=23 identical=23, the extra one being the frozen body),
+# every generated line <= 118 bytes. The `## version` body is still the 4934dd2
+# snapshot and was not regenerated. See requirements.md 213/214/215.
+
 ## export
 Export data from a MySQL, PostgreSQL, Dameng or GaussDB database to a DEL
 (delimited ASCII), SQL, or Parquet format file.
@@ -700,7 +712,7 @@ Flags:
   -D, --database string                 Database name (also IMEX_DATABASE)
       --date-fmt string                 Date format (only with --format del) (default "yyyy-MM-dd")
       --default-charset string          Connection & output-file charset (utf8mb4 default)
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --escape string                   Escape character; empty disables it (only with --format del) (default "\"")
       --extended-insert                 Merge rows into multi-row INSERTs (only with --format sql)
   -f, --format string                   Output file format (del/sql/parquet) (default "del")
@@ -773,7 +785,7 @@ Flags:
   -D, --database string                 Database name (also IMEX_DATABASE)
       --date-fmt string                 Date format (only with --format del) (default "yyyy-MM-dd")
       --default-charset string          Connection & input-file charset (utf8mb4 default)
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --escape string                   Escape character; empty disables it (only with --format del) (default "\"")
   -f, --format string                   Input file format (del/sql/parquet) (default "del")
       --header string                   Include the header row (on/off) (only with --format del) (default "on")
@@ -857,7 +869,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Database to inspect (required for columns and indexes; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for list dbs
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -892,7 +904,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Database to inspect (required for columns and indexes; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for list sch
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -927,7 +939,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Database to inspect (required for columns and indexes; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for list tab
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -963,7 +975,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Database to inspect (required for columns and indexes; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for list vws
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -997,7 +1009,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Database to inspect (required for columns and indexes; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for list col
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1032,7 +1044,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Database to inspect (required for columns and indexes; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for list idx
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1068,7 +1080,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Database to inspect (required for columns and indexes; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for list trg
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1104,7 +1116,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Database to inspect (required for columns and indexes; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for list rtn
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1140,7 +1152,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Database to inspect (required for columns and indexes; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for list evt
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1222,7 +1234,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Optional for schema: the name is the schema (also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
   -?, --help                            help for show sch
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1256,7 +1268,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Schema of the object (required unless qualified; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
   -?, --help                            help for show tab
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1290,7 +1302,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Schema of the object (required unless qualified; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
   -?, --help                            help for show vws
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1324,7 +1336,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Schema of the object (required unless qualified; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
   -?, --help                            help for show trg
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1358,7 +1370,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Schema of the object (required unless qualified; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
   -?, --help                            help for show evt
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1392,7 +1404,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Schema of the object (required unless qualified; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
   -?, --help                            help for show prc
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1426,7 +1438,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Schema of the object (required unless qualified; also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
   -?, --help                            help for show fcn
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
@@ -1473,7 +1485,7 @@ Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Default schema the statements run in (also IMEX_DATABASE)
       --default-charset string          Connection charset (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss; also IMEX_ENGINE
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
   -f, --file string                     Read the SQL to run from this file
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for exec

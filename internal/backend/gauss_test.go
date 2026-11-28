@@ -80,8 +80,8 @@ func TestGaussParseIsPublic(t *testing.T) {
 	if !found {
 		t.Error("gauss must be listed by Engines()/engineOrder now that it is a public engine")
 	}
-	if got := strings.Join(Engines(), "/"); got != "mysql/pg/dm/gauss" {
-		t.Errorf("Engines() order = %q, want mysql/pg/dm/gauss (gauss appended last)", got)
+	if got := strings.Join(Engines(), "/"); got != "mysql/pg/dm/gauss/mssql" {
+		t.Errorf("Engines() order = %q, want mysql/pg/dm/gauss/mssql (gauss then mssql appended last)", got)
 	}
 }
 

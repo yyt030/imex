@@ -404,10 +404,12 @@ func (imp *Importer) Import(ctx context.Context) error {
 		} else if delReader, ok := reader.(*DelReader); ok {
 			delReader.SetColumnKinds(kinds)
 			delReader.SetBinaryColumns(binaries)
+			delReader.SetTypedBinaryNull(imp.backend().BinaryNullAsBytes())
 			delReader.SetBindFixups(imp.backend().BindFixups(types))
 		} else if parquetReader, ok := reader.(*ParquetReader); ok {
 			parquetReader.SetBinaryColumns(binaries)
 			parquetReader.SetColumnKinds(kinds)
+			parquetReader.SetTypedBinaryNull(imp.backend().BinaryNullAsBytes())
 			parquetReader.SetBindFixups(imp.backend().BindFixups(types))
 		} else if sqlReader, ok := reader.(*SQLReader); ok {
 			sqlReader.SetBindFixups(imp.backend().BindFixups(types))

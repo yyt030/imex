@@ -55,6 +55,8 @@ func (postgresBackend) DefaultPort() int { return pgPortDefault }
 // --blob-encoding raw on this engine rather than overriding the operator silently.
 func (postgresBackend) HexBlobMandatory() bool { return true }
 
+func (postgresBackend) BinaryNullAsBytes() bool { return false }
+
 // pgClientEncoding maps the --default-charset vocabulary (the 16 names cmd's gate
 // asks each dialect about) onto PostgreSQL encoding names. A charset with no
 // PostgreSQL counterpart is refused in ValidateCharset, before the connection is

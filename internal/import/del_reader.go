@@ -38,6 +38,12 @@ type DelReader struct {
 	// hex encoding is on, so the reader has to decode them back to bytes; for
 	// any other column a 0x token is ordinary text.
 	binaryCols []bool
+	// typedBinaryNull asks that a NULL in a binary column be handed to the
+	// driver as []byte(nil) rather than a bare Go nil. go-mssqldb declares a
+	// bare nil as nvarchar(1), which SQL Server refuses into a varbinary or
+	// uniqueidentifier column; a typed nil slice is declared varbinary(max)
+	// and stores a real NULL. All other engines leave this false.
+	typedBinaryNull bool
 	// binds holds the target engine's value adapter per file-column position,
 	// from backend.BindFixups. PostgreSQL answers nil for every column and MySQL
 	// only for a BIT or numeric target (another engine's boolean text), so those
@@ -101,6 +107,13 @@ func (d *DelReader) SetColumnKinds(kinds []common.ColumnKind) {
 // text value that merely starts with "0x".
 func (d *DelReader) SetBinaryColumns(flags []bool) {
 	d.binaryCols = flags
+}
+
+// SetTypedBinaryNull makes a NULL in a binary column bind as []byte(nil)
+// instead of a bare nil. See the typedBinaryNull field for why a driver may
+// need the distinction. Callers that leave this unset keep the old behaviour.
+func (d *DelReader) SetTypedBinaryNull(on bool) {
+	d.typedBinaryNull = on
 }
 
 // isBinaryColumn reports whether the field at idx targets a binary column.
@@ -271,7 +284,12 @@ func (d *DelReader) ReadRow() ([]interface{}, error) {
 	values := make([]interface{}, len(fields))
 	for i, f := range fields {
 		if f == "" && !quoted[i] {
-			values[i] = nil
+			if d.typedBinaryNull && d.isBinaryColumn(i) {
+				// A typed nil slice: varbinary declaration, genuine NULL stored.
+				values[i] = []byte(nil)
+			} else {
+				values[i] = nil
+			}
 			continue
 		}
 		// A hex-encoded binary column arrives unquoted as 0x…, so only an

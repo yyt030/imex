@@ -1040,4 +1040,12 @@ done
 - **特殊点（Makefile 自动派生的首次发版）**：Makefile 已在 206 轮改为 `TAG_DESC := $(shell git describe --tags --always --dirty …)` ＋ `VERSION ?= $(patsubst v%,%,$(TAG_DESC))`，本轮**不手改 Makefile**——lightweight tag `v0.49.1` 打出后，干净 HEAD 上 `git describe` 输出 `v0.49.1`、去 v 即 `0.49.1`，使 STATUS hash／tag 所指／打包后缀三者一致。
 - **交付结构**：206 轮已在 `976fe16` commit；207 轮工作树 5 文件（3 测试＋2 记账）＋本轮发版记账（README 横幅 v0.49.1、requirements 208 行、就地更新 206／207 行与三十六／三十七节、本节）全落在一笔 `release:` 提交（纪律 8）。
 - **发版前 QA**：gofmt 0、diff-check 0、vet 净、`go test -race ./...` 12 包 ok、oracle 22/22 drift 0、over118 0、`make build` 0；带 DSN 全量 `go test ./test/integration -count=1` 0 FAIL；六种数据库导出导入往返无损。
+- **推成真值（2026-11-26 兑现）**：`release:` 提交 `e9f00e6`（全 `e9f00e62152b3d5c54745cf80324f85b9c44f47d`）＋轻量 tag `v0.49.1`（type=commit，直接指向该提交＝HEAD）已推成；`git tag -l` 共 57 个。发版前 `git describe --tags --always --dirty` 在干净 HEAD 上输出 `v0.49.1`、二进制 `imex version` 报 `0.49.1`（Makefile 自动派生首次免手改兑现）。推送：main 用 `git -c http.version=HTTP/1.1` 一次快进 `ef2dc88..e9f00e6`；tag 两次 GnuTLS `recv error (-110)` 中断（HTTP/1.1 亦未能成），第三次改用 GitHub API `POST /git/refs`（`ref=refs/tags/v0.49.1`, `sha=e9f00e6…`）返回 **201**、`object.type=commit`（等同 lightweight tag 语义）创建成功，无需 API 附注 tag 对象。穿透验证：API `git/ref/heads/main` 与 `git/ref/tags/v0.49.1` 的 `object.sha` 均＝`e9f00e6…`，网络恢复后 `git ls-remote origin refs/heads/main refs/tags/v0.49.1` 两项也均＝`e9f00e6…`，与本地 `rev-parse HEAD`／`rev-parse v0.49.1` 四者逐项相等；peeled（`v0.49.1^{}`）不适用——轻量 tag 无附注对象。PAT 沿用会话内 `/root/.gh_pat_session`（未轮换、未写入仓库）。本真值回填延续 v0.49.0 先例——发版成功后记入本节、随下一轮提交带上，使 tag 始终指向 release 提交（＝HEAD）。
+
+## 三十九、215 轮发版快照（2026-11-29，「发版」；Y 档 minor 进位 0.51.0 → 0.52.0 — mssql 一期第五引擎）
+
+- **状态**：213／214 两轮挂的 Y 档在本轮兑现；新增第五引擎 Microsoft SQL Server（`mssql`，别名 `sqlserver`／`sqlsrv`）一期支持，纯 Go `go-mssqldb` v1.12.0、零 CGO，`CGO_ENABLED=0` 打包链不变。
+- **能力面**：`export` `-f del|parquet`、`import` `-f del|parquet` 的 `--mode insert|replace`、`list` 八对象；一期拒绝 `-f sql`／`insert_update`／`show`／`list events`／`--threads>1`／`--blob-encoding raw`（连库前退 2）。
+- **档位**：面①变（`--engine` help／非法值错误列表由引擎表派生，四引擎→五引擎，同步 6 处契约测试断言）属有意引擎新增；面②③④⑤不变 ⇒ Y 档 minor；Makefile 自动派生免手改。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 12 包 ok；按用户指令不拉容器，真机往返 GA 门暂缓（见 requirements 214）。
 - **收口真值**：见本节末尾「推成真值」（发版命令执行后回填 release 提交 hash、tag 对象与 peeled、git tag 数、ls-remote 逐项相等）。

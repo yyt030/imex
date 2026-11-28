@@ -27,6 +27,12 @@ type ParquetReader struct {
 	// Everything else is bound as text. See SetBinaryColumns.
 	binaryCols []bool
 
+	// typedBinaryNull binds a NULL in a binary column as []byte(nil) rather
+	// than a bare nil. go-mssqldb needs the typed form: a bare nil is declared
+	// nvarchar(1) and SQL Server refuses it into a varbinary/uuid column. Other
+	// engines leave this false and keep binding a bare nil.
+	typedBinaryNull bool
+
 	// kinds marks, per file position, the target column's type kind. Only
 	// KindTimestampTZ is acted on today — see SetColumnKinds.
 	kinds []common.ColumnKind
@@ -148,6 +154,12 @@ func (p *ParquetReader) SetBinaryColumns(flags []bool) {
 	p.binaryCols = flags
 }
 
+// SetTypedBinaryNull makes a NULL in a binary column bind as []byte(nil).
+// Callers that leave this unset keep the old bare-nil behaviour.
+func (p *ParquetReader) SetTypedBinaryNull(on bool) {
+	p.typedBinaryNull = on
+}
+
 // isBinaryColumn reports whether the file column at idx carries raw bytes.
 func (p *ParquetReader) isBinaryColumn(idx int) bool {
 	return idx < len(p.binaryCols) && p.binaryCols[idx]
@@ -224,7 +236,11 @@ func (p *ParquetReader) ReadRow() (values []interface{}, err error) {
 			continue
 		}
 		if v.IsNull() {
-			values[idx] = nil
+			if p.typedBinaryNull && p.isBinaryColumn(idx) {
+				values[idx] = []byte(nil)
+			} else {
+				values[idx] = nil
+			}
 			continue
 		}
 		// A column the file itself marks as content bytes is read as bytes only
