@@ -1048,4 +1048,12 @@ done
 - **能力面**：`export` `-f del|parquet`、`import` `-f del|parquet` 的 `--mode insert|replace`、`list` 八对象；一期拒绝 `-f sql`／`insert_update`／`show`／`list events`／`--threads>1`／`--blob-encoding raw`（连库前退 2）。
 - **档位**：面①变（`--engine` help／非法值错误列表由引擎表派生，四引擎→五引擎，同步 6 处契约测试断言）属有意引擎新增；面②③④⑤不变 ⇒ Y 档 minor；Makefile 自动派生免手改。
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 12 包 ok；按用户指令不拉容器，真机往返 GA 门暂缓（见 requirements 214）。
-- **收口真值**：见本节末尾「推成真值」（发版命令执行后回填 release 提交 hash、tag 对象与 peeled、git tag 数、ls-remote 逐项相等）。
+- **推成真值（2026-11-29 兑现）**：`release:` 提交 `9b8c6ab`（全 `9b8c6abe37b0e69b156edd38528013300feeb7e3`）＋轻量 tag `v0.52.0`（`git cat-file -t` = `commit`，直接指向该提交＝HEAD，无附注对象故 peeled 不适用）已推成；`git tag -l` 共 **61** 个（60→61）。本地 `rev-parse HEAD`／`rev-parse v0.52.0` 与 `git ls-remote origin refs/heads/main`／`refs/tags/v0.52.0` 四项逐项相等，均为 `9b8c6ab…`。推送：main 用 `GIT_ASKPASS` 注入会话内 PAT（`github_pat_` 细粒度 token，未落盘）＋`http.version=HTTP/1.1` 一次快进 `9642024..9b8c6ab`；tag 单独 `git push origin v0.52.0`（`* [new tag] v0.52.0`），期间两次遇 GnuTLS `-110`／443 连接超时（DNS 解析到不通的 `20.6.7.17`），重试后连到 `20.205.243.166` 成功。`git describe --tags --always --dirty` 在干净 HEAD 输出 `v0.52.0`、二进制 `imex version` 报 `0.52.0`（Makefile 自动派生，本轮免手改）。本真值回填延续 v0.49.1／v0.51.0 先例——发版成功后以纯 docs 收口笔就地记入本节，随下一轮带上，不另打 tag、不再进位。
+
+## 四十、216 轮发版快照（2026-11-29，「发版」；Z 档 patch 进位 0.52.0 → 0.52.1 — 纯文档收口）
+
+- **状态**：用户指令「发版」经确认卡选「Z 档发 v0.52.1」；上一轮 215 行按纪律「随下一轮带上」的两处真值回填在本轮落盘，无功能／代码变化。
+- **内容**：`CONTEXT.md` 三十九节与 `docs/requirements.md` 215 行④的「收口真值」占位就地回填实值（`release:` `9b8c6ab` ＋轻量 tag `v0.52.0`，本地与远端四项逐项相等，tag 数 60→61）。
+- **档位**：五面逐面不变（help 一字未动，oracle note 43 已随 v0.52.0 重基线；产物格式／退出码／环境变量／服务端语句全不变）⇒ Z 档 patch；先例 v0.17.1 纯文档轮取 patch。Makefile 自动派生免手改。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 12 包 ok、oracle drift=0 / over118=0；按用户指令不拉容器。
+- **收口真值**：见本节末尾「推成真值」（发版命令执行后回填，随下一轮带上，不另打 tag 不再进位）。
