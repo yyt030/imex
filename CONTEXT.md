@@ -1056,4 +1056,13 @@ done
 - **内容**：`CONTEXT.md` 三十九节与 `docs/requirements.md` 215 行④的「收口真值」占位就地回填实值（`release:` `9b8c6ab` ＋轻量 tag `v0.52.0`，本地与远端四项逐项相等，tag 数 60→61）。
 - **档位**：五面逐面不变（help 一字未动，oracle note 43 已随 v0.52.0 重基线；产物格式／退出码／环境变量／服务端语句全不变）⇒ Z 档 patch；先例 v0.17.1 纯文档轮取 patch。Makefile 自动派生免手改。
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 12 包 ok、oracle drift=0 / over118=0；按用户指令不拉容器。
+- **推成真值（2026-11-29 兑现）**：`release:` 提交 `3593fc3`（全 `3593fc38fa2981fd8306b16c2af93e12840b60a4`）＋轻量 tag `v0.52.1`（`git cat-file -t` = `commit`，直接指向该提交＝HEAD）已推成；`git tag -l` 共 **62** 个（61→62）。本地 `rev-parse HEAD`／`rev-parse v0.52.1` 与 `git ls-remote origin refs/heads/main`／`refs/tags/v0.52.1` 四项逐项相等，均 `3593fc3…`。推送：main 用 `GIT_ASKPASS` 注入会话内 PAT＋`http.version=HTTP/1.1` 一次快进 `9b8c6ab..3593fc3`；tag 单独 `git push origin v0.52.1`（`* [new tag] v0.52.1`）。`git describe`=`v0.52.1`、二进制 `imex version`=`0.52.1`（Makefile 自动派生，本轮免手改）。本真值回填延续 v0.49.1／v0.51.0／v0.52.0 先例——发版成功后就地记入本节、随下一轮带上，不另打 tag、不再进位。
+
+## 四十一、217 轮发版快照（2026-12-02，「发版」；Z 档 patch 进位 0.52.1 → 0.52.2 — 纯文档收口）
+
+- **状态**：用户指令「发版」经确认卡选「Z 档发 v0.52.2」；上一轮 216 行按纪律「随下一轮带上」的两处真值回填在本轮落盘，无功能／代码变化。
+- **内容**：`CONTEXT.md` 四十节与 `docs/requirements.md` 216 行④的「收口真值」占位就地回填实值（`release:` `3593fc3` ＋轻量 tag `v0.52.1`，本地与远端四项逐项相等，tag 数 61→62）。
+- **档位**：五面逐面不变（help 一字未动，oracle note 43 已随 v0.52.0 重基线；产物格式／退出码／环境变量／服务端语句全不变）⇒ Z 档 patch；先例 v0.17.1 纯文档轮取 patch。Makefile 自动派生免手改。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 12 包 ok、oracle drift=0 / over118=0；按用户指令不拉容器。
+- **真库边界测试（本窗口期，未改代码）**：DM8 与 openGauss-lite 两真库各 15 项边界全过——数值／时间／字符串／二进制极值、类型异常（非数字／空 NOT NULL）、超时异常（连接拒绝／静默服务器）。均为 `/tmp/bnd_*.py` 临时脚本，未入仓库、不随本轮发版。
 - **收口真值**：见本节末尾「推成真值」（发版命令执行后回填，随下一轮带上，不另打 tag 不再进位）。
