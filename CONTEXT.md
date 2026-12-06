@@ -1144,5 +1144,12 @@ done
 - **测试**：`catalog_test.go` 新增 `TestColumnQueryCharsetCollation`（五引擎 SELECT 列数 MySQL 10/其余 13、扫描器索引对齐、末两列取值正确）；`compare_test.go` 新增 `TestCharsetLevel`（7 格）与 `TestCompareCharsetCollation`（仅 collation 不同报 1 Diff）。
 - **契约面**：面②变（cmp 报告每列多 charset/collation 两属性）、面⑤变（compare 目录 SELECT 多取字段）；面①帮助面零变（`cmd/` 零改动，oracle 21/22 相同，唯一差异为 root 段首空行，系历史脚本读取遗留）、面③退出码／面④ `IMEX_*` 环境变量不变。
 - **验收**：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race -count=1 ./...` 13 包全 ok。
-- **状态**：Y 档 minor 挂账，未 commit/tag/push、未打包；README 横幅版本号待发版时改，真值待发版轮回填，按纪律随下一轮带上。
+- **状态**：Y 档 minor 已由发版兑现（0.56.0→0.57.0）；`release:` 提交 `1e8986c`（全 `1e8986c866bc869e88e0607012bfc39f959fb8d0`）＋轻量 tag `v0.57.0`，本地/远端四值逐项相等，`git tag -l` 67→68，`git describe`=`v0.57.0`、`imex version`=`0.57.0`，真值随下一轮带上。
 - **边界**：跨引擎 charset/collation 命名体系不同按字面报 Diff，算子需自行判断语义等价；GaussDB 9.2 的 `information_schema.columns.collation_name` 仍无真机取证（与 225 行同债）。
+## 五十二、228 轮发版快照（2026-12-06，「发版」；Z 档 patch 进位 0.57.0 → 0.57.1 — 纯文档收口，回填 v0.57.0 推成真值）
+
+- **需求**：用户「发版」经确认卡选「Z 档发 v0.57.1」——本轮无功能／代码变化，唯一内容是把上一轮按纪律「随下一轮带上」的 v0.57.0 真值回填落盘并补齐记账。
+- **档位**：Z 档 patch——五面全不变（`cmd/` 零改动、帮助面零变、产物格式／退出码／`IMEX_*` 环境变量／发往服务端语句均不变），旧版 `v0.52.1`／`v0.52.2` 同类先例；patch 0.57.0→0.57.1。
+- **交付**：README 横幅 v0.57.1（Z 档文案）、requirements 就地标注 227 已兑现并追加 228 行、CONTEXT 新增本节，三份文档落在该笔 `release:` 提交；轻量 tag `v0.57.1` 打在该 HEAD。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok（无代码改动，复跑确认）。
+- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.57.1`，本地/远端四值逐项相等，`git tag -l` 68→69，`git describe`=`v0.57.1`、`imex version`=`0.57.1`，按纪律随下一轮带上。
