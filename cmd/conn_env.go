@@ -31,6 +31,28 @@ var connEnvSources = []struct {
 	{"database", "IMEX_DATABASE"},
 }
 
+// toConnEnvSources is the right-hand mirror of connEnvSources for `compare`.
+// The right table is named by --to-* flags on purpose (the short connection
+// flags belong to the left side), so its environment uses the matching
+// IMEX_TO_* names. The seven entries cover the same six connection fields as
+// the left side plus the right table name: unlike the left table (--table has
+// no env), a compare run can be described entirely by --to-* flags or by the
+// environment, which is what makes it usable from a container with two sets of
+// injected credentials. A right-side variable never falls back to its left
+// counterpart — cross-engine compares must dial two independent endpoints.
+var toConnEnvSources = []struct {
+	flag string
+	env  string
+}{
+	{"to-engine", "IMEX_TO_ENGINE"},
+	{"to-host", "IMEX_TO_HOST"},
+	{"to-port", "IMEX_TO_PORT"},
+	{"to-user", "IMEX_TO_USER"},
+	{"to-password", "IMEX_TO_PASSWORD"},
+	{"to-database", "IMEX_TO_DATABASE"},
+	{"to-table", "IMEX_TO_TABLE"},
+}
+
 // connEnvReport says which environment variables took effect. It is returned
 // rather than logged in place because the logger is only initialised after
 // parameter validation, so a value that fails validation must be reportable
@@ -93,6 +115,54 @@ func applyConnEnv(f *pflag.FlagSet, c *config.Config) (connEnvReport, error) {
 			c.Password = value
 		case "database":
 			c.Database = value
+		}
+		rep.used = append(rep.used, src.env)
+	}
+	return rep, nil
+}
+
+// applyToConnEnv fills the right side of a compare run from the IMEX_TO_*
+// variables. It is the exact mirror of applyConnEnv: explicit flag > env >
+// flag default, Changed() decides "explicit", blank means unset, and IMEX_TO_PORT
+// is range-checked where it is read so a bad value names the variable that
+// carried it. The right table name (--to-table / IMEX_TO_TABLE) lives on the
+// CompareConfig rather than on the inner Config, hence the second argument.
+func applyToConnEnv(f *pflag.FlagSet, cfg *config.CompareConfig) (connEnvReport, error) {
+	var rep connEnvReport
+
+	for _, src := range toConnEnvSources {
+		value := strings.TrimSpace(os.Getenv(src.env))
+		if value == "" || f.Changed(src.flag) {
+			continue
+		}
+
+		switch src.flag {
+		case "to-engine":
+			cfg.Right.Engine = value
+		case "to-host":
+			cfg.Right.Host = value
+		case "to-port":
+			// Same two shapes as IMEX_PORT: a comma list is kept raw for
+			// resolveConnectionAddrs; a single number takes the range check
+			// here so a one-address run is unchanged.
+			if strings.Contains(value, ",") {
+				cfg.Right.PortSpec = value
+			} else {
+				n, err := strconv.Atoi(value)
+				if err != nil || n < 1 || n > 65535 {
+					return rep, common.Usagef("invalid IMEX_TO_PORT %q: must be a port number between 1 and 65535", value)
+				}
+				cfg.Right.Port = n
+				cfg.Right.PortSpec = ""
+			}
+		case "to-user":
+			cfg.Right.User = value
+		case "to-password":
+			cfg.Right.Password = value
+		case "to-database":
+			cfg.Right.Database = value
+		case "to-table":
+			cfg.RightTable = value
 		}
 		rep.used = append(rep.used, src.env)
 	}

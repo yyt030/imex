@@ -682,8 +682,16 @@
 # identical. All 23 live bodies re-diffed against the rebuilt binary: drift=0,
 # every generated line <= 118 bytes. The `## version` body stays frozen. See
 # requirements.md 220 and CONTEXT.md 四十四节.
-## compare
 
+# Re-baselined note 46 (2026-12-06): `compare` gained the seven IMEX_TO_* variables
+# (IMEX_TO_ENGINE/HOST/PORT/USER/PASSWORD/DATABASE/TABLE) for the right table,
+# mirroring the left side's IMEX_* set with explicit-flag > env > default rule.
+# The `## compare` Long prose gains one paragraph naming the seven variables,
+# and the seven `--to-*` flag lines gain "(also IMEX_TO_*)" hints. No other help
+# body changes. All 23 live bodies re-diffed against the rebuilt binary: drift=0,
+# every generated line <= 118 bytes. The `## version` body stays frozen. See
+# requirements.md 223 and CONTEXT.md 四十七节.
+## compare
 Compare the structure of two tables and print their differences.
 
 The left table is named by -E/-h/-P/-u/-p/-D plus -t/--table, exactly like the
@@ -694,6 +702,12 @@ engines entirely.
   imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
     --to-engine pg --to-host 127.0.0.1 --to-port 5432 \
     --to-user u --to-password pw --to-database db2 --to-table users
+
+Every --to-* option can also be supplied by an IMEX_TO_* variable (IMEX_TO_ENGINE,
+IMEX_TO_HOST, IMEX_TO_PORT, IMEX_TO_USER, IMEX_TO_PASSWORD, IMEX_TO_DATABASE,
+IMEX_TO_TABLE), with the same explicit-flag > env > default rule as the left
+side. The two env sets are independent: a right-side variable never falls back
+to its left-side counterpart.
 
 Columns are paired by name; types are compared strictly (family, sub-type and
 declared width must all agree). Each difference is graded: "diff" is a real
@@ -728,21 +742,20 @@ Flags:
       --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
       --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
   -t, --table string                    Left table to compare
-      --to-database string              Database of the right table (required)
+      --to-database string              Database of the right table (required; also IMEX_TO_DATABASE)
       --to-default-charset string       Connection charset for the right table (default "utf8mb4")
-      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql
-      --to-host string                  Host of the right table (default "127.0.0.1")
-      --to-password string              Password for the right table
-      --to-port int                     Port of the right table (default 3306)
-      --to-table string                 Right table to compare (required)
-      --to-user string                  Username for the right table (default "root")
+      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right table (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right table (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
+      --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
+      --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
       --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
-
 ## export
 Export data from a MySQL, PostgreSQL, Dameng or GaussDB database to a DEL
 (delimited ASCII), SQL, or Parquet format file.

@@ -1099,4 +1099,26 @@ done
 - **档位**：Y 档 minor——仅面①变（`## compare` 帮助段多一个 `Aliases:` 块，note 45 重基线），面②③④⑤逐面不变；命令面小增量按 0.x 惯例进 Y 而非 X/Z。Makefile 自动派生免手改。
 - **交付**：README 横幅 v0.54.0、requirements 就地标注 220 行已兑现并追加 221 行、CONTEXT 新增本节，连同 220 行实现全落在该笔 `release:` 提交；oracle note 45 重基线 24 段 drift=0（23 活体全等、1 冻结段）、over118=0。
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok、`imex cmp --help` 正常解析。
-- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.54.0`，本地/远端四值逐项相等，`git tag -l` 64→65，`git describe`=`v0.54.0`、`imex version`=`0.54.0`，按纪律随下一轮带上。
+- **收口真值（2026-12-06 兑现）**：`release:` 提交 `757752e`（全 `757752eb80ccf6b03938d382741fc0410967708f`）＋轻量 tag `v0.54.0`（`git cat-file -t` = commit，直接指向 HEAD）均推成；本地 `rev-parse HEAD`／`rev-parse v0.54.0` 与远端 `ls-remote` 的 main／tag 四项逐项相等，均 `757752e…`；`git tag -l` **64→65**；`git describe`=`v0.54.0`、`imex version`=`0.54.0`。推送经会话内 PAT 注入＋HTTP/1.1，main 快进 `0fdc485..757752e`、tag 单独推成功，均一次命中。按纪律随下一轮带上，不另打 tag 不再进位。
+## 四十六、222 轮实现快照（2026-12-06，「cmp的日志样式和list/show保持一致」；代码轮，Y 档 minor `0.54.0 → 0.55.0` 挂账待发版）
+
+- **需求**：用户「cmp的日志样式和list/show保持一致」；前置澄清经 AskUserQuestion 提出后用户 decline，按最佳判断取最实质的连库日志差异对齐（横幅 command 名与 config 字段风格三者语义各异、无可对齐基准，保持原样）。
+- **差异定位**：实测 list/show/exec 连 `127.0.0.1:1` 打 `database ping failed, retrying` WARN（attempt=1）→ `failed to ping database after 2 attempts: context deadline exceeded`；compare 此前无 ping、无 context 超时包裹，直接 `catalogue query failed: dial tcp…`。
+- **改动**：仅 `cmd/compare.go`——import `context`；open 左库后 `context.WithTimeout(cmd.Context(), cfg.Left.ConnectTimeout)` + `common.PingWithRetry(pingCtx, leftDB, backend.Must(leftEngine).TransientError)`；非同库时右库同样 ping（用右引擎 verdict，共用一个 connect-timeout 旋钮）；两次 `compare.ReadTable` 改用 `queryCtx`（`SocketReadTimeout`）。
+- **契约面**：仅面③（日志用语文案）变；面①帮助面零变（oracle sections=24 identical=23 drift=0）、面②产物格式／面④ `IMEX_*` 六变量／面⑤服务端语句均不变。退出码口径不变。
+- **验收**：四命令同参连必失败地址实测日志逐行同形；gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race -count=1 ./...` 13 包全 ok。
+- **状态**：Y 档 minor 挂账，已由四十八节发版兑现（0.54.0→0.55.0）；本轮未 commit/tag/push、不打新 tag。
+## 四十七、223 轮实现快照（2026-12-06，「右表也要定带to前缀的env」；代码轮，Y 档 minor `0.54.0 → 0.55.0` 同批挂账待发版）
+
+- **需求**：用户「右表也要定带to前缀的env」——compare 右表此前只能靠 `--to-*` flag，需加带 to 前缀的专属环境变量。
+- **实现**：`cmd/conn_env.go` 加 `toConnEnvSources`（`to-engine`→`IMEX_TO_ENGINE` … `to-table`→`IMEX_TO_TABLE` 共 7 项）与 `applyToConnEnv`，镜像左表 `applyConnEnv` 的 flag>env>默认 规则；`cmd/compare.go` runCompare 在左表 env 后调右表 env、合并 `connEnv.used` 一次报告；`cmd/engine.go` 抽 `applyToEnginePort`（镜像 `applyEnginePort`）替换右表原无条件默认端口逻辑，修掉 IMEX_TO_PORT 单端口被引擎默认覆盖的 bug。
+- **契约面**：面④变（新增 7 个 `IMEX_TO_*`，两套 env 互不回退）；面①变（`## compare` Long 加 env 段、7 个 flag 行加提示，note 46 重基线）；面②③⑤不变。
+- **验收**：6 组右表 env 单测 + 端口优先级 3 子测；实测右表 env 全填时 config 日志与 env 变量名报告正确；gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race -count=1 ./...` 全绿、oracle sections=24 identical=23 drift=0。
+- **状态**：与 222 行同属未发版批次，已由四十八节发版兑现（0.54.0→0.55.0）；本轮未 commit/tag/push、不打新 tag。
+## 四十八、224 轮发版快照（2026-12-06，「发版」；Y 档 minor 进位 0.54.0 → 0.55.0 — 日志对齐＋右表 env 兑现）
+
+- **需求**：用户「发版」兑现 222（cmp 日志对齐）与 223（右表 IMEX_TO_* env）两行实现挂账。
+- **档位**：Y 档 minor——面①（note 46 重基线）、面③（ping 日志文案）、面④（新增 7 个 IMEX_TO_*）变；面②产物格式、面⑤服务端语句不变；minor 0.54.0→0.55.0。
+- **交付**：README 横幅 v0.55.0、requirements 就地标注 222/223 已兑现并追加 224 行、CONTEXT 新增本节，连同两轮代码全落在该笔 `release:` 提交。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok、oracle sections=24 identical=23 drift=0、over118=0。
+- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.55.0`，本地/远端四值逐项相等，`git tag -l` 65→66，`git describe`=`v0.55.0`、`imex version`=`0.55.0`，按纪律随下一轮带上。

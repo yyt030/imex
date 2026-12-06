@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -33,6 +34,12 @@ engines entirely.
   imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
     --to-engine pg --to-host 127.0.0.1 --to-port 5432 \
     --to-user u --to-password pw --to-database db2 --to-table users
+
+Every --to-* option can also be supplied by an IMEX_TO_* variable (IMEX_TO_ENGINE,
+IMEX_TO_HOST, IMEX_TO_PORT, IMEX_TO_USER, IMEX_TO_PASSWORD, IMEX_TO_DATABASE,
+IMEX_TO_TABLE), with the same explicit-flag > env > default rule as the left
+side. The two env sets are independent: a right-side variable never falls back
+to its left-side counterpart.
 
 Columns are paired by name; types are compared strictly (family, sub-type and
 declared width must all agree). Each difference is graded: "diff" is a real
@@ -72,13 +79,13 @@ func registerCompareFlags(cmd *cobra.Command, cfg *config.CompareConfig) {
 
 	// --- right side: symmetric --to-* flags (no shorthands; -h/-P/-u/-p/-D/-t
 	// are already taken by the left side) ---
-	f.StringVar(&cfg.Right.Engine, "to-engine", "", "Engine of the right table (required): "+strings.Join(backend.Engines(), ", "))
-	f.StringVar(&cfg.Right.Host, "to-host", "127.0.0.1", "Host of the right table")
-	f.Var(portSpecValueFor(&cfg.Right), "to-port", "Port of the right table")
-	f.StringVar(&cfg.Right.User, "to-user", "root", "Username for the right table")
-	f.StringVar(&cfg.Right.Password, "to-password", "", "Password for the right table")
-	f.StringVar(&cfg.Right.Database, "to-database", "", "Database of the right table (required)")
-	f.StringVar(&cfg.RightTable, "to-table", "", "Right table to compare (required)")
+	f.StringVar(&cfg.Right.Engine, "to-engine", "", "Engine of the right table (required): "+strings.Join(backend.Engines(), ", ")+"; also IMEX_TO_ENGINE")
+	f.StringVar(&cfg.Right.Host, "to-host", "127.0.0.1", "Host of the right table (also IMEX_TO_HOST)")
+	f.Var(portSpecValueFor(&cfg.Right), "to-port", "Port of the right table (also IMEX_TO_PORT)")
+	f.StringVar(&cfg.Right.User, "to-user", "root", "Username for the right table (also IMEX_TO_USER)")
+	f.StringVar(&cfg.Right.Password, "to-password", "", "Password for the right table (also IMEX_TO_PASSWORD)")
+	f.StringVar(&cfg.Right.Database, "to-database", "", "Database of the right table (required; also IMEX_TO_DATABASE)")
+	f.StringVar(&cfg.RightTable, "to-table", "", "Right table to compare (required; also IMEX_TO_TABLE)")
 	f.StringVar(&cfg.Right.DefaultCharset, "to-default-charset", config.DefaultCharset,
 		"Connection charset for the right table")
 }
@@ -93,12 +100,19 @@ func portSpecValueFor(c *config.Config) *portSpecValue {
 }
 
 func runCompare(cmd *cobra.Command, cfg *config.CompareConfig) error {
-	// Resolve IMEX_* fill-in for the left side only. The right side is named by
-	// --to-* flags on purpose: it must never inherit the left side's env vars.
+	// Resolve the two env sets. The left side reads IMEX_*; the right side reads
+	// its own IMEX_TO_* mirror (cmd/conn_env.go). They are never mixed: a
+	// cross-engine compare must dial two independent endpoints, so the right
+	// side does not fall back to the left side's variables.
 	connEnv, err := applyConnEnv(cmd.Flags(), &cfg.Left)
 	if err != nil {
 		return err
 	}
+	toConnEnv, err := applyToConnEnv(cmd.Flags(), cfg)
+	if err != nil {
+		return err
+	}
+	connEnv.used = append(connEnv.used, toConnEnv.used...)
 	leftEngine, err := parseEngine(cfg.Left.Engine)
 	if err != nil {
 		return err
@@ -111,12 +125,11 @@ func runCompare(cmd *cobra.Command, cfg *config.CompareConfig) error {
 	if err != nil {
 		return err
 	}
-	// An untouched --to-port leaves PortSpec empty; give the right engine its
-	// own default port instead of the left side's 3306 seed. An explicitly
-	// typed port (including 3306) has a non-empty PortSpec and is left alone.
-	if cfg.Right.PortSpec == "" {
-		cfg.Right.Port = backend.Must(rightEngine).DefaultPort()
-	}
+	// Give the right engine its own default port instead of the left side's
+	// 3306 seed. applyToEnginePort (cmd/engine.go) keeps the left side's
+	// "explicit --to-port > IMEX_TO_PORT > engine default" rule, so an env
+	// supplied port is never replaced by the engine default.
+	applyToEnginePort(cmd, &cfg.Right, rightEngine)
 	if err := resolveConnectionAddrs(&cfg.Right); err != nil {
 		return err
 	}
@@ -145,6 +158,16 @@ func runCompare(cmd *cobra.Command, cfg *config.CompareConfig) error {
 	}
 	defer leftDB.Close()
 
+	// Same deadline guard as list/show/exec: see the note in runList. Without a
+	// cancellable context the Dameng driver never interrupts a stuck handshake
+	// or catalog read. Ping the left connection with the same retry/WARN/timeout
+	// log shape every other read command uses.
+	pingCtx, cancelPing := context.WithTimeout(cmd.Context(), cfg.Left.ConnectTimeout)
+	defer cancelPing()
+	if err := common.PingWithRetry(pingCtx, leftDB, backend.Must(leftEngine).TransientError); err != nil {
+		return err
+	}
+
 	var rightDB = leftDB
 	if !sameConnection(leftEngine, &cfg.Left, rightEngine, &cfg.Right) {
 		rightDB, err = openDatabase(rightEngine, &cfg.Right)
@@ -152,14 +175,24 @@ func runCompare(cmd *cobra.Command, cfg *config.CompareConfig) error {
 			return errors.Wrap(err, "failed to connect to right database")
 		}
 		defer rightDB.Close()
+		// The right side may be a different server with its own dialect, so it
+		// gets its own bounded ping using the right engine's transient verdict.
+		// There is no --to-connect-timeout flag: the single --connect-timeout
+		// knob bounds both pings, just as it bounds the single ping elsewhere.
+		rightPingCtx, cancelRightPing := context.WithTimeout(cmd.Context(), cfg.Left.ConnectTimeout)
+		defer cancelRightPing()
+		if err := common.PingWithRetry(rightPingCtx, rightDB, backend.Must(rightEngine).TransientError); err != nil {
+			return err
+		}
 	}
 
-	ctx := cmd.Context()
-	leftTable, err := compare.ReadTable(ctx, leftDB, string(leftEngine), cfg.Left.Database, cfg.LeftTable)
+	queryCtx, cancelQuery := context.WithTimeout(cmd.Context(), cfg.Left.SocketReadTimeout)
+	defer cancelQuery()
+	leftTable, err := compare.ReadTable(queryCtx, leftDB, string(leftEngine), cfg.Left.Database, cfg.LeftTable)
 	if err != nil {
 		return errors.Wrap(err, "failed to read left table")
 	}
-	rightTable, err := compare.ReadTable(ctx, rightDB, string(rightEngine), cfg.Right.Database, cfg.RightTable)
+	rightTable, err := compare.ReadTable(queryCtx, rightDB, string(rightEngine), cfg.Right.Database, cfg.RightTable)
 	if err != nil {
 		return errors.Wrap(err, "failed to read right table")
 	}

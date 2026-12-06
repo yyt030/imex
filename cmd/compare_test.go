@@ -1,7 +1,14 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/imex/internal/backend"
+	"github.com/imex/internal/common"
+	"github.com/imex/internal/config"
 )
 
 // TestCompareAliasResolve pins the `cmp` shorthand for `compare`: it is a
@@ -32,4 +39,216 @@ func TestCompareAliasResolve(t *testing.T) {
 	if leaf.Name() != "compare" {
 		t.Fatalf("cmp resolved to %q, want canonical %q", leaf.Name(), "compare")
 	}
+}
+
+// compareEnvFlags parses args the way runCompare does and hands back the flag
+// set plus the config the flags bind to, so applyToConnEnv can be exercised in
+// isolation. registerCompareFlags binds both sides on one CompareConfig.
+func compareEnvFlags(t *testing.T, args ...string) (*cobra.Command, *config.CompareConfig) {
+	t.Helper()
+	cfg := config.NewCompareConfig()
+	cmd := &cobra.Command{Use: "compare"}
+	registerCompareFlags(cmd, cfg)
+	if err := cmd.Flags().Parse(args); err != nil {
+		t.Fatalf("parse %q: %v", args, err)
+	}
+	return cmd, cfg
+}
+
+// The right side reads seven IMEX_TO_* variables: the same six connection
+// fields the left side reads from IMEX_*, plus the right table name. This pins
+// both the fill-in and the order the names appear in the log report.
+func TestToConnEnvFillsRightSide(t *testing.T) {
+	t.Setenv("IMEX_TO_ENGINE", "pg")
+	t.Setenv("IMEX_TO_HOST", "db.internal")
+	t.Setenv("IMEX_TO_PORT", "5432")
+	t.Setenv("IMEX_TO_USER", "svc")
+	t.Setenv("IMEX_TO_PASSWORD", "s3cr3t")
+	t.Setenv("IMEX_TO_DATABASE", "mydb")
+	t.Setenv("IMEX_TO_TABLE", "users")
+
+	cmd, cfg := compareEnvFlags(t)
+	rep, err := applyToConnEnv(cmd.Flags(), cfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Right.Engine != "pg" || cfg.Right.Host != "db.internal" || cfg.Right.Port != 5432 ||
+		cfg.Right.User != "svc" || cfg.Right.Password != "s3cr3t" || cfg.Right.Database != "mydb" ||
+		cfg.RightTable != "users" {
+		t.Errorf("environment did not fill the right side: %+v, table=%q", cfg.Right, cfg.RightTable)
+	}
+	want := []string{"IMEX_TO_ENGINE", "IMEX_TO_HOST", "IMEX_TO_PORT", "IMEX_TO_USER",
+		"IMEX_TO_PASSWORD", "IMEX_TO_DATABASE", "IMEX_TO_TABLE"}
+	if strings.Join(rep.used, ",") != strings.Join(want, ",") {
+		t.Errorf("used = %v, want %v", rep.used, want)
+	}
+	// The left side must stay untouched: a right-side variable never redirects
+	// the left endpoint of a cross-engine compare.
+	if cfg.Left.Engine != "" || cfg.LeftTable != "" {
+		t.Errorf("right env leaked into left side: %+v table=%q", cfg.Left, cfg.LeftTable)
+	}
+}
+
+// Same precedence as the left side: a typed --to-* flag wins over its IMEX_TO_*
+// variable even when the typed value equals the built-in default, decided by
+// Changed() only.
+func TestToConnEnvExplicitFlagBeatsEnvironment(t *testing.T) {
+	t.Setenv("IMEX_TO_ENGINE", "pg")
+	t.Setenv("IMEX_TO_HOST", "db.internal")
+	t.Setenv("IMEX_TO_PORT", "5432")
+	t.Setenv("IMEX_TO_USER", "svc")
+	t.Setenv("IMEX_TO_PASSWORD", "fromenv")
+	t.Setenv("IMEX_TO_DATABASE", "fromenv_db")
+	t.Setenv("IMEX_TO_TABLE", "fromenv_table")
+
+	cmd, cfg := compareEnvFlags(t,
+		"--to-engine", "mysql", "--to-host", "127.0.0.1", "--to-port", "3306",
+		"--to-user", "root", "--to-password", "", "--to-database", "mydb", "--to-table", "t1")
+	rep, err := applyToConnEnv(cmd.Flags(), cfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Right.Engine != "mysql" || cfg.Right.Host != "127.0.0.1" || cfg.Right.Port != 3306 ||
+		cfg.Right.User != "root" || cfg.Right.Password != "" || cfg.Right.Database != "mydb" ||
+		cfg.RightTable != "t1" {
+		t.Errorf("environment overwrote explicit flags: %+v, table=%q", cfg.Right, cfg.RightTable)
+	}
+	if len(rep.used) != 0 {
+		t.Errorf("used = %v; want empty", rep.used)
+	}
+}
+
+// Blank variables are unset and stray spaces are trimmed, matching IMEX_*.
+func TestToConnEnvBlankIsUnsetAndSpacesTrimmed(t *testing.T) {
+	t.Setenv("IMEX_TO_HOST", "")
+	t.Setenv("IMEX_TO_USER", "  svc  ")
+
+	cmd, cfg := compareEnvFlags(t)
+	rep, err := applyToConnEnv(cmd.Flags(), cfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Right.Host != "127.0.0.1" {
+		t.Errorf("blank IMEX_TO_HOST = %q, want the flag default", cfg.Right.Host)
+	}
+	if cfg.Right.User != "svc" {
+		t.Errorf("IMEX_TO_USER = %q, want it trimmed", cfg.Right.User)
+	}
+	if strings.Join(rep.used, ",") != "IMEX_TO_USER" {
+		t.Errorf("used = %v, want IMEX_TO_USER only", rep.used)
+	}
+}
+
+// IMEX_TO_PORT is range-checked where it is read, and the error names the
+// variable that carried the bad value (not --port).
+func TestToConnEnvPortMustBeValid(t *testing.T) {
+	for _, tc := range []struct {
+		value  string
+		reject bool
+	}{
+		{"5432", false}, {"1", false}, {"65535", false},
+		{"0", true}, {"65536", true}, {"abc", true}, {"", false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("IMEX_TO_PORT", tc.value)
+			cmd, cfg := compareEnvFlags(t)
+			_, err := applyToConnEnv(cmd.Flags(), cfg)
+			if tc.reject != (err != nil) {
+				t.Fatalf("IMEX_TO_PORT=%q err = %v, want rejected: %v", tc.value, err, tc.reject)
+			}
+			if err == nil {
+				return
+			}
+			if !common.IsUsageError(err) {
+				t.Errorf("IMEX_TO_PORT=%q is a runtime error, not a usage error: %v", tc.value, err)
+			}
+			if !strings.Contains(err.Error(), "invalid IMEX_TO_PORT") {
+				t.Errorf("error names the wrong source: %v", err)
+			}
+		})
+	}
+}
+
+// The report carries names only: a password arriving as ENC:<...> must not be
+// echoed into the log or --messages file.
+func TestToConnEnvReportIsNamesOnly(t *testing.T) {
+	cmd, cfg := compareEnvFlags(t)
+	t.Setenv("IMEX_TO_PASSWORD", "ENC:/tmp/key:abcdef")
+	rep, err := applyToConnEnv(cmd.Flags(), cfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Join(rep.used, ",") != "IMEX_TO_PASSWORD" {
+		t.Errorf("used = %v, want only IMEX_TO_PASSWORD", rep.used)
+	}
+	if strings.Contains(strings.Join(rep.used, ","), "abcdef") {
+		t.Errorf("report leaked a value: %v", rep.used)
+	}
+	if cfg.Right.Password != "ENC:/tmp/key:abcdef" {
+		t.Errorf("password = %q", cfg.Right.Password)
+	}
+}
+
+// A comma list in IMEX_TO_PORT is kept raw in PortSpec, just like IMEX_PORT,
+// for resolveConnectionAddrs to pair with a multi-host IMEX_TO_HOST.
+func TestToConnEnvPortListKeptRaw(t *testing.T) {
+	t.Setenv("IMEX_TO_HOST", "h1,h2")
+	t.Setenv("IMEX_TO_PORT", "5432,5433")
+	cmd, cfg := compareEnvFlags(t)
+	if _, err := applyToConnEnv(cmd.Flags(), cfg); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Like IMEX_PORT, the comma list is kept raw in PortSpec; Port still holds
+	// the flag default here, and resolveConnectionAddrs folds the list into
+	// one endpoint per host (setting Port to the first).
+	if cfg.Right.PortSpec != "5432,5433" {
+		t.Errorf("PortSpec=%q, want raw list", cfg.Right.PortSpec)
+	}
+	if err := resolveConnectionAddrs(&cfg.Right); err != nil {
+		t.Fatalf("resolveConnectionAddrs: %v", err)
+	}
+	if len(cfg.Right.Addrs) != 2 {
+		t.Errorf("Addrs = %v, want two endpoints", cfg.Right.Addrs)
+	}
+	if cfg.Right.Port != 5432 {
+		t.Errorf("Port = %d, want first endpoint port 5432", cfg.Right.Port)
+	}
+}
+
+// The right-side port default must not clobber a value that came from the
+// environment or an explicit flag — the mirror of applyEnginePort on the left.
+func TestApplyToEnginePortPrecedence(t *testing.T) {
+	pgEngine := backend.Engine("pg")
+	pg := backend.Must(pgEngine)
+
+	t.Run("engine default when nothing named", func(t *testing.T) {
+		t.Setenv("IMEX_TO_PORT", "")
+		cmd, cfg := compareEnvFlags(t)
+		cfg.Right.Port = 3306 // the left side's seed
+		applyToEnginePort(cmd, &cfg.Right, pgEngine)
+		if cfg.Right.Port != pg.DefaultPort() {
+			t.Errorf("Port = %d, want engine default %d", cfg.Right.Port, pg.DefaultPort())
+		}
+	})
+
+	t.Run("env port wins over engine default", func(t *testing.T) {
+		t.Setenv("IMEX_TO_PORT", "6543")
+		cmd, cfg := compareEnvFlags(t)
+		if _, err := applyToConnEnv(cmd.Flags(), cfg); err != nil {
+			t.Fatalf("applyToConnEnv: %v", err)
+		}
+		applyToEnginePort(cmd, &cfg.Right, pgEngine)
+		if cfg.Right.Port != 6543 {
+			t.Errorf("Port = %d, want env 6543 (not clobbered by engine default)", cfg.Right.Port)
+		}
+	})
+
+	t.Run("explicit flag wins over engine default", func(t *testing.T) {
+		t.Setenv("IMEX_TO_PORT", "")
+		cmd, cfg := compareEnvFlags(t, "--to-port", "7777")
+		applyToEnginePort(cmd, &cfg.Right, pgEngine)
+		if cfg.Right.Port != 7777 {
+			t.Errorf("Port = %d, want explicit 7777", cfg.Right.Port)
+		}
+	})
 }

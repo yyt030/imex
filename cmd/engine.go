@@ -89,6 +89,23 @@ func applyEnginePort(cmd *cobra.Command, cfg *config.Config, e backend.Engine) {
 	}
 }
 
+// applyToEnginePort is the right-side mirror of applyEnginePort for `compare`:
+// it gives the right engine its own port default unless the run named a port
+// explicitly (--to-port) or supplied one via IMEX_TO_PORT. Keeping the decision
+// in one place means the "explicit beats env beats engine default" rule is
+// identical on both sides and can be pinned by a unit test.
+func applyToEnginePort(cmd *cobra.Command, cfg *config.Config, e backend.Engine) {
+	if cmd.Flags().Changed("to-port") {
+		return
+	}
+	if strings.TrimSpace(os.Getenv("IMEX_TO_PORT")) != "" {
+		return
+	}
+	if p := backend.Must(e).DefaultPort(); cfg.Port != p {
+		cfg.Port = p
+	}
+}
+
 // checkEngineRefusals asks the engine which of this command's options it cannot
 // serve and reports the first one the run trips.
 //

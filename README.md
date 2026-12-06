@@ -2,7 +2,7 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.54.0`**（2026-12-06，**Y 档：为 `compare` 增加简称 `cmp`**——与 `export`/`exp`、`import`/`imp` 同形，`imex cmp ...` 与 `imex compare ...` 完全等价；兑现 `docs/requirements.md` 220 行与 `CONTEXT.md` 四十四节挂的 Y 档，minor 位 `0.53.0 → 0.54.0`）。用户指令「发版」兑现 220 行实现轮挂账。五面契约：仅面①变（`## compare` 帮助段在 `Usage:` 后多一个 `Aliases:` 块，note 45 重基线，本轮 oracle sections=24 identical=23 drift=0——23 活体全等、1 冻结段）；产物格式、退出码、`IMEX_*` 六变量、服务端语句全部不变。验证：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` **13 包 ok**（新增 `cmd/compare_test.go` 钉别名解析）。上一版 `v0.53.0`（2026-12-06）为 Y 档新增 compare 子命令，其收口真值为 `release:` 提交 `0fdc485`＋轻量 tag `v0.53.0`，本地与远端 main／tag 四项逐项相等、`git tag -l` 63→64（随本轮带上）。完整设计理由与实测取证见 `docs/requirements.md` 十四节「变更记录」220（cmp 别名实现）／221（本轮发版）。
+> **当前版本 `v0.55.0`**（2026-12-06，**Y 档：compare 连库日志对齐 list/show ＋ 右表专属 `IMEX_TO_*` 环境变量**——兑现 `docs/requirements.md` 222 行（连库走 PingWithRetry、带超时保护，日志逐行同形）与 223 行（右表七个 env，flag>env>默认 优先级、两套 env 互不回退）两笔挂账，minor 位 `0.54.0 → 0.55.0`）。用户指令「发版」兑现两轮实现轮挂账。五面契约：面①变（`## compare` Long 加 env 段、7 个 `--to-*` flag 行加 `(also IMEX_TO_*)` 提示，note 46 重基线）、面④变（新增 7 个 `IMEX_TO_*` 变量，左表 `IMEX_*` 六变量与行为开关不变）、面③变（日志增加 `database ping failed, retrying` WARN 与 `failed to ping database after N attempts` 文案，与 list/show/exec 同款）；面②产物格式、面⑤服务端语句不变。验证：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` **13 包 ok**（`cmd/compare_test.go` 新增 6 组 env 单测＋3 组端口优先级子测）；oracle sections=24 identical=23 drift=0——23 活体全等、1 冻结段。上一版 `v0.54.0`（2026-12-06，Y 档 cmp 简称）收口真值为 `release:` 提交 `757752e`＋轻量 tag `v0.54.0`，本地与远端 main／tag 四项逐项相等、`git tag -l` 64→65（随本轮带上）。**收口真值**：待发版后就地回填。完整设计理由与实测取证见 `docs/requirements.md` 十四节「变更记录」222（日志对齐）／223（右表 env）／224（本轮发版）。
 
 ## 目录
 
@@ -568,14 +568,16 @@ imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
   --to-user u --to-password pw --to-database db2 --to-table users
 ```
 
-左表沿用全套连接选项（`-E/-h/-P/-u/-p/-D` 与 `IMEX_*`），以 `-t/--table` 指表；右表用对称的 `--to-engine/--to-host/--to-port/--to-user/--to-password/--to-database/--to-table`，**不继承**左侧的环境变量。两侧引擎/主机/端口/库全同时共用一次连接。
+左表沿用全套连接选项（`-E/-h/-P/-u/-p/-D` 与 `IMEX_*`），以 `-t/--table` 指表；右表用对称的 `--to-*` 选项，并可改由专属环境变量 `IMEX_TO_ENGINE/HOST/PORT/USER/PASSWORD/DATABASE/TABLE` 提供（**不继承**左侧的 `IMEX_*`，两套变量互不串台，跨引擎比较必须拨向两个独立端点）。优先级与左表一致：**显式 flag > 环境变量 > 默认值**。两侧引擎/主机/端口/库全同时共用一次连接。
 
-| 选项 | 作用 |
-|------|------|
-| `-t, --table` | 左表名（必填） |
-| `--to-engine/--to-host/--to-port/--to-user/--to-password/--to-database/--to-table` | 右侧连接与表名（除 host/port/user 有默认值外均必填） |
-| `-o`/`--no-overwrite` | 报告写文件（默认 stdout） |
-| `-m/--messages` | 只接日志与错误，不接报告 |
+| 选项 | 环境变量 | 作用 |
+|------|----------|------|
+| `-t, --table` | — | 左表名（必填） |
+| `--to-engine/--to-host/--to-port/--to-user/--to-password/--to-database/--to-table` | `IMEX_TO_ENGINE/HOST/PORT/USER/PASSWORD/DATABASE/TABLE` | 右侧连接与表名（除 host/port/user 有默认值外均必填） |
+| `-o`/`--no-overwrite` | — | 报告写文件（默认 stdout） |
+| `-m/--messages` | — | 只接日志与错误，不接报告 |
+
+`--to-port` 与 `IMEX_TO_PORT` 都支持逗号分隔的多地址形式（如 `5432,5433` 配 `IMEX_TO_HOST=h1,h2`）；仅当两者都未指定时，端口才取右引擎的默认值。生效的环境变量名会记入日志（`connection values supplied by environment`），与左表同款，且只记名字不记值。
 
 **比较口径**：按列名（大小写不敏感）配对；类型按「族＋子类型＋声明宽度」严格比较，长度/精度/标度不同即 `diff`。差异分三级：`diff` 是真实结构差异，`word` 是同一概念在不同引擎的拼写/命名差异（MySQL `INT` 对 PG `integer`、`PRIMARY` 对 `<表>_pkey`），严格契约下两者都算差异。索引按「唯一性＋有序键列」的签名配对，不因引擎命名约定不同而误报。表不存在时报 exit 1（与 `show`/`list` 一致）。
 
