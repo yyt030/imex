@@ -1136,4 +1136,13 @@ done
 - **档位**：Y 档 minor——面②（产物格式多两列）、面⑤（目录 SELECT 多字段）变；面①帮助面零变、面③退出码／面④环境变量不变；minor 0.55.0→0.56.0。
 - **交付**：README 横幅 v0.56.0、requirements 就地标注 225 已兑现并追加 226 行、CONTEXT 新增本节，连同 225 行代码全落在该笔 `release:` 提交。
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok、oracle sections=24 identical=23 drift=0、over118=0。
-- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.56.0`，本地/远端四值逐项相等，`git tag -l` 66→67，`git describe`=`v0.56.0`、`imex version`=`0.56.0`，按纪律随下一轮带上。
+- **收口真值**：`release:` 提交 `0080203`（全 `0080203c5d801e8098f03f99e03aa2348842d141`）＋轻量 tag `v0.56.0`，本地/远端四值逐项相等，`git tag -l` 66→67，`git describe`=`v0.56.0`、`imex version`=`0.56.0`，随下一轮带上。
+## 五十一、227 轮实现快照（2026-12-06，「charset/collation 要比对下」；代码轮，Y 档 minor `0.56.0 → 0.57.0` 挂账待发版）
+
+- **需求**：用户推翻 225 行的 A 案（compare 不比字符集/排序规则），要求把 charset/collation 纳入 `compare`（`cmp`）的列比对。承接上一轮「MySQL 还有哪些字段类型没比较」的盘点结论。
+- **实现**：`internal/compare/schema.go` 的 `Column` 增 `Charset`/`Collation` 两字段；`catalog.go` 五引擎 columnQuery SELECT 末尾各加两列并同步扫描器（MySQL 8/9、PG/Gauss/DM/MSSQL 11/12），口径与 list 的 queries_*.go 逐字对齐；`types.go` 新增 `charsetLevel`（大小写不敏感折叠、一边空 Word、都非空不同 Diff、跨引擎按字面比不做语义映射）；`compare.go` 的 `compareColumns` 追加 charset/collation 两 Field。
+- **测试**：`catalog_test.go` 新增 `TestColumnQueryCharsetCollation`（五引擎 SELECT 列数 MySQL 10/其余 13、扫描器索引对齐、末两列取值正确）；`compare_test.go` 新增 `TestCharsetLevel`（7 格）与 `TestCompareCharsetCollation`（仅 collation 不同报 1 Diff）。
+- **契约面**：面②变（cmp 报告每列多 charset/collation 两属性）、面⑤变（compare 目录 SELECT 多取字段）；面①帮助面零变（`cmd/` 零改动，oracle 21/22 相同，唯一差异为 root 段首空行，系历史脚本读取遗留）、面③退出码／面④ `IMEX_*` 环境变量不变。
+- **验收**：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race -count=1 ./...` 13 包全 ok。
+- **状态**：Y 档 minor 挂账，未 commit/tag/push、未打包；README 横幅版本号待发版时改，真值待发版轮回填，按纪律随下一轮带上。
+- **边界**：跨引擎 charset/collation 命名体系不同按字面报 Diff，算子需自行判断语义等价；GaussDB 9.2 的 `information_schema.columns.collation_name` 仍无真机取证（与 225 行同债）。

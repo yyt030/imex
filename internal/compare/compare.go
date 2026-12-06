@@ -61,6 +61,8 @@ func compareColumns(rep *Report, l, r Column) {
 		{Kind: "column", Ref: l.Name, Attr: "key", Left: show(l.Key), Right: show(r.Key), Level: keyLevel(l.Key, r.Key)},
 		{Kind: "column", Ref: l.Name, Attr: "extra", Left: show(l.Extra), Right: show(r.Extra), Level: extraLevel(l.Extra, r.Extra)},
 		{Kind: "column", Ref: l.Name, Attr: "comment", Left: show(l.Comment), Right: show(r.Comment), Level: wordOrDiff(l.Comment, r.Comment)},
+		{Kind: "column", Ref: l.Name, Attr: "charset", Left: show(l.Charset), Right: show(r.Charset), Level: charsetLevel(l.Charset, r.Charset)},
+		{Kind: "column", Ref: l.Name, Attr: "collation", Left: show(l.Collation), Right: show(r.Collation), Level: charsetLevel(l.Collation, r.Collation)},
 	}
 	for _, f := range fields {
 		rep.add(f)

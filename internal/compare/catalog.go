@@ -16,9 +16,12 @@ import (
 // types alike; the shape they return is normalised here into Table.
 //
 // Unlike `list columns`, these statements select the length/precision/scale
-// columns as well, because strict comparison needs the declared width. That
-// makes them new server-visible statements (contract face ⑤), which is why
-// they live here in the compare package rather than reusing list.BuildQuery.
+// columns as well, because strict comparison needs the declared width. They
+// also carry the engine's charset and collation, read from the same catalogue
+// columns `list columns` uses: a difference there changes how values are stored
+// and ordered even when the declared type is identical. That makes them new
+// server-visible statements (contract face ⑤), which is why they live here in
+// the compare package rather than reusing list.BuildQuery.
 func ReadTable(ctx context.Context, db *sql.DB, engine, schema, table string) (Table, error) {
 	e := normaliseEngine(engine)
 	t := Table{Engine: e, Schema: schema, Name: table}
@@ -220,7 +223,8 @@ func buildType(word, width, precision, scale string) string {
 
 func mysqlColumnQuery(schema, table string) (string, []any, colScanner) {
 	q := "SELECT COLUMN_NAME, ORDINAL_POSITION, COLUMN_TYPE, IS_NULLABLE," +
-		" COLUMN_DEFAULT, COLUMN_KEY, EXTRA, COLUMN_COMMENT" +
+		" COLUMN_DEFAULT, COLUMN_KEY, EXTRA, COLUMN_COMMENT," +
+		" CHARACTER_SET_NAME, COLLATION_NAME" +
 		" FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?" +
 		" ORDER BY ORDINAL_POSITION"
 	return q, []any{schema, table}, func(r row) (Column, error) {
@@ -228,6 +232,7 @@ func mysqlColumnQuery(schema, table string) (string, []any, colScanner) {
 			Name: text(r, 0), Ordinal: atoi(text(r, 1)), Type: text(r, 2),
 			Nullable: text(r, 3), Default: text(r, 4), Key: text(r, 5),
 			Extra: text(r, 6), Comment: text(r, 7),
+			Charset: text(r, 8), Collation: text(r, 9),
 		}, nil
 	}
 }
@@ -255,7 +260,9 @@ func pgColumnQuery(schema, table string) (string, []any, colScanner) {
 		" c.character_maximum_length, c.numeric_precision, c.numeric_scale," +
 		" c.is_nullable, c.column_default," +
 		" CASE WHEN pk.column_name IS NOT NULL THEN 'PRI' WHEN uq.column_name IS NOT NULL THEN 'UNI' ELSE '' END," +
-		" CASE WHEN c.is_identity = 'YES' THEN 'auto_increment' WHEN c.is_generated = 'ALWAYS' THEN 'VIRTUAL GENERATED' ELSE '' END, ''" +
+		" CASE WHEN c.is_identity = 'YES' THEN 'auto_increment' WHEN c.is_generated = 'ALWAYS' THEN 'VIRTUAL GENERATED' ELSE '' END, ''," +
+		" (SELECT pg_catalog.pg_encoding_to_char(encoding) FROM pg_catalog.pg_database WHERE datname = current_database())," +
+		" COALESCE(c.collation_name, '')" +
 		" FROM information_schema.columns c" +
 		" LEFT JOIN (" +
 		"  SELECT kcu.table_schema, kcu.table_name, kcu.column_name" +
@@ -279,6 +286,7 @@ func pgColumnQuery(schema, table string) (string, []any, colScanner) {
 			Type:     buildType(text(r, 2), text(r, 3), text(r, 4), text(r, 5)),
 			Nullable: text(r, 6), Default: text(r, 7), Key: text(r, 8),
 			Extra: text(r, 9), Comment: text(r, 10),
+			Charset: text(r, 11), Collation: text(r, 12),
 		}, nil
 	}
 }
@@ -307,7 +315,7 @@ func pgIndexQuery(schema, table string) (string, []any, idxScanner) {
 
 func dmColumnQuery(schema, table string) (string, []any, colScanner) {
 	q := "SELECT COLUMN_NAME, COLUMN_ID, DATA_TYPE, DATA_LENGTH, DATA_PRECISION," +
-		" DATA_SCALE, NULLABLE, DATA_DEFAULT, '', '', ''" +
+		" DATA_SCALE, NULLABLE, DATA_DEFAULT, '', '', '', '', ''" +
 		" FROM SYS.DBA_TAB_COLUMNS WHERE UPPER(OWNER) = UPPER(?) AND TABLE_NAME = ?" +
 		" ORDER BY COLUMN_ID"
 	return q, []any{schema, table}, func(r row) (Column, error) {
@@ -316,6 +324,7 @@ func dmColumnQuery(schema, table string) (string, []any, colScanner) {
 			Type:     buildType(text(r, 2), text(r, 3), text(r, 4), text(r, 5)),
 			Nullable: text(r, 6), Default: text(r, 7), Key: text(r, 8),
 			Extra: text(r, 9), Comment: text(r, 10),
+			Charset: text(r, 11), Collation: text(r, 12),
 		}, nil
 	}
 }
@@ -334,7 +343,8 @@ func dmIndexQuery(schema, table string) (string, []any, idxScanner) {
 
 func mssqlColumnQuery(schema, table string) (string, []any, colScanner) {
 	q := "SELECT c.name, c.column_id, ty.name, c.max_length, c.precision, c.scale," +
-		" c.is_nullable, '', '', COALESCE(c.is_identity, 0), ''" +
+		" c.is_nullable, '', '', COALESCE(c.is_identity, 0), ''," +
+		" '', COALESCE(c.collation_name, '')" +
 		" FROM sys.columns c" +
 		" JOIN sys.objects o ON o.object_id = c.object_id" +
 		" JOIN sys.schemas s ON s.schema_id = o.schema_id" +
@@ -348,6 +358,7 @@ func mssqlColumnQuery(schema, table string) (string, []any, colScanner) {
 			Type:     buildType(text(r, 2), text(r, 3), text(r, 4), text(r, 5)),
 			Nullable: text(r, 6), Default: text(r, 7), Key: text(r, 8),
 			Extra: text(r, 9), Comment: text(r, 10),
+			Charset: text(r, 11), Collation: text(r, 12),
 		}, nil
 	}
 }

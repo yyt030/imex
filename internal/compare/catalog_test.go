@@ -42,6 +42,109 @@ func TestColumnQueryAllEngines(t *testing.T) {
 	}
 }
 
+// countSelectColumns counts the top-level comma-separated items between the
+// outer SELECT and its matching FROM, ignoring commas nested in parentheses
+// (COALESCE, CASE and PG's charset subquery all carry such commas). Mirrors the
+// helper in internal/list so the two packages pin the same query-shape rule.
+func countSelectColumns(q string) int {
+	upper := strings.ToUpper(q)
+	start, from, depth := -1, -1, 0
+	for i := 0; i < len(q); i++ {
+		switch upper[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		if depth != 0 {
+			continue
+		}
+		if start < 0 && strings.HasPrefix(upper[i:], "SELECT ") {
+			start = i + len("SELECT ")
+			i = start - 1
+			continue
+		}
+		if start >= 0 && from < 0 && i > start && upper[i] == 'F' &&
+			(i == 0 || q[i-1] == ' ' || q[i-1] == '\n' || q[i-1] == '\t') &&
+			strings.HasPrefix(upper[i:], "FROM ") {
+			from = i
+			break
+		}
+	}
+	if start < 0 {
+		return 0
+	}
+	if from < 0 {
+		from = len(q)
+	}
+	depth, n := 0, 1
+	for _, ch := range q[start:from] {
+		switch ch {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// TestColumnQueryCharsetCollation pins the two new columns on all five
+// engines: the SELECT must contain exactly as many columns as the scanner
+// reads, charset/collation must be the last two, and the scanner must pull the
+// value at that index into the Column (not an adjacent one).
+func TestColumnQueryCharsetCollation(t *testing.T) {
+	cases := []struct {
+		engine       string
+		wantCols     int
+		charsetIdx   int
+		collationIdx int
+	}{
+		{string(backend.EngineMySQL), 10, 8, 9},
+		{string(backend.EnginePG), 13, 11, 12},
+		{string(backend.EngineGauss), 13, 11, 12},
+		{string(backend.EngineDM), 13, 11, 12},
+		{string(backend.EngineMSSQL), 13, 11, 12},
+	}
+	for _, tc := range cases {
+		t.Run(tc.engine, func(t *testing.T) {
+			q, _, scan, err := columnQuery(tc.engine, "db", "tbl")
+			if err != nil {
+				t.Fatalf("columnQuery: %v", err)
+			}
+			if got := countSelectColumns(q); got != tc.wantCols {
+				t.Errorf("SELECT has %d columns, want %d: %s", got, tc.wantCols, q)
+			}
+			for _, fragment := range []string{"CHARACTER_SET_NAME", "COLLATION_NAME"} {
+				if tc.engine == string(backend.EngineMySQL) {
+					if !strings.Contains(strings.ToUpper(q), fragment) {
+						t.Errorf("query missing %s", fragment)
+					}
+				}
+			}
+			// Build a row of the right width with distinct markers at the
+			// charset/collation indices; the scanner must map them correctly.
+			r := make(row, tc.wantCols)
+			for i := range r {
+				r[i] = textNull("v")
+			}
+			r[tc.charsetIdx] = textNull("utf8mb4")
+			r[tc.collationIdx] = textNull("utf8mb4_bin")
+			col, err := scan(r)
+			if err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			if col.Charset != "utf8mb4" || col.Collation != "utf8mb4_bin" {
+				t.Errorf("scanned charset/collation = %q/%q, want utf8mb4/utf8mb4_bin", col.Charset, col.Collation)
+			}
+		})
+	}
+}
+
 func TestQuestionToDollar(t *testing.T) {
 	cases := []struct {
 		in, want string

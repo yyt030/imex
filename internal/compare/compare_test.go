@@ -74,6 +74,45 @@ func TestNullableLevel(t *testing.T) {
 	}
 }
 
+func TestCharsetLevel(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want Level
+	}{
+		{"utf8mb4", "utf8mb4", Same},
+		{"utf8mb4", "UTF8MB4", Same}, // names are case-insensitive identifiers
+		{"", "", Same},
+		{"utf8mb4", "", Word}, // engine reports nothing on this side
+		{"", "utf8mb4_general_ci", Word},
+		{"utf8mb4", "utf8mb4_general_ci", Diff},
+		{"UTF8", "utf8mb4", Diff}, // cross-engine names compared as spelled
+	}
+	for _, tc := range cases {
+		if got := charsetLevel(tc.a, tc.b); got != tc.want {
+			t.Errorf("charsetLevel(%q,%q) = %s, want %s", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestCompareCharsetCollation(t *testing.T) {
+	left := Table{
+		Engine: "mysql", Name: "t",
+		Cols: []Column{{Name: "name", Type: "varchar(64)", Charset: "utf8mb4", Collation: "utf8mb4_bin"}},
+	}
+	right := Table{
+		Engine: "mysql", Name: "t",
+		Cols: []Column{{Name: "name", Type: "varchar(64)", Charset: "utf8mb4", Collation: "utf8mb4_general_ci"}},
+	}
+	rep := Compare(left, right)
+	if rep.Same || rep.Counts.Diff != 1 {
+		t.Fatalf("want one charset-family diff, got same=%v counts=%+v fields=%+v", rep.Same, rep.Counts, rep.Fields)
+	}
+	f := rep.Fields[0]
+	if f.Attr != "collation" || f.Left != "utf8mb4_bin" || f.Right != "utf8mb4_general_ci" || f.Level != Diff {
+		t.Errorf("unexpected collation field: %+v", f)
+	}
+}
+
 func TestCompareSame(t *testing.T) {
 	left := Table{
 		Engine: "mysql", Schema: "db", Name: "t",

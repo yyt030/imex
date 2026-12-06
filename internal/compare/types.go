@@ -258,6 +258,27 @@ func keyLevel(a, b string) Level {
 	return Diff
 }
 
+// charsetLevel compares a column's charset or collation name. The names are
+// identifiers and case-insensitive on every engine that reports them, so they
+// are upper-cased before comparison. An empty value means the engine reports
+// nothing for this column -- DM reports neither, MSSQL has no column charset,
+// and MySQL/PG leave collation empty for non-character columns -- so a blank
+// against a value is a Word difference (same engine vocabulary gap as keyLevel),
+// not a real one. Two non-empty but different names are a real Diff: they change
+// how values are stored and ordered even when the declared type is identical.
+// Cross-engine names are compared as spelled (MySQL utf8mb4 vs PG UTF8), not
+// semantically mapped, in keeping with the tool's faithful-over-forgiving rule.
+func charsetLevel(a, b string) Level {
+	na, nb := strings.ToUpper(strings.TrimSpace(a)), strings.ToUpper(strings.TrimSpace(b))
+	if na == nb {
+		return Same
+	}
+	if na == "" || nb == "" {
+		return Word
+	}
+	return Diff
+}
+
 // extraLevel compares identity/generated markers. auto_increment (MySQL) and
 // an identity column (PG/MSSQL) are the same concept; a bare empty extra on
 // the other side is a Word difference.

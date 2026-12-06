@@ -47,14 +47,16 @@ func (l Level) String() string {
 // display width, e.g. "int(11)"); the other fields are whatever the engine
 // reports, left empty where it reports nothing.
 type Column struct {
-	Name     string
-	Ordinal  int
-	Type     string // raw type word, e.g. "int(11)", "character varying", "NUMBER"
-	Nullable string // "YES"/"NO"/"Y"/"N"/"0"/"1" depending on the engine
-	Default  string // raw default text
-	Key      string // "PRI"/"UNI"/"MUL"/"" (DM/MSSQL report nothing)
-	Extra    string // "auto_increment"/"VIRTUAL GENERATED"/"" ...
-	Comment  string
+	Name      string
+	Ordinal   int
+	Type      string // raw type word, e.g. "int(11)", "character varying", "NUMBER"
+	Nullable  string // "YES"/"NO"/"Y"/"N"/"0"/"1" depending on the engine
+	Default   string // raw default text
+	Key       string // "PRI"/"UNI"/"MUL"/"" (DM/MSSQL report nothing)
+	Extra     string // "auto_increment"/"VIRTUAL GENERATED"/"" ...
+	Comment   string
+	Charset   string // character set name; empty where the engine reports none
+	Collation string // collation name; empty where the engine reports none
 }
 
 // IndexCol is one position of an index key.
