@@ -18,6 +18,11 @@ func main() {
 			strings.Contains(err.Error(), "unknown command") {
 			os.Exit(2)
 		}
+		// compare --fail-on-diff succeeded but found real differences: exit 3
+		// so CI can gate on it, distinct from a runtime failure (1).
+		if common.IsDifferencesError(err) {
+			os.Exit(3)
+		}
 		os.Exit(1)
 	}
 }

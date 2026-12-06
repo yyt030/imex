@@ -28,3 +28,24 @@ func IsUsageError(err error) bool {
 	var ue *UsageError
 	return errors.As(err, &ue)
 }
+
+// DifferencesError is the non-fatal signal from `compare --fail-on-diff`: the
+// report was produced normally, but at least one real structural diff was
+// found and the caller asked for a nonzero exit so CI can gate on it. It is not
+// a runtime failure, so Execute() does not log it as "command failed"; main.go
+// maps it to exit code 3, distinct from 1 (runtime error) and 2 (usage error).
+// Word-level spelling differences never carry this signal.
+type DifferencesError struct {
+	Diff int
+}
+
+func (e *DifferencesError) Error() string {
+	return fmt.Sprintf("tables differ (%d diff)", e.Diff)
+}
+
+// IsDifferencesError reports whether err (possibly wrapped) is a
+// DifferencesError.
+func IsDifferencesError(err error) bool {
+	var de *DifferencesError
+	return errors.As(err, &de)
+}

@@ -718,6 +718,11 @@ as differences. Index key columns are compared in order.
 The report goes to stdout, or to --output when named. --messages only takes
 the command log and the errors, never the report.
 
+By default the command exits 0 whether or not differences are found. With
+--fail-on-diff it exits 3 when the report contains at least one real "diff"
+(row-level spelling "word" differences alone never trigger it), so a CI job
+can gate on structural drift. The report is still written in full.
+
 Usage:
   imex compare [flags]
 
@@ -729,6 +734,7 @@ Flags:
   -D, --database string                 Database of the left table (also IMEX_DATABASE)
       --default-charset string          Connection charset for the left table (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-on-diff                    Exit with code 3 when real structural diffs are found (word-level spelling differences do not count)
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for compare
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")

@@ -25,7 +25,10 @@ func TestCanonType(t *testing.T) {
 		{"bit(8)", "binary", "8"},
 		{"bytea", "binary", ""},
 		{"timestamp without time zone", "timestamp", ""},
-		{"datetime(6)", "datetime", ""},
+		{"datetime(6)", "datetime", "6"},
+		{"datetime(3)", "datetime", "3"},
+		{"enum('a','b')", "other:enum", "'a','b'"},
+		{"set('x','y')", "other:set", "'x','y'"},
 	}
 	for _, tc := range cases {
 		got := canon(tc.raw)
@@ -48,6 +51,12 @@ func TestTypeLevel(t *testing.T) {
 		{"NUMBER(10,2)", "decimal(10,2)", Word},
 		{"decimal(10,2)", "decimal(10,3)", Diff},
 		{"timestamp without time zone", "datetime", Word}, // same wall-clock concept, different spelling
+		{"datetime(3)", "datetime(6)", Diff},              // fractional-second precision is a real difference
+		{"datetime(3)", "timestamp(3)", Word},             // same precision, cross-engine spelling
+		{"enum('a','b')", "enum('a','b')", Same},
+		{"enum('a','b')", "enum('a','b','c')", Diff}, // member set changes what the column accepts
+		{"enum('a','b')", "enum('b','a')", Diff},     // enum ordinal encoding depends on order
+		{"set('x','y')", "set('x','z')", Diff},
 	}
 	for _, tc := range cases {
 		got := typeLevel(Column{Type: tc.a}, Column{Type: tc.b})
@@ -85,7 +94,10 @@ func TestCharsetLevel(t *testing.T) {
 		{"utf8mb4", "", Word}, // engine reports nothing on this side
 		{"", "utf8mb4_general_ci", Word},
 		{"utf8mb4", "utf8mb4_general_ci", Diff},
-		{"UTF8", "utf8mb4", Diff}, // cross-engine names compared as spelled
+		{"UTF8", "utf8mb4", Same},                   // PG UTF8 == MySQL utf8mb4, same 1-4 byte encoding
+		{"utf8mb3", "utf8mb4", Diff},                // 3-byte vs 4-byte, not folded
+		{"UTF8", "utf8mb3", Diff},                   // PG full UTF-8 vs MySQL's 3-byte cap
+		{"utf8mb4_general_ci", "utf8mb4_bin", Diff}, // collations are never aliased
 	}
 	for _, tc := range cases {
 		if got := charsetLevel(tc.a, tc.b); got != tc.want {
@@ -218,6 +230,56 @@ func TestCompareIndexColumns(t *testing.T) {
 	}
 	if missing != 2 {
 		t.Errorf("expected 2 missing-index diffs, got %+v", rep.Fields)
+	}
+}
+
+func TestCompareDuplicateIndexSignatures(t *testing.T) {
+	// MySQL allows k1(a) and k2(a) on the same column under different names.
+	// The signature is a multiset: left has two, right has one, so the surplus
+	// must surface as a real Diff. The old map[string]Index form dropped the
+	// duplicate and emitted two identical Word rows instead.
+	left := Table{Engine: "mysql", Name: "t", Idx: []Index{
+		{Name: "k1", NonUnique: "1", Cols: []IndexCol{{1, "a"}}},
+		{Name: "k2", NonUnique: "1", Cols: []IndexCol{{1, "a"}}},
+	}}
+	right := Table{Engine: "mysql", Name: "t", Idx: []Index{
+		{Name: "k1", NonUnique: "1", Cols: []IndexCol{{1, "a"}}},
+	}}
+	rep := Compare(left, right)
+	if rep.Same || rep.Counts.Diff != 1 || rep.Counts.Word != 0 {
+		t.Fatalf("want 1 diff 0 word, got same=%v counts=%+v fields=%+v", rep.Same, rep.Counts, rep.Fields)
+	}
+	f := rep.Fields[0]
+	if f.Kind != "missing index" || f.Ref != "k2" || f.Attr != "in right table" {
+		t.Errorf("unexpected surplus field: %+v", f)
+	}
+}
+
+func TestCompareDuplicateIndexSignaturesBalanced(t *testing.T) {
+	// Two indexes on each side with the same signature but different names:
+	// pairing in sorted name order yields exactly two Word name fields, no
+	// missing-index rows and no duplicates.
+	left := Table{Engine: "mysql", Name: "t", Idx: []Index{
+		{Name: "k2", NonUnique: "1", Cols: []IndexCol{{1, "a"}}},
+		{Name: "k1", NonUnique: "1", Cols: []IndexCol{{1, "a"}}},
+	}}
+	right := Table{Engine: "mysql", Name: "t", Idx: []Index{
+		{Name: "k3", NonUnique: "1", Cols: []IndexCol{{1, "a"}}},
+		{Name: "k4", NonUnique: "1", Cols: []IndexCol{{1, "a"}}},
+	}}
+	rep := Compare(left, right)
+	if rep.Same || rep.Counts.Diff != 0 || rep.Counts.Word != 2 {
+		t.Fatalf("want 0 diff 2 word, got same=%v counts=%+v fields=%+v", rep.Same, rep.Counts, rep.Fields)
+	}
+	refs := map[string]bool{}
+	for _, f := range rep.Fields {
+		refs[f.Ref] = true
+		if f.Kind != "index" || f.Attr != "name" {
+			t.Errorf("unexpected field: %+v", f)
+		}
+	}
+	if !refs["k1"] || !refs["k2"] {
+		t.Errorf("want one Word per left index, got refs=%v", refs)
 	}
 }
 

@@ -18,6 +18,11 @@ type CompareConfig struct {
 	NoOverwrite bool
 	Header      string
 	NoColNames  bool
+
+	// FailOnDiff turns a report with real structural diffs into exit code 3
+	// (see common.DifferencesError), so CI can gate on it. Word-level spelling
+	// differences never trigger it. Off by default for backward compatibility.
+	FailOnDiff bool
 }
 
 // NewCompareConfig seeds both sides with the same defaults every connection

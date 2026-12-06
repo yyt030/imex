@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
 	"github.com/imex/internal/backend"
@@ -251,4 +252,50 @@ func TestApplyToEnginePortPrecedence(t *testing.T) {
 			t.Errorf("Port = %d, want explicit 7777", cfg.Right.Port)
 		}
 	})
+}
+
+// TestFailOnDiffFlag pins the new CI gate: the flag is registered on compare
+// (and therefore on its cmp alias), defaults to off for backward compatibility,
+// and becomes true only when explicitly set.
+func TestFailOnDiffFlag(t *testing.T) {
+	t.Run("default off", func(t *testing.T) {
+		_, cfg := compareEnvFlags(t)
+		if cfg.FailOnDiff {
+			t.Error("FailOnDiff = true by default, want false (backward compatible)")
+		}
+	})
+	t.Run("explicit on", func(t *testing.T) {
+		_, cfg := compareEnvFlags(t, "--fail-on-diff")
+		if !cfg.FailOnDiff {
+			t.Error("--fail-on-diff did not set FailOnDiff")
+		}
+	})
+	// The alias must carry the same flag set: cmp resolves to the same command
+	// object, so --fail-on-diff is accepted there too.
+	leaf, _, err := rootCmd.Find([]string{"cmp", "--fail-on-diff"})
+	if err != nil {
+		t.Fatalf("Find(cmp --fail-on-diff): %v", err)
+	}
+	if leaf.Flags().Lookup("fail-on-diff") == nil {
+		t.Error("cmp has no --fail-on-diff flag")
+	}
+}
+
+// TestDifferencesErrorSignal pins the exit-code-3 signal: it is recognised
+// through wrapping, is not a usage error, and reports the diff count.
+func TestDifferencesErrorSignal(t *testing.T) {
+	sig := &common.DifferencesError{Diff: 7}
+	if !common.IsDifferencesError(sig) {
+		t.Error("bare DifferencesError not recognised")
+	}
+	wrapped := errors.Wrap(sig, "compare")
+	if !common.IsDifferencesError(wrapped) {
+		t.Error("wrapped DifferencesError not recognised")
+	}
+	if common.IsUsageError(wrapped) {
+		t.Error("DifferencesError must not be a usage error (would exit 2)")
+	}
+	if !strings.Contains(wrapped.Error(), "7 diff") {
+		t.Errorf("error text %q does not carry the diff count", wrapped.Error())
+	}
 }

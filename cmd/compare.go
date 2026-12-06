@@ -48,7 +48,12 @@ engines (MySQL INT against PG integer). Under the strict contract both count
 as differences. Index key columns are compared in order.
 
 The report goes to stdout, or to --output when named. --messages only takes
-the command log and the errors, never the report.`,
+the command log and the errors, never the report.
+
+By default the command exits 0 whether or not differences are found. With
+--fail-on-diff it exits 3 when the report contains at least one real "diff"
+(row-level spelling "word" differences alone never trigger it), so a CI job
+can gate on structural drift. The report is still written in full.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -76,6 +81,8 @@ func registerCompareFlags(cmd *cobra.Command, cfg *config.CompareConfig) {
 	})
 	f.StringVarP(&cfg.LeftTable, "table", "t", "", "Left table to compare")
 	f.StringVar(&cfg.Header, "header", string(config.HeaderOn), "Include the header row (on/off)")
+	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false,
+		"Exit with code 3 when real structural diffs are found (word-level spelling differences do not count)")
 
 	// --- right side: symmetric --to-* flags (no shorthands; -h/-P/-u/-p/-D/-t
 	// are already taken by the left side) ---
@@ -205,7 +212,16 @@ func runCompare(cmd *cobra.Command, cfg *config.CompareConfig) error {
 	if err := compare.Render(sink, report); err != nil {
 		return errors.Wrap(err, "failed to render report")
 	}
-	return sink.Flush()
+	if err := sink.Flush(); err != nil {
+		return err
+	}
+	// The report is already on its way out; only now signal CI. Real diffs
+	// (not word-level spelling differences) with --fail-on-diff produce exit
+	// code 3 via common.DifferencesError.
+	if cfg.FailOnDiff && report.Counts.Diff > 0 {
+		return &common.DifferencesError{Diff: report.Counts.Diff}
+	}
+	return nil
 }
 
 func validateCompareConfig(cfg *config.CompareConfig) error {

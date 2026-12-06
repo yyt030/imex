@@ -123,7 +123,17 @@ func familyOf(word, args string) string {
 }
 
 // widthOf returns the meaningful width tuple. Display widths on integer types
-// are ignored; width on strings and precision/scale on decimals are kept.
+// are ignored; width on strings, precision/scale on decimals, fractional-second
+// precision on date-times and the member list on ENUM/SET are kept.
+//
+// ENUM/SET deserve special care: canon folds their family to other:enum /
+// other:set and their sub to the bare word, so without carrying args into Width
+// two enums with different members would compare equal in family/sub/width and
+// be graded merely Word by the raw-spelling fallback. The member list is part
+// of the type's meaning — adding, removing or reordering a member changes both
+// the accepted values and their ordinal encoding — so it must be a real Diff.
+// Likewise DATETIME(3) against DATETIME(6) changes the stored precision and is
+// a real Diff, not a spelling variant.
 func widthOf(family, args, sub string) string {
 	switch family {
 	case "string", "binary":
@@ -134,9 +144,9 @@ func widthOf(family, args, sub string) string {
 			return "max"
 		}
 		return args
-	case "decimal":
+	case "decimal", "float", "datetime", "timestamp", "time", "timetz":
 		return args
-	case "float":
+	case "other:enum", "other:set":
 		return args
 	default:
 		return ""
@@ -258,18 +268,36 @@ func keyLevel(a, b string) Level {
 	return Diff
 }
 
+// charsetAliases folds a handful of names that are genuinely the same encoding
+// onto one canonical spelling. MySQL spells full UTF-8 "utf8mb4" while PG/Gauss
+// spell it "UTF8"; both cover the same 1-4 byte range, so treating them as a
+// real Diff made every cross-engine varchar column look structurally broken.
+// Deliberately absent: "utf8"/"utf8mb3" (3-byte cap -- a real difference from
+// utf8mb4), and every collation name (utf8mb4_bin vs utf8mb4_general_ci are
+// different ordering rules and must stay Diff).
+var charsetAliases = map[string]string{
+	"UTF8MB4": "UTF8",
+}
+
+func canonCharset(s string) string {
+	n := strings.ToUpper(strings.TrimSpace(s))
+	if folded, ok := charsetAliases[n]; ok {
+		return folded
+	}
+	return n
+}
+
 // charsetLevel compares a column's charset or collation name. The names are
 // identifiers and case-insensitive on every engine that reports them, so they
-// are upper-cased before comparison. An empty value means the engine reports
-// nothing for this column -- DM reports neither, MSSQL has no column charset,
-// and MySQL/PG leave collation empty for non-character columns -- so a blank
-// against a value is a Word difference (same engine vocabulary gap as keyLevel),
-// not a real one. Two non-empty but different names are a real Diff: they change
-// how values are stored and ordered even when the declared type is identical.
-// Cross-engine names are compared as spelled (MySQL utf8mb4 vs PG UTF8), not
-// semantically mapped, in keeping with the tool's faithful-over-forgiving rule.
+// are upper-cased (and alias-folded, see charsetAliases) before comparison. An
+// empty value means the engine reports nothing for this column -- DM reports
+// neither, MSSQL has no column charset, and MySQL/PG leave collation empty for
+// non-character columns -- so a blank against a value is a Word difference
+// (same engine vocabulary gap as keyLevel), not a real one. Two non-empty but
+// different names are a real Diff: they change how values are stored and
+// ordered even when the declared type is identical.
 func charsetLevel(a, b string) Level {
-	na, nb := strings.ToUpper(strings.TrimSpace(a)), strings.ToUpper(strings.TrimSpace(b))
+	na, nb := canonCharset(a), canonCharset(b)
 	if na == nb {
 		return Same
 	}

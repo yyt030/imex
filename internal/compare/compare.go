@@ -76,44 +76,64 @@ func compareColumns(rep *Report, l, r Column) {
 // indexes with the same signature are considered the same index, and their
 // differing names are reported as a single Word field. Key order matters:
 // (a,b) and (b,a) have different signatures.
+//
+// Signatures are a multiset, not a set: MySQL happily allows two indexes on
+// the same column with different names (k1(a), k2(a)). Grouping by signature
+// must therefore count occurrences, not keep one Index per signature — the
+// old map[string]Index form silently dropped the extra index and emitted
+// duplicated Word rows against the single index on the other side. Each
+// signature group is paired in sorted name order; the surplus on either side
+// becomes a real missing-index Diff.
 func compareIndexes(rep *Report, l, r []Index) {
-	lSig := map[string]Index{}
-	rSig := map[string]Index{}
-	lSigs := make([]string, 0, len(l))
-	rSigs := make([]string, 0, len(r))
+	lSig := map[string][]Index{}
+	rSig := map[string][]Index{}
 	for _, ix := range l {
 		k := indexSignature(ix)
-		lSig[k] = ix
-		lSigs = append(lSigs, k)
+		lSig[k] = append(lSig[k], ix)
 	}
 	for _, ix := range r {
 		k := indexSignature(ix)
-		rSig[k] = ix
-		rSigs = append(rSigs, k)
+		rSig[k] = append(rSig[k], ix)
 	}
-	sort.Strings(lSigs)
-	sort.Strings(rSigs)
+	keys := make([]string, 0, len(lSig)+len(rSig))
+	seen := map[string]bool{}
+	for _, ix := range l {
+		k := indexSignature(ix)
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	for _, ix := range r {
+		k := indexSignature(ix)
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
 
-	matchedR := map[string]bool{}
-	for _, k := range lSigs {
-		li := lSig[k]
-		ri, ok := rSig[k]
-		if !ok {
+	for _, k := range keys {
+		ls, rs := lSig[k], rSig[k]
+		sort.Slice(ls, func(i, j int) bool { return strings.ToLower(ls[i].Name) < strings.ToLower(ls[j].Name) })
+		sort.Slice(rs, func(i, j int) bool { return strings.ToLower(rs[i].Name) < strings.ToLower(rs[j].Name) })
+		pairs := len(ls)
+		if len(rs) < pairs {
+			pairs = len(rs)
+		}
+		for i := 0; i < pairs; i++ {
+			li, ri := ls[i], rs[i]
+			// Same signature: the index is structurally identical. A different
+			// engine-chosen name is a Word difference, not a real one.
+			if nameLevel := wordOrDiff(strings.ToLower(li.Name), strings.ToLower(ri.Name)); nameLevel != Same {
+				rep.add(Field{Kind: "index", Ref: li.Name, Attr: "name",
+					Left: li.Name, Right: ri.Name, Level: Word})
+			}
+		}
+		for _, li := range ls[pairs:] {
 			rep.add(Field{Kind: "missing index", Ref: li.Name, Attr: "in right table", Left: indexDesc(li), Right: "", Level: Diff})
-			continue
 		}
-		matchedR[k] = true
-		// Same signature: the index is structurally identical. A different
-		// engine-chosen name is a Word difference, not a real one.
-		nameLevel := wordOrDiff(strings.ToLower(li.Name), strings.ToLower(ri.Name))
-		if nameLevel != Same {
-			rep.add(Field{Kind: "index", Ref: li.Name, Attr: "name",
-				Left: li.Name, Right: ri.Name, Level: Word})
-		}
-	}
-	for _, k := range rSigs {
-		if !matchedR[k] {
-			ri := rSig[k]
+		for _, ri := range rs[pairs:] {
 			rep.add(Field{Kind: "missing index", Ref: ri.Name, Attr: "in left table", Left: "", Right: indexDesc(ri), Level: Diff})
 		}
 	}

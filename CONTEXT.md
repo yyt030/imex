@@ -1152,4 +1152,17 @@ done
 - **档位**：Z 档 patch——五面全不变（`cmd/` 零改动、帮助面零变、产物格式／退出码／`IMEX_*` 环境变量／发往服务端语句均不变），旧版 `v0.52.1`／`v0.52.2` 同类先例；patch 0.57.0→0.57.1。
 - **交付**：README 横幅 v0.57.1（Z 档文案）、requirements 就地标注 227 已兑现并追加 228 行、CONTEXT 新增本节，三份文档落在该笔 `release:` 提交；轻量 tag `v0.57.1` 打在该 HEAD。
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok（无代码改动，复跑确认）。
-- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.57.1`，本地/远端四值逐项相等，`git tag -l` 68→69，`git describe`=`v0.57.1`、`imex version`=`0.57.1`，按纪律随下一轮带上。
+- **收口真值**：`release:` 提交 `3441ded`（全 3441ded13f75df8935f89819652b55b6535c8648）＋轻量 tag `v0.57.1`，本地/远端四值逐项相等，`git tag -l` 68→69，`git describe`=`v0.57.1`、`imex version`=`0.57.1`，按纪律随下一轮带上。
+
+## 五十三、229 轮实现快照（2026-12-06，「执行个完整的 cmp 看缺陷」→「是的 继续」授权修复；代码轮，Y 档 minor `0.57.1 → 0.58.0` 挂账待发版）
+
+- **需求**：用户要求真实跑一轮完整 cmp 并打印输出、盘点剩余缺陷。实测 7 轮（MySQL 同库相同/差异表、边界类型表、MySQL↔PG 跨引擎、重复索引签名、表不存在、-o/-m 分流），确认四项缺陷后回令「是的 继续」按建议顺序修复。
+- **P0 退出码无区分能力**：相同表与 7 DIFF 表均退出 0，CI 无法判定结构漂移。新增 `common.DifferencesError` + `IsDifferencesError`（pkg/errors 包装可识别、非 UsageError）；`main.go` 映射退出码 3（1=运行错误、2=用法错误、3=有真实 diff）；`root.go` 的 `Execute()` 不再把该信号记成 `command failed`；`config.CompareConfig.FailOnDiff` + `cmd/compare.go` 的 `--fail-on-diff`（默认 off 向后兼容），报告 flush 后仅当 `Counts.Diff>0` 返回信号，**word 拼写差异不触发**（跨引擎必现，触发会永远失败）。实测：默认有差异仍 0；带 flag 有 DIFF→3、相同→0、跨引擎仅 word→0，报告完整且 `command failed` 命中 0。
+- **P1 重复索引签名漏报**：`compareIndexes` 原用 `map[string]Index`，MySQL 同列两名索引 k1(a)/k2(a) 互相覆盖，左 2 右 1 报成 2 条重复 WORD、0 DIFF。改为 `map[string][]Index` 多重集，签名组内按名字排序逐对配对，余量报 `missing index` DIFF；实测修正为 1 DIFF。
+- **P1 ENUM/SET 与 datetime 精度降级**：`widthOf` 原丢弃 `other:enum`/`other:set` 参数与 datetime 精度，值集合/精度变化只报 WORD。现保留成员列表与 datetime/timestamp/time/timetz 精度到 Width；实测 `enum('a','b')`↔`enum('a','b','c')`、`set('x','y')`↔`set('x','z')`、`datetime(3)`↔`datetime(6)` 全部升为 DIFF。
+- **P1 跨引擎 charset 误报＋噪音**：新增 `charsetAliases`（仅 `UTF8MB4`→`UTF8`；刻意不折叠 utf8mb3 的 3 字节上限、不折叠任何 collation）；PG/Gauss columnQuery 把库级 `pg_encoding_to_char(encoding)` 用 `CASE WHEN c.data_type IN (...) ELSE ''` 限定到字符列，消除 int/decimal 列的 `(none) vs UTF8` 噪音。实测跨引擎从 1 DIFF/9 WORD 降为 0 DIFF/6 WORD，剩余全是真实拼写差。
+- **测试**：`compare_test.go`（重复索引 2 用例、enum/set/datetime 精度、charset 别名 5 格）、`catalog_test.go`（`TestPGCharsetOnlyForCharacterColumns`）、`cmd/compare_test.go`（`TestFailOnDiffFlag`、`TestDifferencesErrorSignal`）。
+- **契约面**：面①帮助面变（新增 `--fail-on-diff`＋Long 段落，oracle compare 段 64→70 行重基线）、面②cmp 报告分级与内容变、面③退出码变（新增 3）、面⑤服务端语句变（PG charset CASE 限定）；面④ `IMEX_*` 环境变量不变。
+- **验收**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok；oracle 24 段中 compare 段一致，余 2 段差异为冻结的 version 快照与 root 段首空行历史遗留，均非本轮引入。
+- **状态**：Y 档 minor 挂账，未 commit/tag/push、未打包；README 横幅版本号待发版时改，真值待发版轮回填，按纪律随下一轮带上。
+- **边界**：charset 别名只折叠 utf8mb4↔UTF8，utf8mb3 与所有 collation 仍按字面比报 DIFF；`--fail-on-diff` 只对 diff 计数、不理 word，跨引擎表不会误触退出 3；GaussDB 9.2 charset 真机取证仍缺（与 227 行同债）。测试表 cmp_probe_l/r、cmp_meta_l/r、cmp_dupsig_l/r 留在 imexdb，容器已启动（未拉取新镜像）。

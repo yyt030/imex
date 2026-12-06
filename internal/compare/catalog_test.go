@@ -145,6 +145,24 @@ func TestColumnQueryCharsetCollation(t *testing.T) {
 	}
 }
 
+// TestPGCharsetOnlyForCharacterColumns pins the fix for cross-engine charset
+// noise: the database encoding must be reported only for character columns,
+// not stamped onto every int/decimal column where MySQL reports NULL.
+func TestPGCharsetOnlyForCharacterColumns(t *testing.T) {
+	for _, e := range []string{string(backend.EnginePG), string(backend.EngineGauss)} {
+		q, _, _, err := columnQuery(e, "db", "tbl")
+		if err != nil {
+			t.Fatalf("%s columnQuery: %v", e, err)
+		}
+		if !strings.Contains(q, "c.data_type IN ('character varying', 'character', 'text', 'citext', 'name')") {
+			t.Errorf("%s charset not scoped to character columns: %s", e, q)
+		}
+		if !strings.Contains(q, "ELSE '' END") {
+			t.Errorf("%s charset has no empty fallback for non-character columns", e)
+		}
+	}
+}
+
 func TestQuestionToDollar(t *testing.T) {
 	cases := []struct {
 		in, want string

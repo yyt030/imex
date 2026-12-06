@@ -218,7 +218,11 @@ func envTruthy(name string) bool {
 // Execute runs the root command and surfaces errors, optionally with stack traces.
 func Execute() error {
 	err := rootCmd.Execute()
-	if err != nil {
+	// A compare --fail-on-diff result is a successful run whose report simply
+	// found real differences; it is not a command failure. main.go turns it
+	// into exit code 3, but logging it as "command failed" would mislead the
+	// --messages file and the console.
+	if err != nil && !common.IsDifferencesError(err) {
 		if common.ErrorStack {
 			common.Logger.Error("command failed", "error", fmt.Sprintf("%+v", err))
 		} else {

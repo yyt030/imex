@@ -261,7 +261,13 @@ func pgColumnQuery(schema, table string) (string, []any, colScanner) {
 		" c.is_nullable, c.column_default," +
 		" CASE WHEN pk.column_name IS NOT NULL THEN 'PRI' WHEN uq.column_name IS NOT NULL THEN 'UNI' ELSE '' END," +
 		" CASE WHEN c.is_identity = 'YES' THEN 'auto_increment' WHEN c.is_generated = 'ALWAYS' THEN 'VIRTUAL GENERATED' ELSE '' END, ''," +
-		" (SELECT pg_catalog.pg_encoding_to_char(encoding) FROM pg_catalog.pg_database WHERE datname = current_database())," +
+		// The database encoding is not a column property. PG has no per-column
+		// charset, so report it only for character columns -- exactly where
+		// MySQL's CHARACTER_SET_NAME is non-NULL. Leaving it on every column
+		// makes id/qty look like "(none) vs UTF8" Word noise on every compare.
+		" CASE WHEN c.data_type IN ('character varying', 'character', 'text', 'citext', 'name')" +
+		" THEN (SELECT pg_catalog.pg_encoding_to_char(encoding) FROM pg_catalog.pg_database WHERE datname = current_database())" +
+		" ELSE '' END," +
 		" COALESCE(c.collation_name, '')" +
 		" FROM information_schema.columns c" +
 		" LEFT JOIN (" +
