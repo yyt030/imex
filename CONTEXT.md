@@ -1083,4 +1083,20 @@ done
 - **命令样式梳理（本轮回答）**：顶层 `export`/`import` 有短别名 `exp`/`imp`；`list`/`show` 的 9／7 个对象以三字母短名为主名、全名为别名（`dbs`·`sch`·`tab`·`vws`·`col`·`idx`·`trg`·`rtn`·`evt`，show 另有 `prc`/`fcn`）；`compare`/`exec`/`encrypt`/`version` 无短名，`compare` 不设别名是刻意收敛（避免与系统 `cmp`/`diff` 歧义）。本轮零命令面改动。
 - **交付**：README 横幅 v0.53.0、requirements 218 行④回填指向 219 行并追加 219 行、CONTEXT 新增本节，连同 218 行实现全落在该笔 `release:` 提交；oracle note 44 重基线 24 段 drift=0、over118=0。
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok；oracle 比对 sections=24 identical=24 drift=0；真床四引擎已验、mssql 不拉容器。
-- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.53.0`，本地/远端四值逐项相等，`git tag -l` 63→64，`git describe`=`v0.53.0`、`imex version`=`0.53.0`，按纪律随下一轮带上。
+- **收口真值（2026-12-06 兑现）**：`release:` 提交 `0fdc485`（全 `0fdc485f124bb6c113dd0d6fef7b9704d58c5da0`）＋轻量 tag `v0.53.0`（`git cat-file -t` = commit，直接指向 HEAD）均推成；本地 `rev-parse HEAD`／`rev-parse v0.53.0` 与远端 `ls-remote` 的 main／tag 四项逐项相等，均 `0fdc485…`；`git tag -l` **63→64**；`git describe`=`v0.53.0`、`imex version`=`0.53.0`。推送经会话内 PAT 注入＋HTTP/1.1，main 快进 `b39fb42..0fdc485`、tag 单独推成功（首轮直推遇 GnuTLS `-110`／连接重置，重建 askpass 后一次命中）。按纪律随下一轮带上，不另打 tag 不再进位。
+
+## 四十四、220 轮实现快照（2026-12-06，「compare简称为cmp」；命令面小增量挂账，待发版兑现）
+
+- **需求**：用户要为 `compare` 加简称 `cmp`，与 `export`/`exp`、`import`/`imp` 同形。
+- **实现**：`cmd/compare.go` 加 `Aliases: []string{"cmp"}`；新增 `cmd/compare_test.go` 钉住主名 `compare`、别名含 `cmp`、`rootCmd.Find("cmp")` 解析到 compare 主命令。版本横幅/日志字段/退出码均用主名，零变化。
+- **帮助面**：Cobra 渲染 `Aliases:` 块，`## compare` 段 `Usage:` 后新增三行（空行、`Aliases:`、`  compare, cmp`），走 oracle note 45 重基线；`## root` 段只列主名故逐字不变，其余 22 活体段不变、`## version` 冻结。
+- **QA**：gofmt 0、`git diff --check` 0、`go test -race` 全绿、oracle sections=24 identical=24 drift=0、over118=0。
+- **状态**：命令面小增量挂账，已由四十五节发版兑现（Y 档 minor 0.53.0→0.54.0）；本轮未 commit/tag/push、不打新 tag。
+
+## 四十五、221 轮发版快照（2026-12-06，「发版」；Y 档 minor 进位 0.53.0 → 0.54.0 — cmp 简称兑现）
+
+- **需求**：用户「发版」兑现 220 行挂的 cmp 别名实现。
+- **档位**：Y 档 minor——仅面①变（`## compare` 帮助段多一个 `Aliases:` 块，note 45 重基线），面②③④⑤逐面不变；命令面小增量按 0.x 惯例进 Y 而非 X/Z。Makefile 自动派生免手改。
+- **交付**：README 横幅 v0.54.0、requirements 就地标注 220 行已兑现并追加 221 行、CONTEXT 新增本节，连同 220 行实现全落在该笔 `release:` 提交；oracle note 45 重基线 24 段 drift=0（23 活体全等、1 冻结段）、over118=0。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok、`imex cmp --help` 正常解析。
+- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.54.0`，本地/远端四值逐项相等，`git tag -l` 64→65，`git describe`=`v0.54.0`、`imex version`=`0.54.0`，按纪律随下一轮带上。

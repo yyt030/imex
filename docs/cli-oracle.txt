@@ -672,6 +672,16 @@
 # subcommand's help changed, and the `## version` body is still frozen. All live
 # bodies re-diffed against the rebuilt binary: drift=0, every line <= 118 bytes.
 # See requirements.md 218 and CONTEXT.md 四十二节.
+
+# Re-baselined note 45 (2026-12-06): `compare` gained the `cmp` shorthand as a
+# Cobra alias, matching the `exp`/`imp` pattern on export/import. Cobra renders
+# an `Aliases:` block in the command's own help, so the `## compare` body gains
+# exactly three lines after `Usage:` — a blank line, `Aliases:`, and `  compare,
+# cmp`. No other help body changes: the alias is not shown in root's Available
+# Commands (Cobra lists canonical names only), so the `## root` body stays byte-
+# identical. All 23 live bodies re-diffed against the rebuilt binary: drift=0,
+# every generated line <= 118 bytes. The `## version` body stays frozen. See
+# requirements.md 220 and CONTEXT.md 四十四节.
 ## compare
 
 Compare the structure of two tables and print their differences.
@@ -696,6 +706,9 @@ the command log and the errors, never the report.
 
 Usage:
   imex compare [flags]
+
+Aliases:
+  compare, cmp
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)

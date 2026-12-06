@@ -2,7 +2,7 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.53.0`**（2026-12-06，**Y 档：新增 `compare` 表结构比较子命令**——compare 读取两表系统目录元数据，比较字段、键与索引，两侧可同库／不同库／不同引擎任意组合；兑现 `docs/requirements.md` 218 行与 `CONTEXT.md` 四十二节挂的 Y 档，minor 位 `0.52.2 → 0.53.0`）。用户指令「发版」兑现 218 行实现轮挂账。五面契约：面①变（`--help` 新增 `## compare` 段，note 44 重基线，本轮 oracle sections=24 identical=24 drift=0、over118=0）、面③变（新命令的退出码与用语文案）、面⑤变（compare 专用目录查询，多取长度／精度／标度，PG/Gauss `?`→`$n`）；面②（产物格式）与面④（`IMEX_*` 六变量）不变。验证：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` **13 包 ok**（新增 `internal/compare`）。真床 MySQL/PG/DM/Gauss 各跑同库同构／异构、跨引擎同构、跨库、`--output`、表不存在、env 左表均符合预期，跨引擎同构表 0 diff + 若干 word；mssql 按用户指令不拉容器、走 SQL 生成单测。上一版 `v0.52.2`（2026-12-02）为 Z 档纯文档收口。完整设计理由与实测取证见 `docs/requirements.md` 十四节「变更记录」218（compare 实现）／219（本轮发版）。
+> **当前版本 `v0.54.0`**（2026-12-06，**Y 档：为 `compare` 增加简称 `cmp`**——与 `export`/`exp`、`import`/`imp` 同形，`imex cmp ...` 与 `imex compare ...` 完全等价；兑现 `docs/requirements.md` 220 行与 `CONTEXT.md` 四十四节挂的 Y 档，minor 位 `0.53.0 → 0.54.0`）。用户指令「发版」兑现 220 行实现轮挂账。五面契约：仅面①变（`## compare` 帮助段在 `Usage:` 后多一个 `Aliases:` 块，note 45 重基线，本轮 oracle sections=24 identical=23 drift=0——23 活体全等、1 冻结段）；产物格式、退出码、`IMEX_*` 六变量、服务端语句全部不变。验证：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` **13 包 ok**（新增 `cmd/compare_test.go` 钉别名解析）。上一版 `v0.53.0`（2026-12-06）为 Y 档新增 compare 子命令，其收口真值为 `release:` 提交 `0fdc485`＋轻量 tag `v0.53.0`，本地与远端 main／tag 四项逐项相等、`git tag -l` 63→64（随本轮带上）。完整设计理由与实测取证见 `docs/requirements.md` 十四节「变更记录」220（cmp 别名实现）／221（本轮发版）。
 
 ## 目录
 
@@ -560,7 +560,7 @@ imex show tab users -D mydb | imex exec -D otherdb                    # 重放 s
 
 ### compare - 表结构比较
 
-自 `v0.53.0`。`compare` 读取两个表的系统目录元数据，比较**字段、键与索引**的结构差异，两侧可在同库、不同库或不同引擎（五引擎任意组合）：
+自 `v0.53.0`。`compare` 读取两个表的系统目录元数据，比较**字段、键与索引**的结构差异，两侧可在同库、不同库或不同引擎（五引擎任意组合）。命令简称 **`cmp`**（与 `export`/`exp`、`import`/`imp` 同形，`imex cmp ...` 与 `imex compare ...` 完全等价）：
 
 ```bash
 imex compare -E mysql -h 127.0.0.1 -D db1 -t users \

@@ -20,8 +20,9 @@ import (
 func newCompareCmd() *cobra.Command {
 	cfg := config.NewCompareConfig()
 	cmd := &cobra.Command{
-		Use:   "compare",
-		Short: "Compare the structure of two tables (columns, keys, indexes)",
+		Use:     "compare",
+		Aliases: []string{"cmp"},
+		Short:   "Compare the structure of two tables (columns, keys, indexes)",
 		Long: `Compare the structure of two tables and print their differences.
 
 The left table is named by -E/-h/-P/-u/-p/-D plus -t/--table, exactly like the
