@@ -188,13 +188,17 @@ func buildDMColumns(cfg *config.ListConfig) (string, []any, []string, error) {
 	conds = append(conds, dmPatternCondition("COLUMN_NAME", cfg.Pattern)...)
 
 	where, args := dmWhereClause(conds)
+	// DM's DBA_TAB_COLUMNS exposes no per-column charset/collation (the
+	// character set is database-wide and V$DATABASE does not surface it either —
+	// see buildDMDatabases), so both carry empty placeholders to keep the column
+	// shape identical to the other engines.
 	query := "SELECT OWNER, TABLE_NAME, COLUMN_NAME, COLUMN_ID, DATA_TYPE," +
-		" NULLABLE, DATA_DEFAULT, '', '', ''" +
+		" NULLABLE, DATA_DEFAULT, '', '', '', '', ''" +
 		" FROM SYS.DBA_TAB_COLUMNS" + where +
 		" ORDER BY COLUMN_ID"
 	return query, args, []string{
 		"database", "table", "column", "ordinal", "type", "nullable",
-		"default", "key", "extra", "comment",
+		"default", "key", "extra", "comment", "charset", "collation",
 	}, nil
 }
 

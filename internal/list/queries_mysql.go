@@ -180,12 +180,13 @@ func buildColumns(cfg *config.ListConfig) (string, []any, []string, error) {
 
 	where, args := whereClause(conds)
 	query := "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_TYPE," +
-		" IS_NULLABLE, COLUMN_DEFAULT, COLUMN_KEY, EXTRA, COLUMN_COMMENT" +
+		" IS_NULLABLE, COLUMN_DEFAULT, COLUMN_KEY, EXTRA, COLUMN_COMMENT," +
+		" CHARACTER_SET_NAME, COLLATION_NAME" +
 		" FROM information_schema.COLUMNS" + where +
 		" ORDER BY ORDINAL_POSITION"
 	return query, args, []string{
 		"database", "table", "column", "ordinal", "type", "nullable",
-		"default", "key", "extra", "comment",
+		"default", "key", "extra", "comment", "charset", "collation",
 	}, nil
 }
 

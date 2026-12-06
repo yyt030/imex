@@ -266,13 +266,20 @@ func buildPGColumns(cfg *config.ListConfig) (string, []any, []string, error) {
 	// extra → auto_increment for identity columns, VIRTUAL GENERATED for generated
 	//   columns (PG has two mechanisms: attgenerated and attidentity)
 	// comment → pg_description.objsubid (column-level comment)
+	// charset → the database's encoding (PG has no per-column charset; the
+	//   standard information_schema.columns has no such column), read once via a
+	//   scalar subquery so every row carries the same value
+	// collation → information_schema.columns.collation_name (PG 9.1+, also on
+	//   GaussDB's 9.2 kernel); NULL for non-collatable columns folds to ''
 	// The "database" column carries the schema name (c.table_schema).
 	query := "SELECT c.table_schema, c.table_name, c.column_name, c.ordinal_position, c.data_type," +
 		" c.is_nullable," +
 		" c.column_default," +
 		" CASE WHEN pk.column_name IS NOT NULL THEN 'PRI' WHEN uq.column_name IS NOT NULL THEN 'UNI' ELSE '' END," +
 		" CASE WHEN c.is_identity = 'YES' THEN 'auto_increment' WHEN c.is_generated = 'ALWAYS' THEN 'VIRTUAL GENERATED' ELSE '' END," +
-		" COALESCE(pgd.description, '')" +
+		" COALESCE(pgd.description, '')," +
+		" (SELECT pg_catalog.pg_encoding_to_char(encoding) FROM pg_catalog.pg_database WHERE datname = current_database())," +
+		" COALESCE(c.collation_name, '')" +
 		" FROM information_schema.columns c" +
 		" LEFT JOIN pg_catalog.pg_statio_all_tables st ON st.schemaname = c.table_schema AND st.relname = c.table_name" +
 		" LEFT JOIN pg_catalog.pg_description pgd ON pgd.objoid = st.relid AND pgd.objsubid = c.ordinal_position" +
@@ -294,7 +301,7 @@ func buildPGColumns(cfg *config.ListConfig) (string, []any, []string, error) {
 		" ORDER BY c.ordinal_position"
 	return query, b.args, []string{
 		"database", "table", "column", "ordinal", "type", "nullable",
-		"default", "key", "extra", "comment",
+		"default", "key", "extra", "comment", "charset", "collation",
 	}, nil
 }
 

@@ -135,14 +135,18 @@ func mssqlColumns(cfg *config.ListConfig) (string, []any, []string, error) {
 	}
 	conds = append(conds, mssqlPatternCondition("c.name", cfg.Pattern)...)
 	where, args := whereClause(conds)
+	// SQL Server has no column charset separate from its collation (the code
+	// page is implied by the collation), so charset is an empty placeholder;
+	// collation_name is non-NULL only for character types and folds to ''.
 	query := `SELECT t.name, o.name, c.name, c.column_id, ty.name, c.is_nullable,
-       COALESCE(c.is_identity, 0), COALESCE(c.is_computed, 0)
+       COALESCE(c.is_identity, 0), COALESCE(c.is_computed, 0),
+       '', COALESCE(c.collation_name, '')
 FROM sys.columns c
 JOIN sys.objects o ON o.object_id = c.object_id
 JOIN sys.schemas s ON s.schema_id = o.schema_id
 JOIN sys.databases t ON t.name = DB_NAME()
 JOIN sys.types ty ON ty.user_type_id = c.user_type_id` + where + " ORDER BY c.column_id"
-	return query, args, []string{"database", "table", "column", "ordinal", "type", "nullable", "identity", "computed"}, nil
+	return query, args, []string{"database", "table", "column", "ordinal", "type", "nullable", "identity", "computed", "charset", "collation"}, nil
 }
 
 func mssqlIndexes(cfg *config.ListConfig) (string, []any, []string, error) {

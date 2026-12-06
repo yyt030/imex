@@ -1121,4 +1121,19 @@ done
 - **档位**：Y 档 minor——面①（note 46 重基线）、面③（ping 日志文案）、面④（新增 7 个 IMEX_TO_*）变；面②产物格式、面⑤服务端语句不变；minor 0.54.0→0.55.0。
 - **交付**：README 横幅 v0.55.0、requirements 就地标注 222/223 已兑现并追加 224 行、CONTEXT 新增本节，连同两轮代码全落在该笔 `release:` 提交。
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok、oracle sections=24 identical=23 drift=0、over118=0。
-- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.55.0`，本地/远端四值逐项相等，`git tag -l` 65→66，`git describe`=`v0.55.0`、`imex version`=`0.55.0`，按纪律随下一轮带上。
+- **收口真值（2026-12-06 兑现）**：`release:` 提交 `b587d00`（全 `b587d00c411d0d7abc00a5f746e3e175b861bacc`）＋轻量 tag `v0.55.0`（`git cat-file -t` = commit，直接指向 HEAD＝该提交）均推成；本地 `rev-parse HEAD`／`rev-parse v0.55.0` 与远端 `ls-remote` 的 main／tag 四项逐项相等，均 `b587d00…`；`git tag -l` **65→66**；`git describe`=`v0.55.0`、`imex version`=`0.55.0`。按纪律随下一轮带上，不另打 tag 不再进位。
+## 四十九、225 轮实现快照（2026-12-06，「charset和collation都要」；代码轮，Y 档 minor `0.55.0 → 0.56.0` 挂账待发版）
+
+- **需求**：用户先问「先评估下list 显示列级别collection属性？」（评估结论：可做、比 compare 加 collation 简单、Y 档），后确认「charset和collation都要」——为 `list columns` 同时加列级 charset 与 collation 两列。
+- **实现**：`internal/list/queries_{mysql,pg,dameng,mssql}.go` 的列查询 SELECT 各加两列并同步 `columns` 切片；MySQL 取列级 CHARACTER_SET_NAME/COLLATION_NAME，PG/Gauss charset 用库级 encoding 标量子查询、collation 用列级 collation_name（NULL→空串），Gauss 委托 buildPGQuery 继承，DM 双空占位，MSSQL charset 空占位 + 列级 collation_name。README 更新列清单与引擎差异说明。
+- **风险钉住**：新增 `TestColumnsQueryShapeAcrossEngines`（五引擎 SELECT 顶层列数 == columns 长度、末两列恒 charset/collation），修复测试计数函数对子查询 FROM 与换行 FROM 的误判；`queries_test.go` 更新列断言。
+- **契约面**：面②（产物格式多两列）与面⑤（目录 SELECT 多字段）变；面①帮助面零变（oracle sections=24 identical=23 drift=0）、面③④不变。compare 行为不变（不比字符集）。
+- **验收**：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race -count=1 ./...` 13 包全 ok。
+- **状态**：Y 档 minor 挂账，已由五十节发版兑现（0.55.0→0.56.0）；本轮未 commit/tag/push、不打新 tag。
+## 五十、226 轮发版快照（2026-12-06，「发版」；Y 档 minor 进位 0.55.0 → 0.56.0 — list columns 列级 charset/collation 兑现）
+
+- **需求**：用户「发版」兑现 225 行实现挂账（list columns 增列级 charset 与 collation 两列）。
+- **档位**：Y 档 minor——面②（产物格式多两列）、面⑤（目录 SELECT 多字段）变；面①帮助面零变、面③退出码／面④环境变量不变；minor 0.55.0→0.56.0。
+- **交付**：README 横幅 v0.56.0、requirements 就地标注 225 已兑现并追加 226 行、CONTEXT 新增本节，连同 225 行代码全落在该笔 `release:` 提交。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok、oracle sections=24 identical=23 drift=0、over118=0。
+- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.56.0`，本地/远端四值逐项相等，`git tag -l` 66→67，`git describe`=`v0.56.0`、`imex version`=`0.56.0`，按纪律随下一轮带上。

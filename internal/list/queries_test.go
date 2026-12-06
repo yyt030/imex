@@ -138,8 +138,11 @@ func TestBuildQueryColumns(t *testing.T) {
 	if !strings.Contains(query, "COLUMN_NAME LIKE ?") || !strings.Contains(query, "ORDER BY ORDINAL_POSITION") {
 		t.Errorf("unexpected query: %s", query)
 	}
-	if strings.Join(columns, ",") != "database,table,column,ordinal,type,nullable,default,key,extra,comment" {
+	if strings.Join(columns, ",") != "database,table,column,ordinal,type,nullable,default,key,extra,comment,charset,collation" {
 		t.Errorf("columns = %v", columns)
+	}
+	if !strings.Contains(query, "CHARACTER_SET_NAME") || !strings.Contains(query, "COLLATION_NAME") {
+		t.Errorf("column charset/collation not selected: %s", query)
 	}
 }
 

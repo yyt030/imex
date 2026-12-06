@@ -2,7 +2,7 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.55.0`**（2026-12-06，**Y 档：compare 连库日志对齐 list/show ＋ 右表专属 `IMEX_TO_*` 环境变量**——兑现 `docs/requirements.md` 222 行（连库走 PingWithRetry、带超时保护，日志逐行同形）与 223 行（右表七个 env，flag>env>默认 优先级、两套 env 互不回退）两笔挂账，minor 位 `0.54.0 → 0.55.0`）。用户指令「发版」兑现两轮实现轮挂账。五面契约：面①变（`## compare` Long 加 env 段、7 个 `--to-*` flag 行加 `(also IMEX_TO_*)` 提示，note 46 重基线）、面④变（新增 7 个 `IMEX_TO_*` 变量，左表 `IMEX_*` 六变量与行为开关不变）、面③变（日志增加 `database ping failed, retrying` WARN 与 `failed to ping database after N attempts` 文案，与 list/show/exec 同款）；面②产物格式、面⑤服务端语句不变。验证：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` **13 包 ok**（`cmd/compare_test.go` 新增 6 组 env 单测＋3 组端口优先级子测）；oracle sections=24 identical=23 drift=0——23 活体全等、1 冻结段。上一版 `v0.54.0`（2026-12-06，Y 档 cmp 简称）收口真值为 `release:` 提交 `757752e`＋轻量 tag `v0.54.0`，本地与远端 main／tag 四项逐项相等、`git tag -l` 64→65（随本轮带上）。**收口真值**：待发版后就地回填。完整设计理由与实测取证见 `docs/requirements.md` 十四节「变更记录」222（日志对齐）／223（右表 env）／224（本轮发版）。
+> **当前版本 `v0.56.0`**（2026-12-06，**Y 档：`list columns` 增加列级 `charset` 与 `collation` 两列**——兑现 `docs/requirements.md` 225 行挂账，minor 位 `0.55.0 → 0.56.0`）。用户指令「发版」兑现 225 行实现轮挂账。五面契约：面②变（`list columns` 产物格式多两列）、面⑤变（五引擎目录 SELECT 多取 charset/collation 字段）；面①帮助面零变（oracle sections=24 identical=23 drift=0，`--help` 无新列文案）、面③退出码口径、面④ `IMEX_*` 环境变量均不变。各引擎口径：MySQL/MariaDB 取列级 `CHARACTER_SET_NAME`/`COLLATION_NAME`；PG/GaussDB 列无独立字符集，`charset` 为库级 encoding、`collation` 为列级 `collation_name`（NULL 折叠空串）；SQL Server `charset` 空占位、`collation` 取 `sys.columns.collation_name`；达梦目录无此二者、均为空占位。`compare` 行为不变（仍不比字符集/排序规则，A 案维持）。验证：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` **13 包 ok**；新增 `TestColumnsQueryShapeAcrossEngines` 钉住五引擎 SELECT 列数与 columns 切片等长、末两列恒为 charset/collation，防 scan 错位。上一版 `v0.55.0`（2026-12-06，Y 档 cmp 日志对齐＋右表 `IMEX_TO_*`）收口真值为 `release:` 提交 `b587d00`（全 `b587d00c411d0d7abc00a5f746e3e175b861bacc`）＋轻量 tag `v0.55.0`，本地与远端 main／tag 四项逐项相等、`git tag -l` 65→66（随本轮带上）。**收口真值**：待发版后就地回填。完整设计理由与实测取证见 `docs/requirements.md` 十四节「变更记录」225（列级 charset/collation 实现）／226（本轮发版）。
 
 ## 目录
 
@@ -430,13 +430,15 @@ imex list <object|缩写> [连接选项] [查询选项]
 | `databases` | 无；`-D` 只把结果缩小到该库 | `database charset collation` |
 | `tables` | 无；`-D` 限定库，`--type base\|view\|all` 选类型 | `database table type engine rows data_length index_length comment` |
 | `views` | 无；`-D` 限定库 | `database view check_option is_updatable definer security_type` |
-| `columns` | **必须** `-D` 且 `-t` | `database table column ordinal type nullable default key extra comment` |
+| `columns` | **必须** `-D` 且 `-t` | `database table column ordinal type nullable default key extra comment charset collation`（MSSQL 为 `database table column ordinal type nullable identity computed charset collation`） |
 | `indexes` | **必须** `-D` 且 `-t` | `database table index non_unique seq column cardinality index_type` |
 | `triggers` | 无；`-D` 限定库，`-t` 只列该表的触发器 | `database trigger event table timing statement definer` |
 | `routines` | 无；`--type procedure\|function\|all` | `database routine type definer security deterministic data_access` |
 | `events` | 无；`-D` 限定库 | `database event status execute_at interval_value interval_field definer last_executed` |
 
 不给 `-D` 时，除 `databases` 外的对象只列非系统库（`information_schema`/`mysql`/`performance_schema`/`sys`），`--all` 把它们也纳入；显式给了 `-D mysql` 则照常只列 `mysql`。`--pattern` 对名称列做 `LIKE` 匹配，`%`、`_` 为通配符，反斜杠转义，例如 `--pattern 'tmp\_%'`。
+
+`list columns` 的末两列是 `charset` 与 `collation`，各引擎口径不同：MySQL/MariaDB 取列级 `CHARACTER_SET_NAME`/`COLLATION_NAME`；PG/GaussDB 的列没有独立字符集，`charset` 显示所在库的 encoding（库级），`collation` 取列级 `collation_name`；SQL Server 字符集隐含在排序规则中，`charset` 为空占位、`collation` 取列级 `collation_name`；达梦的目录不暴露这两项，均为空占位。非字符类型的 `collation` 为空串而非字面 `NULL`。这些是**只读展示**，不参与 `compare`（compare 只比六个列属性与索引，不比字符集/排序规则）。
 
 对象名支持三个字母的固定简写，大小写敏感（`imex list <简写> --help` 与全名完全等价）：
 
