@@ -664,6 +664,72 @@
 # every generated line <= 118 bytes. The `## version` body is still the 4934dd2
 # snapshot and was not regenerated. See requirements.md 213/214/215.
 
+# Re-baselined note 44 (2026-12-06): the `compare` subcommand was added. It
+# compares two tables' structure (columns, keys, indexes) across the same or
+# different databases and engines. Its own `## compare` help body is added here,
+# and the root body is regenerated: the Long prose gains a `compare` line and
+# `Available Commands` gains `Compare the structure of two tables`. No existing
+# subcommand's help changed, and the `## version` body is still frozen. All live
+# bodies re-diffed against the rebuilt binary: drift=0, every line <= 118 bytes.
+# See requirements.md 218 and CONTEXT.md 四十二节.
+## compare
+
+Compare the structure of two tables and print their differences.
+
+The left table is named by -E/-h/-P/-u/-p/-D plus -t/--table, exactly like the
+other read commands; the right table uses the matching --to-* flags. The two
+tables may live on the same server, in different databases, or on different
+engines entirely.
+
+  imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
+    --to-engine pg --to-host 127.0.0.1 --to-port 5432 \
+    --to-user u --to-password pw --to-database db2 --to-table users
+
+Columns are paired by name; types are compared strictly (family, sub-type and
+declared width must all agree). Each difference is graded: "diff" is a real
+structural change, "word" is the same concept spelled differently by the two
+engines (MySQL INT against PG integer). Under the strict contract both count
+as differences. Index key columns are compared in order.
+
+The report goes to stdout, or to --output when named. --messages only takes
+the command log and the errors, never the report.
+
+Usage:
+  imex compare [flags]
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database of the left table (also IMEX_DATABASE)
+      --default-charset string          Connection charset for the left table (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --header string                   Include the header row (on/off) (default "on")
+  -?, --help                            help for compare
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -t, --table string                    Left table to compare
+      --to-database string              Database of the right table (required)
+      --to-default-charset string       Connection charset for the right table (default "utf8mb4")
+      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql
+      --to-host string                  Host of the right table (default "127.0.0.1")
+      --to-password string              Password for the right table
+      --to-port int                     Port of the right table (default 3306)
+      --to-table string                 Right table to compare (required)
+      --to-user string                  Username for the right table (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
 ## export
 Export data from a MySQL, PostgreSQL, Dameng or GaussDB database to a DEL
 (delimited ASCII), SQL, or Parquet format file.
@@ -1507,6 +1573,7 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## root
+
 imex is a table-level logical import/export tool.
 
 Engines: MySQL (including MariaDB and OceanBase MySQL mode), PostgreSQL,
@@ -1516,6 +1583,7 @@ Dameng DM8 in Oracle-compatible mode, and GaussDB / openGauss, selected with
 Commands:
   export, import   move table data to and from DEL, SQL or Parquet files
   list, show       inspect catalog objects and print their definitions
+  compare          compare two tables' structure (columns, keys, indexes)
   exec             run SQL statements and report each result
   encrypt          encrypt a password for use on the command line
   version          print version, commit, build time and Go version
@@ -1532,6 +1600,7 @@ Usage:
   imex [command]
 
 Available Commands:
+  compare     Compare the structure of two tables (columns, keys, indexes)
   encrypt     Encrypt password for secure automation
   exec        Execute SQL statements and report each result
   export      Export table data to DEL, SQL or Parquet

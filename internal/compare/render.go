@@ -1,0 +1,99 @@
+package compare
+
+import (
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+)
+
+// Render writes a plain-text diff report. It lists only fields that differ,
+// grouped by level (Diff before Word so real problems surface first), then a
+// one-line summary. The layout follows the repository's table renderer: two
+// spaces between columns, values aligned by rune width.
+func Render(w io.Writer, rep Report) error {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "compare %s/%s  vs  %s/%s\n",
+		rep.Left.Engine, qualified(rep.Left.Schema, rep.Left.Name),
+		rep.Right.Engine, qualified(rep.Right.Schema, rep.Right.Name))
+	b.WriteString("\n")
+
+	if rep.Same {
+		b.WriteString("No differences.\n")
+	} else {
+		fields := append([]Field(nil), rep.Fields...)
+		sort.SliceStable(fields, func(i, j int) bool {
+			if fields[i].Level != fields[j].Level {
+				return fields[i].Level > fields[j].Level // Diff(2) before Word(1)
+			}
+			if fields[i].Kind != fields[j].Kind {
+				return fields[i].Kind < fields[j].Kind
+			}
+			if fields[i].Ref != fields[j].Ref {
+				return strings.ToLower(fields[i].Ref) < strings.ToLower(fields[j].Ref)
+			}
+			return fields[i].Attr < fields[j].Attr
+		})
+
+		type line [5]string // level, object, name, attribute, left vs right
+		lines := make([]line, 0, len(fields))
+		width := [5]int{}
+		for i, v := range [5]string{"LEVEL", "OBJECT", "NAME", "ATTRIBUTE", "LEFT  vs  RIGHT"} {
+			width[i] = len([]rune(v))
+		}
+		for _, f := range fields {
+			l := line{
+				strings.ToUpper(f.Level.String()), f.Kind, f.Ref, f.Attr,
+				f.Left + "  vs  " + f.Right,
+			}
+			for i, v := range l {
+				if n := len([]rune(v)); n > width[i] {
+					width[i] = n
+				}
+			}
+			lines = append(lines, l)
+		}
+		writeRow(&b, width, line{"LEVEL", "OBJECT", "NAME", "ATTRIBUTE", "LEFT  vs  RIGHT"})
+		var sep line
+		for i, n := range width {
+			sep[i] = strings.Repeat("-", n)
+		}
+		writeRow(&b, width, sep)
+		for _, l := range lines {
+			writeRow(&b, width, l)
+		}
+	}
+
+	fmt.Fprintf(&b, "\nSummary: %d same, %d word, %d diff.",
+		rep.Counts.Same, rep.Counts.Word, rep.Counts.Diff)
+	if rep.Same {
+		b.WriteString("  Tables are structurally identical (strict).")
+	} else {
+		b.WriteString("  Tables differ.")
+	}
+	b.WriteString("\n")
+
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeRow(b *strings.Builder, width [5]int, cells [5]string) {
+	for i, c := range cells {
+		if i > 0 {
+			b.WriteString("  ")
+		}
+		b.WriteString(c)
+		if pad := width[i] - len([]rune(c)); pad > 0 && i < 4 {
+			b.WriteString(strings.Repeat(" ", pad))
+		}
+	}
+	b.WriteString("\n")
+}
+
+func qualified(schema, name string) string {
+	if schema == "" {
+		return name
+	}
+	return schema + "." + name
+}

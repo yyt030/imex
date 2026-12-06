@@ -1065,4 +1065,22 @@ done
 - **档位**：五面逐面不变（help 一字未动，oracle note 43 已随 v0.52.0 重基线；产物格式／退出码／环境变量／服务端语句全不变）⇒ Z 档 patch；先例 v0.17.1 纯文档轮取 patch。Makefile 自动派生免手改。
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 12 包 ok、oracle drift=0 / over118=0；按用户指令不拉容器。
 - **真库边界测试（本窗口期，未改代码）**：DM8 与 openGauss-lite 两真库各 15 项边界全过——数值／时间／字符串／二进制极值、类型异常（非数字／空 NOT NULL）、超时异常（连接拒绝／静默服务器）。均为 `/tmp/bnd_*.py` 临时脚本，未入仓库、不随本轮发版。
-- **收口真值**：见本节末尾「推成真值」（发版命令执行后回填，随下一轮带上，不另打 tag 不再进位）。
+- **推成真值（2026-12-02 兑现）**：`release:` 提交 `b39fb42`（全 `b39fb42056f768ae4757926b1da0201b78b251e1`）＋轻量 tag `v0.52.2`（`git cat-file -t` = `commit`，直接指向该提交＝HEAD）已推成；`git tag -l` 共 **63** 个（62→63）。本地 `rev-parse HEAD`／`rev-parse v0.52.2` 与 `git ls-remote origin refs/heads/main`／`refs/tags/v0.52.2` 四项逐项相等，均 `b39fb42…`。推送：main 用 `GIT_ASKPASS` 注入会话内 PAT＋`http.version=HTTP/1.1` 一次快进 `3593fc3..b39fb42`；tag 单独 `git push origin v0.52.2`（`* [new tag] v0.52.2`），均一次命中。`git describe`=`v0.52.2`、二进制 `imex version`=`0.52.2`（Makefile 自动派生，本轮免手改）。本真值回填延续 v0.49.1／v0.51.0／v0.52.0／v0.52.1 先例——发版成功后就地记入本节、随下一轮带上，不另打 tag、不再进位。
+
+## 四十二、218 轮实现快照（2026-12-06，「按照评估结果来实现下」；Y 档挂账 0.52.2 → 0.53.0 — 新增 compare 子命令）
+
+- **需求**：比较两个表结构（字段属性、索引等关键字段），两表可同库、不同库或不同引擎。先评估后实现。
+- **三项裁定**：范围=字段+键+索引；口径=严格全等（附 SAME/WORD/DIFF 三级分级）；连接=主表现有 flag + 副表 `--to-*` 前缀。第二组扩展 flag（scope/format/fail-on-diff）用户拒答，按最小面收敛。
+- **实现**：新增 `internal/compare/` 五文件 + `internal/config/compare.go` + `cmd/compare.go`，root.go 注册。左侧复用全套连接 flag/环境变量，右侧七个 `--to-*` 独立 flag。新增五引擎专用 catalog 查询（含长度/精度/标度，PG/Gauss `?`→`$n`）——面⑤变。
+- **关键设计**：索引按「唯一性+键列序」签名配对而非名字（规避跨引擎命名约定差异）；DATETIME↔无时区 TIMESTAMP 归一；读不到列报 not found（exit 1）不静默当空表。
+- **测试**：单测 13 项全过；MySQL/PG/DM/Gauss 真床覆盖同库同构/异构、跨引擎同构、跨库、--output、表不存在、env 左表，全部符合预期（跨引擎同构表 0 diff + 若干 word）；mssql 走 SQL 生成单测、不拉容器。
+- **契约面**：面①③⑤变，README 加 compare 小节、oracle note 44 重基线（24 段 drift=0、over118=0）。Y 档 minor 0.52.2→0.53.0 挂账，待发版兑现；本轮未 commit/tag/push。
+
+## 四十三、219 轮发版快照（2026-12-06，「发版 梳理下现在命令样式，是否有简称。」；Y 档 minor 进位 0.52.2 → 0.53.0 — compare 子命令兑现）
+
+- **需求**：用户「发版」兑现 218 行挂的 compare 实现；同轮附带梳理命令样式与简称现状。
+- **档位**：Y 档 minor——面①③⑤变（help 新 `## compare` 段、新命令退出码文案、compare 专用目录查询），面②④不变（产物格式、`IMEX_*` 六变量、既有服务端语句），能力增量进 Y 而非 X/Z。Makefile 自动派生免手改。
+- **命令样式梳理（本轮回答）**：顶层 `export`/`import` 有短别名 `exp`/`imp`；`list`/`show` 的 9／7 个对象以三字母短名为主名、全名为别名（`dbs`·`sch`·`tab`·`vws`·`col`·`idx`·`trg`·`rtn`·`evt`，show 另有 `prc`/`fcn`）；`compare`/`exec`/`encrypt`/`version` 无短名，`compare` 不设别名是刻意收敛（避免与系统 `cmp`/`diff` 歧义）。本轮零命令面改动。
+- **交付**：README 横幅 v0.53.0、requirements 218 行④回填指向 219 行并追加 219 行、CONTEXT 新增本节，连同 218 行实现全落在该笔 `release:` 提交；oracle note 44 重基线 24 段 drift=0、over118=0。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok；oracle 比对 sections=24 identical=24 drift=0；真床四引擎已验、mssql 不拉容器。
+- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.53.0`，本地/远端四值逐项相等，`git tag -l` 63→64，`git describe`=`v0.53.0`、`imex version`=`0.53.0`，按纪律随下一轮带上。

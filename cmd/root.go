@@ -45,6 +45,7 @@ Dameng DM8 in Oracle-compatible mode, and GaussDB / openGauss, selected with
 Commands:
   export, import   move table data to and from DEL, SQL or Parquet files
   list, show       inspect catalog objects and print their definitions
+  compare          compare two tables' structure (columns, keys, indexes)
   exec             run SQL statements and report each result
   encrypt          encrypt a password for use on the command line
   version          print version, commit, build time and Go version
@@ -153,6 +154,7 @@ func init() {
 	rootCmd.AddCommand(exportCmd)
 	rootCmd.AddCommand(importCmd)
 	rootCmd.AddCommand(versionCmd)
+	rootCmd.AddCommand(newCompareCmd())
 	// encryptCmd is added by encrypt.go's init()
 }
 

@@ -2,7 +2,7 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.52.2`**（2026-12-02，**Z 档：纯文档收口——把 `v0.52.1` 推成真值（release 提交 `3593fc3` ＋轻量 tag `v0.52.1`，本地 `rev-parse` 与远端 `ls-remote` 四项逐项相等）就地记入 `docs/requirements.md` 216 行与 `CONTEXT.md` 四十节**，patch 位进位 `0.52.1 → 0.52.2`）。用户指令「发版」经确认卡选「Z 档发 v0.52.2」——本轮无功能／代码变化，唯一内容是把上一轮按纪律「随下一轮带上」的真值回填落盘并补齐本行记账。五面契约逐面不变：`--help` 一字未动（`docs/cli-oracle.txt` 的 note 43 随 v0.52.0 重基线后未再变，本轮 oracle 仍 sections=23 identical=23 drift=0、over118=0）；产物格式、退出码、`IMEX_*` 六个环境变量、发往服务端的语句全部不变。验证：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` **12 包 ok**。期间在 DM8／openGauss-lite 两真库做过边界测试（数值／时间／字符串／二进制极值、类型异常、超时异常各 15 项全过），均为临时脚本、未改代码与文档、不随本轮发版。上一版 `v0.52.1`（2026-11-29）与 `v0.52.0`（2026-11-29）分别是纯文档收口与 Y 档新增第五引擎 mssql 一期支持（DEL/Parquet 导出、insert/replace 导入、`list` 八对象，纯 Go `go-mssqldb` v1.12.0 零 CGO；面①变五引擎，其余面不变）。真机往返 GA 门按用户指令未拉容器、暂缓。完整设计理由与实测取证见 `docs/requirements.md` 十四节「变更记录」213（mssql 实现）／214（离线验收）／215（v0.52.0 发版）／216（v0.52.1 收口）／217（本轮收口）。
+> **当前版本 `v0.53.0`**（2026-12-06，**Y 档：新增 `compare` 表结构比较子命令**——compare 读取两表系统目录元数据，比较字段、键与索引，两侧可同库／不同库／不同引擎任意组合；兑现 `docs/requirements.md` 218 行与 `CONTEXT.md` 四十二节挂的 Y 档，minor 位 `0.52.2 → 0.53.0`）。用户指令「发版」兑现 218 行实现轮挂账。五面契约：面①变（`--help` 新增 `## compare` 段，note 44 重基线，本轮 oracle sections=24 identical=24 drift=0、over118=0）、面③变（新命令的退出码与用语文案）、面⑤变（compare 专用目录查询，多取长度／精度／标度，PG/Gauss `?`→`$n`）；面②（产物格式）与面④（`IMEX_*` 六变量）不变。验证：gofmt 0、`git diff --check` 0、`CGO_ENABLED=1 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` **13 包 ok**（新增 `internal/compare`）。真床 MySQL/PG/DM/Gauss 各跑同库同构／异构、跨引擎同构、跨库、`--output`、表不存在、env 左表均符合预期，跨引擎同构表 0 diff + 若干 word；mssql 按用户指令不拉容器、走 SQL 生成单测。上一版 `v0.52.2`（2026-12-02）为 Z 档纯文档收口。完整设计理由与实测取证见 `docs/requirements.md` 十四节「变更记录」218（compare 实现）／219（本轮发版）。
 
 ## 目录
 
@@ -557,6 +557,29 @@ imex show tab users -D mydb | imex exec -D otherdb                    # 重放 s
 ```
 
 例程定义体内自带 `;` 者须用带 `DELIMITER` 指令的脚本经 `-f` 执行——体内裸 `;` 会被读成语句结束。完整帮助见 `imex exec --help`，逐字节契约见 `docs/cli-oracle.txt` 的 `## exec` 段；设计与取证见需求文档 2.7。
+
+### compare - 表结构比较
+
+自 `v0.53.0`。`compare` 读取两个表的系统目录元数据，比较**字段、键与索引**的结构差异，两侧可在同库、不同库或不同引擎（五引擎任意组合）：
+
+```bash
+imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
+  --to-engine pg --to-host 127.0.0.1 --to-port 5432 \
+  --to-user u --to-password pw --to-database db2 --to-table users
+```
+
+左表沿用全套连接选项（`-E/-h/-P/-u/-p/-D` 与 `IMEX_*`），以 `-t/--table` 指表；右表用对称的 `--to-engine/--to-host/--to-port/--to-user/--to-password/--to-database/--to-table`，**不继承**左侧的环境变量。两侧引擎/主机/端口/库全同时共用一次连接。
+
+| 选项 | 作用 |
+|------|------|
+| `-t, --table` | 左表名（必填） |
+| `--to-engine/--to-host/--to-port/--to-user/--to-password/--to-database/--to-table` | 右侧连接与表名（除 host/port/user 有默认值外均必填） |
+| `-o`/`--no-overwrite` | 报告写文件（默认 stdout） |
+| `-m/--messages` | 只接日志与错误，不接报告 |
+
+**比较口径**：按列名（大小写不敏感）配对；类型按「族＋子类型＋声明宽度」严格比较，长度/精度/标度不同即 `diff`。差异分三级：`diff` 是真实结构差异，`word` 是同一概念在不同引擎的拼写/命名差异（MySQL `INT` 对 PG `integer`、`PRIMARY` 对 `<表>_pkey`），严格契约下两者都算差异。索引按「唯一性＋有序键列」的签名配对，不因引擎命名约定不同而误报。表不存在时报 exit 1（与 `show`/`list` 一致）。
+
+例：同构跨引擎表报 `N same, M word, 0 diff`，真实差异表逐项列出 `LEVEL/OBJECT/NAME/ATTRIBUTE/LEFT vs RIGHT`。完整帮助见 `imex compare --help`，逐字节契约见 `docs/cli-oracle.txt` 的 `## compare` 段。
 
 ### version - 版本信息
 
