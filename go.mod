@@ -1,11 +1,12 @@
 module github.com/imex
 
-go 1.26.10
+go 1.26.11
 
 require (
 	gitee.com/chunanyong/dm v1.8.23
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/jackc/pgx/v5 v5.12.0
+	github.com/microsoft/go-mssqldb v1.12.0
 	github.com/parquet-go/parquet-go v0.26.4
 	github.com/pkg/errors v0.9.1
 	github.com/spf13/cobra v1.10.2
@@ -28,7 +29,6 @@ require (
 	github.com/klauspost/compress v1.18.5 // indirect
 	github.com/lmittmann/tint v1.1.3 // indirect
 	github.com/mattn/go-isatty v0.0.21 // indirect
-	github.com/microsoft/go-mssqldb v1.12.0 // indirect
 	github.com/parquet-go/bitpack v1.0.0 // indirect
 	github.com/parquet-go/jsonlite v1.0.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.27 // indirect

@@ -1164,5 +1164,14 @@ done
 - **测试**：`compare_test.go`（重复索引 2 用例、enum/set/datetime 精度、charset 别名 5 格）、`catalog_test.go`（`TestPGCharsetOnlyForCharacterColumns`）、`cmd/compare_test.go`（`TestFailOnDiffFlag`、`TestDifferencesErrorSignal`）。
 - **契约面**：面①帮助面变（新增 `--fail-on-diff`＋Long 段落，oracle compare 段 64→70 行重基线）、面②cmp 报告分级与内容变、面③退出码变（新增 3）、面⑤服务端语句变（PG charset CASE 限定）；面④ `IMEX_*` 环境变量不变。
 - **验收**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok；oracle 24 段中 compare 段一致，余 2 段差异为冻结的 version 快照与 root 段首空行历史遗留，均非本轮引入。
-- **状态**：Y 档 minor 挂账，未 commit/tag/push、未打包；README 横幅版本号待发版时改，真值待发版轮回填，按纪律随下一轮带上。
+- **状态**：Y 档 minor 已由发版兑现（0.57.1→0.58.0）；`release:` 提交 `525e68b`（全 `525e68b11184386f24c38812ae9c4a6ec3b89ba8`）＋轻量 tag `v0.58.0`，本地/远端四值逐项相等，`git tag -l` 69→70，`git describe`=`v0.58.0`、`imex version`=`0.58.0`，真值随下一轮带上。
 - **边界**：charset 别名只折叠 utf8mb4↔UTF8，utf8mb3 与所有 collation 仍按字面比报 DIFF；`--fail-on-diff` 只对 diff 计数、不理 word，跨引擎表不会误触退出 3；GaussDB 9.2 charset 真机取证仍缺（与 227 行同债）。测试表 cmp_probe_l/r、cmp_meta_l/r、cmp_dupsig_l/r 留在 imexdb，容器已启动（未拉取新镜像）。
+## 五十四、230 轮发版快照（2026-12-07，「1.26有最新版本吗？有的话升级」→「发版后打包」；Z 档 patch 进位 0.58.0 → 0.58.1 — go 工具链补丁升级）
+
+- **需求**：用户问 Go 1.26 是否有最新版本并要求升级，随后要求发版后打包。查官方 `go.dev/dl` 得 1.26 系列最新补丁 `go1.26.11`（2026-11-10），当前 1.26.10 落后一个补丁；另有 go1.27.4 但未跨主版本（用户只问 1.26 系列）。
+- **档位**：Z 档 patch——五面全不变（`cmd/` 零改动、帮助面零变、产物格式／退出码（含新增的 3）／`IMEX_*` 环境变量／服务端语句均不变），旧版 `v0.57.1` 同类纯配置先例；patch 0.58.0→0.58.1。
+- **交付**：`go.mod` 第 3 行 `go 1.26.10 → 1.26.11`，`GOTOOLCHAIN=auto` 自动下载切换（本地 go1.26.10→go1.26.11，`go version`／`go env GOVERSION` 确认）；`go mod tidy` 把 `github.com/microsoft/go-mssqldb v1.12.0` 从 `// indirect` 修正为直接依赖（mssql 后端本就直接 import，227 行已识别分类不规范），同步 34 行 `go.sum`（新增 Azure SDK／golang-jwt 等传递依赖校验和、移除 testify 1.11.1 等冗余条目）。README 横幅 v0.58.1（Z 档文案）、requirements 追加 230 行、CONTEXT 追加本节，同一笔 `release:` 提交；轻量 tag `v0.58.1` 打在该 HEAD。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全 ok、`make build` 正常、`imex version` 可运行（均在 go1.26.11 下复跑）。
+- **收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.58.1`，本地/远端四值逐项相等，`git tag -l` 70→71，`git describe`=`v0.58.1`、`imex version`=`0.58.1`，按纪律随下一轮带上。
+- **打包**：发版后 `make build-all` 交叉编译 amd64（Linux＋Windows），归档到 `dist/imex-0.58.1-<hash>-linux-amd64.tar.gz` 与 `...-windows-amd64.tar.gz`，产物通过交付通道呈现。
+- **边界**：Go 工具链补丁升级属构建期要求，不改变发布二进制的运行期行为；未跨主版本到 go1.27.4。
