@@ -61,6 +61,19 @@ type connEnvReport struct {
 	used []string
 }
 
+// supplied reports whether the named environment variable actually took
+// effect — i.e. it was non-blank and its flag was not set explicitly. Callers
+// use it to tell an environment-injected value from a typed flag without
+// repeating applyConnEnv's precedence rule (flag > env > default).
+func (r connEnvReport) supplied(env string) bool {
+	for _, e := range r.used {
+		if e == env {
+			return true
+		}
+	}
+	return false
+}
+
 // applyConnEnv fills the connection fields from the environment.
 //
 // Precedence is explicit flag > environment > flag default. "Explicit" is

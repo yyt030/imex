@@ -275,13 +275,20 @@ func rangesFromBounds(info *ShardInfo, bounds []interface{}) []ShardRange {
 			maxs[j] = exactValue(info.Maxs[j], info.IsNumeric[j])
 		}
 
-		// The first column carries the varying boundary; the rest of a composite
-		// key keeps its full range so every tuple is covered exactly once.
+		// The first column carries the varying boundary. For a composite key
+		// the upper tuple's trailing columns use MIN, not MAX: with MAX a row
+		// whose leading column equals bound[i+1] still satisfies the upper
+		// tuple and is exported twice. MIN excludes every such row, so the
+		// next shard is its sole owner. The last shard keeps MAX so its
+		// inclusive bound covers rows at the real maximum.
 		mins[0] = bounds[i]
 		if i == n-1 {
 			maxs[0] = exactValue(info.Maxs[0], info.IsNumeric[0])
 		} else {
 			maxs[0] = bounds[i+1]
+			for j := 1; j < len(info.Columns); j++ {
+				maxs[j] = exactValue(info.Mins[j], info.IsNumeric[j])
+			}
 		}
 
 		ranges = append(ranges, ShardRange{Mins: mins, Maxs: maxs, IsLast: i == n-1})

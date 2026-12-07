@@ -561,7 +561,7 @@ func TestRangesFromBoundsKeepsNullRowsCovered(t *testing.T) {
 		}
 	})
 
-	t.Run("composite key keeps the full second column", func(t *testing.T) {
+	t.Run("composite key upper bound uses MIN except on the last shard", func(t *testing.T) {
 		info := &ShardInfo{
 			Columns:     []string{"a", "b"},
 			ColumnTypes: []string{"bigint", "bigint"},
@@ -575,8 +575,15 @@ func TestRangesFromBoundsKeepsNullRowsCovered(t *testing.T) {
 			t.Fatalf("ranges = %d, want 2", len(ranges))
 		}
 		for i, r := range ranges {
-			if boundText(r.Mins[1]) != "7" || boundText(r.Maxs[1]) != "70" {
-				t.Errorf("range %d narrowed the non-sharding column: %v..%v", i, r.Mins[1], r.Maxs[1])
+			if boundText(r.Mins[1]) != "7" {
+				t.Errorf("range %d lower bound of the non-sharding column = %v, want 7", i, r.Mins[1])
+			}
+			wantMax := "7"
+			if i == len(ranges)-1 {
+				wantMax = "70"
+			}
+			if boundText(r.Maxs[1]) != wantMax {
+				t.Errorf("range %d upper bound of the non-sharding column = %v, want %s", i, r.Maxs[1], wantMax)
 			}
 		}
 	})

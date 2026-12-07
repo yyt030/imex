@@ -117,7 +117,10 @@ func exportConfigFields(cfg *config.ExportConfig) []interface{} {
 		// Input and output
 		{"output", "output", cfg.Output},
 		{"format", "format", cfg.Format},
-		{"query", "query", cfg.Query},
+		// -q may span lines. Fold layout whitespace so the one-per-run config
+		// record stays on one readable line; the statement the exporter sends is
+		// the untouched cfg.Query, this is display only.
+		{"query", "query", common.NormalizeSQLWhitespace(cfg.Query)},
 		// query_file is only meaningful when "-q @file" was the source of the
 		// query; an inline -q leaves it empty and prints nothing, so the record
 		// keeps naming where the SQL came from.

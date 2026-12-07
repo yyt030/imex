@@ -3,6 +3,7 @@ package export
 import (
 	"fmt"
 	"math/big"
+	"strconv"
 	"testing"
 
 	"github.com/imex/internal/backend"
@@ -71,8 +72,15 @@ func TestGenerateShardRanges_CompositeKey(t *testing.T) {
 		if got := boundaryText(r.Mins[1]); got != "100" {
 			t.Errorf("Range %d: second column min = %s, want 100", i, got)
 		}
-		if got := boundaryText(r.Maxs[1]); got != "1000" {
-			t.Errorf("Range %d: second column max = %s, want 1000", i, got)
+		// Every shard but the last must use MIN (100) on the trailing column's
+		// upper bound, or a row at a==bound is exported by two shards. The
+		// final shard keeps MAX (1000) to include the real maximum.
+		wantMax := "100"
+		if i == len(ranges)-1 {
+			wantMax = "1000"
+		}
+		if got := boundaryText(r.Maxs[1]); got != wantMax {
+			t.Errorf("Range %d: second column max = %s, want %s", i, got, wantMax)
 		}
 	}
 	if got := boundaryText(ranges[0].Mins[0]); got != "1" {
@@ -301,6 +309,71 @@ func TestShardNumericVerdictIsTheDialectVocabulary(t *testing.T) {
 	} {
 		if got := be.MetadataKind(word); got == common.KindNumber {
 			t.Errorf("MetadataKind(%q) = KindNumber, want non-numeric", word)
+		}
+	}
+}
+
+// tupleOwns reports whether the integer row (a,b) satisfies the same
+// lexicographic bounds the generated range sends to the server. The upper
+// bound is strict on every shard but the last, exactly as buildShardCondition
+// builds it. This is deliberately a simple integer model: it exists to pin the
+// ownership invariant, not to reimplement the SQL renderer.
+func tupleOwns(a, b int64, r ShardRange) bool {
+	must := func(v interface{}) int64 {
+		n, err := strconv.ParseInt(boundaryText(v), 10, 64)
+		if err != nil {
+			panic(err)
+		}
+		return n
+	}
+	minA, maxA := must(r.Mins[0]), must(r.Maxs[0])
+	minB, maxB := must(r.Mins[1]), must(r.Maxs[1])
+
+	ge := a > minA || (a == minA && b >= minB)
+	lt := a < maxA || (a == maxA && b < maxB)
+	if r.IsLast {
+		lt = a < maxA || (a == maxA && b <= maxB)
+	}
+	return ge && lt
+}
+
+// Reproduces the duplicate-row bug on a 100k-row composite-PK table where the
+// equal-width boundaries landed on real a values (33334, 66667). With MAX on
+// the trailing column's upper bound, (a,b) < (33334, maxB) still admitted the
+// a==33334 rows, so they were exported by two shards. Every row must now be
+// owned by exactly one shard.
+func TestCompositeShardBoundaryRowBelongsToOneShard(t *testing.T) {
+	info := &ShardInfo{
+		Columns:   []string{"a", "b"},
+		Mins:      []interface{}{[]byte("1"), []byte("1000001")},
+		Maxs:      []interface{}{[]byte("100000"), []byte("1100000")},
+		IsNumeric: []bool{true, true},
+	}
+	ranges := GenerateShardRanges(info, 3)
+	if len(ranges) != 3 {
+		t.Fatalf("ranges = %d, want 3", len(ranges))
+	}
+
+	// Rows on either side of each internal boundary, plus the true MIN and MAX.
+	rows := [][2]int64{
+		{1, 1000001},      // global minimum
+		{33333, 1033333},  // just below the first boundary
+		{33334, 1033334},  // exactly on the first boundary (the old duplicate)
+		{33335, 1033335},  // just above it
+		{66666, 1066666},  // just below the second boundary
+		{66667, 1066667},  // exactly on the second boundary (the old duplicate)
+		{66668, 1066668},  // just above it
+		{100000, 1100000}, // global maximum
+	}
+	for _, row := range rows {
+		owners := 0
+		for _, r := range ranges {
+			if tupleOwns(row[0], row[1], r) {
+				owners++
+			}
+		}
+		if owners != 1 {
+			t.Errorf("row (%d,%d) owned by %d shards, want exactly 1", row[0], row[1], owners)
 		}
 	}
 }

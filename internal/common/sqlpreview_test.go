@@ -53,6 +53,68 @@ func TestSQLPreviewWithValues(t *testing.T) {
 	}
 }
 
+func TestNormalizeSQLWhitespace(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		{
+			"raw catalogue statement",
+			"\n\t\tSELECT COLUMN_NAME \n\t\tFROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE \n\t\tWHERE x = ? \n\t",
+			"SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE x = ?",
+		},
+		{
+			"caller multiline query",
+			"SELECT id, name\nFROM imexdb.imex_ok\nWHERE id >= 1",
+			"SELECT id, name FROM imexdb.imex_ok WHERE id >= 1",
+		},
+		{
+			"literal newline preserved",
+			"SELECT * FROM t WHERE memo = 'line1\nline2'",
+			"SELECT * FROM t WHERE memo = 'line1\nline2'",
+		},
+		{
+			"double quoted and backtick identifiers",
+			"SELECT `a`, \"b\"\nFROM `t`",
+			"SELECT `a`, \"b\" FROM `t`",
+		},
+		{
+			"escaped quote does not end the literal",
+			"SELECT 'it\\'s\nfine' FROM t",
+			"SELECT 'it\\'s\nfine' FROM t",
+		},
+		{
+			"CRLF and tabs",
+			"\r\n SELECT\t a\r\nFROM t \t\r\n",
+			"SELECT a FROM t",
+		},
+	}
+	for _, c := range cases {
+		if got := NormalizeSQLWhitespace(c.in); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestSQLPreviewFoldsLayoutWhitespace(t *testing.T) {
+	query := "SELECT MIN(a), MAX(a)\n\tFROM `t`\nWHERE a >= ?"
+	got := SQLPreview(query, []interface{}{1})
+	want := "SELECT MIN(a), MAX(a) FROM `t` WHERE a >= ? /* args: num */"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if strings.ContainsAny(got, "\n\r\t") {
+		t.Errorf("preview still carries layout whitespace: %q", got)
+	}
+
+	got = SQLPreviewWithValues("SELECT * FROM t\nWHERE memo = 'keeps\nnewline' AND id = ?", []interface{}{7})
+	if !strings.Contains(got, "'keeps\nnewline'") {
+		t.Errorf("inlined value lost its whitespace: %q", got)
+	}
+	if !strings.Contains(got, "FROM t WHERE memo") {
+		t.Errorf("statement template not folded: %q", got)
+	}
+}
+
 func TestFailingSQLHonorsSwitch(t *testing.T) {
 	defer func() { EchoSQLValues = false }()
 

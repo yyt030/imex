@@ -248,6 +248,57 @@ func TestListUnknownObjectIsUsageError(t *testing.T) {
 // filter by ("DAMENG" for the one database, a missing schema for `list schemas`
 // which should answer 0 rows) would otherwise fail the connection with -2103.
 // Every other object, and every other engine, keeps the value.
+// TestNamespaceListIgnoresEnvDatabase pins the fix for `list sch` returning a
+// single row when IMEX_DATABASE is exported in the shell. The two namespace
+// enumerators drop an env-supplied database from the metadata query while
+// keeping it on the connection config (engines that need a DSN database still
+// dial); an explicit --database and every other object are untouched.
+func TestNamespaceListIgnoresEnvDatabase(t *testing.T) {
+	for _, object := range []string{list.ObjectDatabases, list.ObjectSchemas} {
+		cfg := validListCfg(object)
+		cfg.Database = "oceanbase"
+
+		// env supplied -> cleared in the query copy, reported for the log
+		qcfg, dropped := queryConfigForNamespaceList(object, cfg, connEnvReport{used: []string{"IMEX_DATABASE"}})
+		if qcfg.Database != "" {
+			t.Errorf("%s: query copy kept database %q", object, qcfg.Database)
+		}
+		if dropped != "oceanbase" {
+			t.Errorf("%s: dropped = %q, want oceanbase", object, dropped)
+		}
+		if cfg.Database != "oceanbase" {
+			t.Errorf("%s: connection config was mutated: %q", object, cfg.Database)
+		}
+
+		// explicit --database (env not used) -> untouched
+		qcfg, dropped = queryConfigForNamespaceList(object, cfg, connEnvReport{})
+		if qcfg.Database != "oceanbase" || dropped != "" {
+			t.Errorf("%s: explicit database changed: db=%q dropped=%q", object, qcfg.Database, dropped)
+		}
+	}
+}
+
+func TestNonNamespaceListKeepsEnvDatabase(t *testing.T) {
+	for _, object := range []string{list.ObjectTables, list.ObjectViews, list.ObjectColumns, list.ObjectIndexes} {
+		cfg := validListCfg(object)
+		cfg.Database = "mydb"
+		qcfg, dropped := queryConfigForNamespaceList(object, cfg, connEnvReport{used: []string{"IMEX_DATABASE"}})
+		if qcfg.Database != "mydb" || dropped != "" {
+			t.Errorf("%s: env database must stay: db=%q dropped=%q", object, qcfg.Database, dropped)
+		}
+	}
+}
+
+func TestConnEnvSupplied(t *testing.T) {
+	rep := connEnvReport{used: []string{"IMEX_ENGINE", "IMEX_DATABASE"}}
+	if !rep.supplied("IMEX_DATABASE") || !rep.supplied("IMEX_ENGINE") {
+		t.Error("supplied must report variables that were applied")
+	}
+	if rep.supplied("IMEX_HOST") || rep.supplied("") {
+		t.Error("supplied must reject variables that were not applied")
+	}
+}
+
 func TestConnConfigForKeepsNamespaceNamesOutOfTheDMDsn(t *testing.T) {
 	cfg := validListCfg(list.ObjectDatabases)
 	cfg.Database = "DAMENG"

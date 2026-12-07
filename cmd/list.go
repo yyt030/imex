@@ -131,6 +131,14 @@ func runList(cmd *cobra.Command, cfg *config.ListConfig, object string) error {
 		return err
 	}
 
+	// `list databases` and `list schemas` enumerate the server's namespaces.
+	// IMEX_DATABASE is a connection default there, not a statement of intent to
+	// narrow the scan: applying it as a filter made `list sch` return a single
+	// row on a shell that happened to export the variable. Only an explicit
+	// --database filters. The connection still uses cfg.Database (PG/Gauss/MSSQL
+	// need a database name to dial), so only the metadata-query copy is cleared.
+	queryCfg, ignoredEnvDB := queryConfigForNamespaceList(object, cfg, connEnv)
+
 	e, err := parseEngine(cfg.Engine)
 	if err != nil {
 		return err
@@ -149,6 +157,10 @@ func runList(cmd *cobra.Command, cfg *config.ListConfig, object string) error {
 
 	common.InitLogger(cfg.LogLevel)
 	logConnEnv(connEnv)
+	if ignoredEnvDB != "" {
+		common.Logger.Warn("list ignored IMEX_DATABASE for namespace scan; pass --database to filter",
+			"variable", "IMEX_DATABASE", "value", ignoredEnvDB, "object", object)
+	}
 	common.Logger.Info("list config",
 		"engine", cfg.Engine,
 		"object", object,
@@ -178,7 +190,7 @@ func runList(cmd *cobra.Command, cfg *config.ListConfig, object string) error {
 	queryCtx, cancelQuery := context.WithTimeout(cmd.Context(), cfg.SocketReadTimeout)
 	defer cancelQuery()
 	sink := newResultSink(cfg.Output, cfg.NoOverwrite, cmd.OutOrStdout())
-	rows, err := list.Run(queryCtx, db, cfg, sink)
+	rows, err := list.Run(queryCtx, db, queryCfg, sink)
 	if err != nil {
 		return errors.Wrapf(err, "list %s failed", object)
 	}
@@ -190,6 +202,31 @@ func runList(cmd *cobra.Command, cfg *config.ListConfig, object string) error {
 		return errors.Wrapf(err, "list %s failed", object)
 	}
 	return nil
+}
+
+// queryConfigForNamespaceList returns the config the metadata query is built
+// from. For the two namespace-enumerating commands, a database that came from
+// IMEX_DATABASE (rather than an explicit --database) is a connection default,
+// not a filter request, so it is cleared in a shallow copy. Every other object,
+// and an explicit --database on these two, keeps cfg unchanged. The returned
+// string is the value that was dropped, for the log record; it is empty when
+// nothing was changed.
+//
+// cfg is a value type made of scalars and one embedded Config (also scalars),
+// so the copy shares no mutable state. The original cfg is still used for the
+// connection and for the log, which is why clearing the copy is safe even on
+// engines that require a database name in the DSN.
+func queryConfigForNamespaceList(object string, cfg *config.ListConfig, env connEnvReport) (*config.ListConfig, string) {
+	if object != list.ObjectDatabases && object != list.ObjectSchemas {
+		return cfg, ""
+	}
+	if !env.supplied("IMEX_DATABASE") {
+		return cfg, ""
+	}
+	dropped := cfg.Database
+	queryCfg := *cfg
+	queryCfg.Database = ""
+	return &queryCfg, dropped
 }
 
 // connConfigFor returns the connection options this run dials with.

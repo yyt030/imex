@@ -68,10 +68,65 @@ func SQLInteractionPreview(query string, args []interface{}) string {
 	return sqlPreview(query, args, MaxSQLInteractionPreview)
 }
 
+// NormalizeSQLWhitespace collapses runs of ASCII layout whitespace outside of
+// quoted literals into a single space and trims the ends. The parallel export
+// prints every statement it sends, and the catalogue statements in
+// shard_dialect.go are Go raw strings carrying \n and \t indentation; a caller's
+// -q may span lines too. Left alone, slog renders those control characters as
+// literal "\n" escapes and one interaction record becomes unreadable. This
+// keeps the trace and the error echo on one clean line. Bytes inside '...',
+// "..." or `...` are left untouched — there the whitespace is data and must be
+// shown as written. Only preview text is changed: the statement actually sent
+// to the server is never passed through here.
+func NormalizeSQLWhitespace(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	const quoteBytes = "'\"`"
+	inQuote := byte(0)
+	pending := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inQuote != 0 {
+			b.WriteByte(c)
+			// MySQL strings escape a quote with a backslash. Honour it so the
+			// escaped quote does not look like the end of the literal. Backticks
+			// are identifiers and do not use backslash escaping.
+			if c == '\\' && inQuote != '`' && i+1 < len(s) {
+				b.WriteByte(s[i+1])
+				i++
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if strings.IndexByte(quoteBytes, c) >= 0 {
+			if pending {
+				b.WriteByte(' ')
+				pending = false
+			}
+			inQuote = c
+			b.WriteByte(c)
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' {
+			pending = b.Len() > 0 // no leading space
+			continue
+		}
+		if pending {
+			b.WriteByte(' ')
+			pending = false
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
 // sqlPreview is the single renderer behind both preview sizes, so the redaction
 // rule cannot drift between the trace and the failing-SQL echo.
 func sqlPreview(query string, args []interface{}, limit int) string {
-	truncated := truncateSQLTo(query, limit)
+	truncated := truncateSQLTo(NormalizeSQLWhitespace(query), limit)
 	if len(args) == 0 {
 		return truncated
 	}
@@ -96,6 +151,9 @@ func sqlPreview(query string, args []interface{}, limit int) string {
 // execute it, and never write it to a persistent sink unless the user
 // explicitly opted in (--echo-sql-values / IMEX_ECHO_SQL_VALUES=1).
 func SQLPreviewWithValues(query string, args []interface{}) string {
+	// Normalize only the statement template. Inlined values are real row data
+	// and must be shown byte for byte, so their whitespace is left alone.
+	query = NormalizeSQLWhitespace(query)
 	var sb strings.Builder
 	sb.Grow(len(query) + 16*len(args))
 
