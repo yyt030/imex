@@ -655,7 +655,7 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	// Generate shard ranges: more ranges than workers, so a range that turns out
 	// bigger than the estimate is drained by a worker instead of by a whole slot.
 	numRanges := shardRangeCount(e.config.Threads)
-	shardRanges := planShardRanges(e.db, target, shardInfo, numRanges)
+	shardRanges := planShardRangesWithQuery(e.db, e.backend(), target, shardInfo, numRanges, e.config.Query, e.sqlParser)
 	if len(shardRanges) <= 1 {
 		common.Logger.Warn("only 1 shard range, falling back to single-threaded export")
 		return e.exportSingle(ctx, startTime)

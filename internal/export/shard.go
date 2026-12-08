@@ -414,6 +414,18 @@ type ShardRange struct {
 	Maxs     []interface{} // maximum values for each column
 	IsLast   bool          // whether this is the last shard (inclusive max)
 	NullOnly bool          // shard holding only the rows whose key IS NULL
+
+	// LowerExclusive/UpperInclusive make the range half-open on either side.
+	// The historical planner (GenerateShardRanges / rangesFromBounds) leaves
+	// both false and uses IsLast to close the upper bound of the final shard:
+	// boundaries then belong to the shard on their right ([min, max), last
+	// [min, max]). The keyset planner sets them to put each boundary on the
+	// shard on its LEFT: first (.., v1], middle (v{i-1}, vi], last (vm, ..).
+	// Both spellings cover the key space exactly once; only the owner of a
+	// boundary value differs. Keeping the fields zero by default preserves the
+	// byte-for-byte SQL every existing planner emits.
+	LowerExclusive bool // use > instead of >= on the lower bound
+	UpperInclusive bool // use <= instead of < on the upper bound
 }
 
 // formatValue formats a value for SQL query

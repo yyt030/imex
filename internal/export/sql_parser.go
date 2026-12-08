@@ -112,19 +112,24 @@ func (p *SQLParser) buildShardCondition(shardInfo *ShardInfo, shardRange ShardRa
 		}
 	}
 
+	lowerOp := sqlparser.GreaterEqualOp
+	if shardRange.LowerExclusive {
+		lowerOp = sqlparser.GreaterThanOp
+	}
+
 	if len(shardInfo.Columns) == 1 {
 		colName := shardInfo.Columns[0]
 		minVal := shardRange.Mins[0]
 		maxVal := shardRange.Maxs[0]
 
 		gteExpr := &sqlparser.ComparisonExpr{
-			Operator: sqlparser.GreaterEqualOp,
+			Operator: lowerOp,
 			Left:     sqlparser.NewColName(colName),
 			Right:    p.valueToExpr(minVal),
 		}
 
 		op := sqlparser.LessThanOp
-		if shardRange.IsLast {
+		if shardRange.IsLast || shardRange.UpperInclusive {
 			op = sqlparser.LessEqualOp
 		}
 		ltExpr := &sqlparser.ComparisonExpr{
@@ -140,7 +145,7 @@ func (p *SQLParser) buildShardCondition(shardInfo *ShardInfo, shardRange ShardRa
 	}
 
 	upperOp := sqlparser.LessThanOp
-	if shardRange.IsLast {
+	if shardRange.IsLast || shardRange.UpperInclusive {
 		upperOp = sqlparser.LessEqualOp
 	}
 
@@ -158,7 +163,7 @@ func (p *SQLParser) buildShardCondition(shardInfo *ShardInfo, shardRange ShardRa
 		}
 
 		gteExpr := &sqlparser.ComparisonExpr{
-			Operator: sqlparser.GreaterEqualOp,
+			Operator: lowerOp,
 			Left:     cols,
 			Right:    minVals,
 		}
@@ -186,7 +191,7 @@ func (p *SQLParser) buildShardCondition(shardInfo *ShardInfo, shardRange ShardRa
 	// ranges stay a contiguous cover of the key space — which is what makes the
 	// merged dump the same set of rows a single-threaded one writes.
 	return &sqlparser.AndExpr{
-		Left:  p.lexicographicComparison(shardInfo.Columns, shardRange.Mins, sqlparser.GreaterEqualOp),
+		Left:  p.lexicographicComparison(shardInfo.Columns, shardRange.Mins, lowerOp),
 		Right: p.lexicographicComparison(shardInfo.Columns, shardRange.Maxs, upperOp),
 	}
 }
@@ -201,6 +206,19 @@ func (p *SQLParser) buildShardCondition(shardInfo *ShardInfo, shardRange ShardRa
 // b >= 1)" puts it where it belongs, and the all-equal tuple is still covered,
 // because it satisfies the last disjunct.
 func (p *SQLParser) lexicographicComparison(columns []string, vals []interface{}, op sqlparser.ComparisonExprOperator) sqlparser.Expr {
+	exprs := make([]sqlparser.Expr, len(columns))
+	for i, col := range columns {
+		exprs[i] = sqlparser.NewColName(col)
+	}
+	return p.lexicographicComparisonExprs(exprs, vals, op)
+}
+
+// lexicographicComparisonExprs is lexicographicComparison over arbitrary column
+// expressions (used by the probe planner, whose columns carry the query's table
+// qualifier). The expansion rule is identical: one OR-of-ANDs disjunct per
+// column, only the last of which may use the inclusive operator, so adjacent
+// ranges never overlap.
+func (p *SQLParser) lexicographicComparisonExprs(cols []sqlparser.Expr, vals []interface{}, op sqlparser.ComparisonExprOperator) sqlparser.Expr {
 	strict := op
 	switch op {
 	case sqlparser.GreaterEqualOp:
@@ -210,16 +228,16 @@ func (p *SQLParser) lexicographicComparison(columns []string, vals []interface{}
 	}
 
 	var disjuncts []sqlparser.Expr
-	for i := range columns {
+	for i := range cols {
 		cmpOp := strict
-		if i == len(columns)-1 {
+		if i == len(cols)-1 {
 			cmpOp = op
 		}
 		var term sqlparser.Expr
 		for j := 0; j < i; j++ {
 			eq := &sqlparser.ComparisonExpr{
 				Operator: sqlparser.EqualOp,
-				Left:     sqlparser.NewColName(columns[j]),
+				Left:     cols[j],
 				Right:    p.valueToExpr(vals[j]),
 			}
 			if term == nil {
@@ -230,7 +248,7 @@ func (p *SQLParser) lexicographicComparison(columns []string, vals []interface{}
 		}
 		cmp := &sqlparser.ComparisonExpr{
 			Operator: cmpOp,
-			Left:     sqlparser.NewColName(columns[i]),
+			Left:     cols[i],
 			Right:    p.valueToExpr(vals[i]),
 		}
 		if term == nil {
@@ -388,6 +406,112 @@ func (p *SQLParser) valueToExpr(val interface{}) sqlparser.Expr {
 	default:
 		return sqlparser.NewStrLiteral(fmt.Sprintf("%v", v))
 	}
+}
+
+// BuildProbeQuery builds the keyset pagination probe used by the boundary
+// planner. It starts from the user's own query so the WHERE clause, table alias
+// and schema qualifier are preserved verbatim, then:
+//
+//   - replaces the select list with the shard key columns (just the values the
+//     probe needs to scan);
+//   - ANDs a `key > boundary` keyset condition into the WHERE (or `key >=`
+//     for the first probe, whose boundary is the global MIN);
+//   - orders by the shard key so OFFSET counts in key order;
+//   - sets LIMIT 1 OFFSET off, so only the row that becomes the next boundary
+//     is transferred.
+//
+// The keyset condition lets the server seek to `boundary` on the key index
+// instead of re-reading every row before it — the difference between linear
+// and quadratic probe cost as the shard index grows. The result is rendered in
+// the target engine's grammar via the same translateShardQuery path the shard
+// export uses.
+func (p *SQLParser) BuildProbeQuery(originalQuery string, shardInfo *ShardInfo, boundary []interface{}, inclusive bool, be backend.Backend, off int64) (string, error) {
+	_, parseable := splitLeadingOptimizerHint(originalQuery)
+	stmt, err := p.parser.Parse(parseable)
+	if err != nil {
+		return "", errors.Wrap(err, "failed to parse SQL for probe")
+	}
+	sel, ok := stmt.(*sqlparser.Select)
+	if !ok {
+		return "", errors.New("probe query is not a SELECT")
+	}
+
+	// Qualify the shard columns with the table alias the user's query used, if
+	// any: `FROM t AS u WHERE u.status=1` must probe `u.id`, not bare `id`.
+	alias := p.findShardKeyTable(shardInfo.Columns, p.buildTableAliasMap(sel.From))
+	keyExprs := make([]sqlparser.Expr, len(shardInfo.Columns))
+	for i, col := range shardInfo.Columns {
+		var colExpr *sqlparser.ColName
+		if alias != "" {
+			colExpr = sqlparser.NewColNameWithQualifier(col, sqlparser.TableName{Name: sqlparser.NewIdentifierCS(alias)})
+		} else {
+			colExpr = sqlparser.NewColName(col)
+		}
+		keyExprs[i] = colExpr
+	}
+
+	// Replace the select list with just the shard key columns.
+	selectExprs := make([]sqlparser.SelectExpr, 0, len(keyExprs))
+	for _, e := range keyExprs {
+		selectExprs = append(selectExprs, &sqlparser.AliasedExpr{Expr: e})
+	}
+	sel.SetSelectExprs(selectExprs...)
+
+	// Build the keyset condition on the shard key.
+	op := sqlparser.GreaterThanOp
+	if inclusive {
+		op = sqlparser.GreaterEqualOp
+	}
+	var keyCond sqlparser.Expr
+	if len(keyExprs) == 1 {
+		keyCond = &sqlparser.ComparisonExpr{
+			Operator: op,
+			Left:     keyExprs[0],
+			Right:    p.valueToExpr(boundary[0]),
+		}
+	} else if shardRowValueComparison(be) {
+		left := make(sqlparser.ValTuple, len(keyExprs))
+		right := make(sqlparser.ValTuple, len(boundary))
+		copy(left, keyExprs)
+		for i, v := range boundary {
+			right[i] = p.valueToExpr(v)
+		}
+		keyCond = &sqlparser.ComparisonExpr{Operator: op, Left: left, Right: right}
+	} else {
+		keyCond = p.lexicographicComparisonExprs(keyExprs, boundary, op)
+	}
+
+	// AND the keyset condition into the user's WHERE (which is preserved).
+	if sel.Where == nil {
+		sel.Where = &sqlparser.Where{Type: sqlparser.WhereClause, Expr: keyCond}
+	} else {
+		sel.Where.Expr = &sqlparser.AndExpr{Left: sel.Where.Expr, Right: keyCond}
+	}
+
+	// ORDER BY the shard key, replacing any user ordering, so OFFSET counts in
+	// key order and the probe returns the boundary row deterministically.
+	orderBy := make(sqlparser.OrderBy, 0, len(keyExprs))
+	for _, e := range keyExprs {
+		orderBy = append(orderBy, &sqlparser.Order{Expr: e, Direction: sqlparser.AscOrder})
+	}
+	sel.OrderBy = orderBy
+
+	// LIMIT 1 OFFSET off.
+	sel.Limit = &sqlparser.Limit{
+		Rowcount: sqlparser.NewIntLiteral("1"),
+		Offset:   sqlparser.NewIntLiteral(fmt.Sprintf("%d", off)),
+	}
+
+	body := sqlparser.String(sel)
+	reserved, quoteIdent := shardIdentQuoter(be)
+	if reserved != nil {
+		translated, err := translateShardQuery(body, reserved, quoteIdent)
+		if err != nil {
+			return "", err
+		}
+		body = translated
+	}
+	return body, nil
 }
 
 // ExtractTableName extracts the primary table name from a query
