@@ -101,10 +101,12 @@ func (p *SQLParser) shardedQueryParts(originalQuery string, shardInfo *ShardInfo
 	// free to return rows in any order — InnoDB's clustered index happens to
 	// yield key order today, but that is an implementation detail, not a
 	// contract (a covering secondary index or a different engine can break it).
-	// Order by the shard key, replacing any user ORDER BY: the shard key is an
-	// indexed primary/unique/explicit key, so the sort is index-backed and adds
-	// no filesort, and any other user ordering could not be preserved by a
-	// range-concatenated parallel export anyway.
+	// Set an ascending ORDER BY on the shard key: it is an indexed
+	// primary/unique/explicit key, so the sort is index-backed and adds no
+	// filesort. A query carrying a user ORDER BY never reaches this method —
+	// exportParallel degrades those to exportSingle via HasOrderBy — so this
+	// only adds the key order; the bytes written must stay identical to a
+	// single-threaded key-ordered scan.
 	p.orderByShardKey(selectStmt, shardInfo)
 
 	body = sqlparser.String(selectStmt)
@@ -307,13 +309,19 @@ func (p *SQLParser) injectShardCondition(stmt *sqlparser.Select, shardInfo *Shar
 	}
 }
 
-// orderByShardKey replaces the SELECT's ORDER BY with an ascending sort on the
-// shard key columns, using the same table qualifier injectShardCondition used
-// for the WHERE condition. This makes each shard's row order deterministic and
-// identical to a single-threaded key-ordered scan, so concatenating shards in
-// range order reproduces that scan byte for byte. The shard key is indexed
-// (primary key, unique key, or explicit --shard-key), so the ORDER BY is served
-// by the index and does not introduce a filesort.
+// orderByShardKey sets an ascending ORDER BY on the shard key columns, using
+// the same table qualifier injectShardCondition used for the WHERE condition.
+// This makes each shard's row order deterministic and identical to a
+// single-threaded key-ordered scan, so concatenating shards in range order
+// reproduces that scan byte for byte. The shard key is indexed (primary key,
+// unique key, or explicit --shard-key), so the ORDER BY is served by the index
+// and does not introduce a filesort.
+//
+// The assignment is unconditional, but a user ORDER BY never reaches this
+// method: exportParallel degrades queries with a top-level ORDER BY to
+// exportSingle (HasOrderBy), and other ORDER BY shapes are refused by
+// HasComplexFeatures. So in the parallel path the assignment adds the key
+// order rather than overriding a user's requested order.
 func (p *SQLParser) orderByShardKey(stmt *sqlparser.Select, shardInfo *ShardInfo) {
 	if len(stmt.From) == 0 || len(shardInfo.Columns) == 0 {
 		return
@@ -525,8 +533,10 @@ func (p *SQLParser) BuildProbeQuery(originalQuery string, shardInfo *ShardInfo, 
 		sel.Where.Expr = &sqlparser.AndExpr{Left: sel.Where.Expr, Right: keyCond}
 	}
 
-	// ORDER BY the shard key, replacing any user ordering, so OFFSET counts in
-	// key order and the probe returns the boundary row deterministically.
+	// ORDER BY the shard key so OFFSET counts in key order and the probe returns
+	// the boundary row deterministically. A user ORDER BY never reaches this
+	// probe (exportParallel degrades such queries), so this sets the key order
+	// for the probe rather than overriding a user's ordering.
 	orderBy := make(sqlparser.OrderBy, 0, len(keyExprs))
 	for _, e := range keyExprs {
 		orderBy = append(orderBy, &sqlparser.Order{Expr: e, Direction: sqlparser.AscOrder})
@@ -753,8 +763,8 @@ func (p *SQLParser) HasComplexFeatures(query string) (bool, string) {
 // writer would emit the sharding key's order, not the one the user asked for.
 // The exporter therefore falls back to a single-threaded run, which executes
 // the query verbatim and preserves the requested order. This closes the gap
-// where the two paths disagreed — see orderByShardKey, which rewrites ORDER BY
-// on the sharded path.
+// where the two paths disagreed — see orderByShardKey, which sets the shard-key
+// order on the sharded path.
 //
 // Only the top-level ORDER BY counts: a subquery's ORDER BY does not order the
 // rows the outer SELECT returns, so it does not force a fallback. A statement

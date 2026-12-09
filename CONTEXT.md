@@ -1222,3 +1222,11 @@ done
 - **验收**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` **13 包全 ok**。
 - **状态**：Y 档 minor 由本轮发版兑现（0.60.1→0.61.0）；收口真值（`release:` 提交 hash＋轻量 tag `v0.61.0`）待 push 后回填，按纪律随下一轮带上。上版 v0.60.1 真值 `57ad29d`（全 `57ad29d54f69ee6f0784adc4e795789d5ba46e41`）随本轮文档带上。
 - **边界**：`--min-parallel-rows` 依赖 EXPLAIN 估行，估算不准时可能与实际行数有偏差（用户 SQL 复杂时仍以降级路径为准）；`HasOrderBy` 只看顶层，子查询 ORDER BY 不触发降级（因分片后不影响顶层语义）；`--min-parallel-rows 0` 关闭检查回到旧并行行为；DEL 快路径仅影响 DEL 格式写出，SQL/Parquet 路径不变。
+
+## 五十九、235 轮发版快照（2026-12-09，「为什么会替换用户的 order by？若用户输入 order by 就退避单线程了」→「修改」→「这个未提交的 go 代码修改什么功能」→「提交发版」；Z 档 patch 进位 0.61.0 → 0.61.1 — 纯注释收口，回填 v0.61.0 真值）
+- **需求**：用户指出分片 SQL「替换用户 ORDER BY」的注释与现状矛盾——既然带 ORDER BY 的查询早在入口降级单线程，分片路径根本遇不到用户 ORDER BY，为何还要"替换"？核实确认：用户观察成立，0391737（先做分片键 ORDER BY）早于 9abf1f1（后做 ORDER BY 退化），注释是历史叠加的旧措辞。用户要求「修改」，遂改正 4 处注释；再问「这个未提交的 go 代码修改什么功能」，明确答复为纯注释、零功能变更；最后「提交发版」。
+- **改动（纯注释，零逻辑）**：`internal/export/sql_parser.go` 四处注释——① `shardedQueryParts`（原 "Order by the shard key, replacing any user ORDER BY" → "Set an ascending ORDER BY on the shard key"，说明带用户 ORDER BY 已被 `HasOrderBy` 降级、到不了这里）；② `orderByShardKey` 函数注释（"replaces the SELECT's ORDER BY" → "sets an ascending ORDER BY"，并增段说明赋值无条件但用户 ORDER BY 已被前置拦截、故是添加键序非覆盖）；③ `BuildProbeQuery`（"replacing any user ordering" → "sets the key order for the probe"）；④ `HasOrderBy`（"orderByShardKey, which rewrites ORDER BY" → "which sets the shard-key order"）。第 460 行 `replaces the select list` 属 keyset 探测改写 select 列、另一件事，未动。
+- **契约面**：五面全不变——面①帮助面、面③退出码、面⑤服务端语句、面②产物字节（纯注释）、面④ `IMEX_*` 环境变量均未变。按纪律 1「任一面变即 ≥Y」此处无任何面变，为 **Z 档 patch `0.61.0 → 0.61.1`**。
+- **验收**：grep 残留检查无 "replacing/rewrites ORDER BY" 措辞、`git diff --check` 0、gofmt 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race` 相关包全绿。
+- **状态**：Z 档 patch 由本轮发版兑现（0.61.0→0.61.1）；收口真值（`release:` 提交 hash＋轻量 tag `v0.61.1`）待 push 后回填，按纪律随下一轮带上。上版 v0.61.0 真值 `244bf6b`（全 `244bf6bcb387a88d48f45c8f942a4a0fd76efef6`）随本轮文档带上。
+- **边界**：纯注释改动不影响二进制产物（逐字节相同）；push 环节曾遇 GnuTLS TLS 中断（tag 推送），HTTP/1.1 规避有效，本轮沿用。
