@@ -226,3 +226,30 @@ func TestShardBufferMBBoundary(t *testing.T) {
 		}
 	}
 }
+
+// TestMinParallelRowsBoundary pins --min-parallel-rows: negative values are
+// rejected, 0 (disable) and positive values are accepted, and the error names
+// the flag.
+func TestMinParallelRowsBoundary(t *testing.T) {
+	valid := []int64{0, 1, 1000000, 1 << 62}
+	invalid := []int64{-1, -100, (1 << 62) + 1, 4611686018427387904 + 1}
+
+	for _, rows := range valid {
+		if err := validateMinParallelRows(rows); err != nil {
+			t.Errorf("validateMinParallelRows(%d) rejected a valid value: %v", rows, err)
+		}
+	}
+	for _, rows := range invalid {
+		err := validateMinParallelRows(rows)
+		if err == nil {
+			t.Errorf("validateMinParallelRows(%d) accepted an invalid value", rows)
+			continue
+		}
+		if !common.IsUsageError(err) {
+			t.Errorf("validateMinParallelRows(%d) = %q, want a usage error", rows, err)
+		}
+		if !strings.Contains(err.Error(), "--min-parallel-rows") {
+			t.Errorf("validateMinParallelRows(%d) error %q must name the flag", rows, err)
+		}
+	}
+}

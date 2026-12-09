@@ -53,6 +53,15 @@ func validateShardBufferMB(mb int) error {
 	return nil
 }
 
+// validateMinParallelRows bounds the row count below which a parallel export
+// degrades to a single thread. 0 is legal and disables the check entirely.
+func validateMinParallelRows(rows int64) error {
+	if rows < 0 || rows > 1<<62 {
+		return common.Usagef("invalid --min-parallel-rows %d: must be >= 0 and <= %d (0 = disable)", rows, int64(1)<<62)
+	}
+	return nil
+}
+
 // validateImportStatementSize bounds the per-statement byte ceiling the importer
 // may apply. 0 is legal here and means "no extra cap", which is why this is not
 // validateStatementSize: on export the value is a real budget with a non-zero
@@ -390,6 +399,9 @@ func validateExportConfig(cmd *cobra.Command, cfg *config.ExportConfig) error {
 		return err
 	}
 	if err := validateShardBufferMB(cfg.ShardBufferMB); err != nil {
+		return err
+	}
+	if err := validateMinParallelRows(cfg.MinParallelRows); err != nil {
 		return err
 	}
 	if err := validateParallelExportOptions(cmd, cfg.Threads); err != nil {

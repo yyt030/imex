@@ -131,6 +131,11 @@ const (
 	// actually held only while data is in flight. See export's
 	// shardStreamQueueBlocks.
 	DefaultShardBufferMB = 256
+	// DefaultMinParallelRows is the result-set size below which a parallel
+	// export degrades to a single thread. Below this many rows the EXPLAIN +
+	// keyset planning cost and the fan-in overhead outweigh the parallelism
+	// gain; 0 disables the check. Only exportParallel reads this.
+	DefaultMinParallelRows = 1000000
 )
 
 // DefaultStatementSize is the default max bytes per generated INSERT statement
@@ -306,9 +311,10 @@ type ExportConfig struct {
 	PipelineBuffer int
 
 	// Parallel export options
-	Threads       int    // number of parallel export threads (1 = no parallelism)
-	ShardKey      string // column name for sharding (auto-detect primary key if empty; only exportParallel reads it — a single-threaded run warns that it is ignored)
-	ShardBufferMB int    // total look-ahead budget in MiB across all shard pipes (only exportParallel reads it)
+	Threads         int    // number of parallel export threads (1 = no parallelism)
+	ShardKey        string // column name for sharding (auto-detect primary key if empty; only exportParallel reads it — a single-threaded run warns that it is ignored)
+	ShardBufferMB   int    // total look-ahead budget in MiB across all shard pipes (only exportParallel reads it)
+	MinParallelRows int64  // result-set rows below which a parallel export degrades to single-threaded (0 = disabled; only exportParallel reads it)
 
 	// SnapshotConsistency is --snapshot-consistency: whether each read connection
 	// first opens a repeatable-read consistent snapshot with the engine's own
@@ -413,6 +419,7 @@ func NewExportConfig() *ExportConfig {
 		BatchSize:          DefaultBatchSize,
 		PipelineBuffer:     DefaultPipelineBuffer,
 		ShardBufferMB:      DefaultShardBufferMB,
+		MinParallelRows:    DefaultMinParallelRows,
 	}
 }
 

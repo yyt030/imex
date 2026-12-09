@@ -131,6 +131,7 @@ func exportConfigFields(cfg *config.ExportConfig) []interface{} {
 		{"threads", "threads", cfg.Threads},
 		{"shard-key", "shard_key", cfg.ShardKey},
 		{"shard-buffer-mb", "shard_buffer_mb", cfg.ShardBufferMB},
+		{"min-parallel-rows", "min_parallel_rows", cfg.MinParallelRows},
 		{"batch-size", "batch_size", cfg.BatchSize},
 		{"pipeline-buffer", "pipeline_buffer", cfg.PipelineBuffer},
 

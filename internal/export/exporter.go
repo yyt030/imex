@@ -651,6 +651,22 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 
 	common.Logger.Info("parallel export detected", "table", target.display(), "shard_key", shardInfo.Columns, "threads", e.config.Threads)
 
+	// A result set too small to repay the planning cost is exported in one
+	// thread. The EXPLAIN estimate is O(1) and already accounts for the user's
+	// WHERE, so it is read before any range planning or worker is started —
+	// otherwise a 3-row dump would pay the EXPLAIN + keyset probes just to
+	// discover it never had enough rows to split. Only engines whose EXPLAIN
+	// shape this code understands are checked; on an unknown shape, or when the
+	// estimate is unavailable, the parallel path carries on as before.
+	minRows := e.config.MinParallelRows
+	if minRows > 0 && probePlannerSupported(e.backend()) {
+		if total, ok := explainRowCount(e.db, e.backend(), e.config.Query); ok && total > 0 && total < minRows {
+			common.Logger.Warn("result set below --min-parallel-rows, using single-threaded export",
+				"estimated_rows", total, "min_parallel_rows", minRows, "threads", e.config.Threads)
+			return e.exportSingle(ctx, startTime)
+		}
+	}
+
 	// Every shard worker holds its own connection, so a thread count above the
 	// server's ceiling is a likely mid-run failure rather than a slowdown. The
 	// CLI bound (1..256) knows nothing about the target, which is why this is read
