@@ -695,6 +695,33 @@ func (p *SQLParser) HasComplexFeatures(query string) (bool, string) {
 	return false, ""
 }
 
+// HasOrderBy reports whether the query carries a top-level ORDER BY clause.
+//
+// A parallel export cuts the result into key ranges and concatenates the shards
+// in range order, so it cannot honour an arbitrary user ORDER BY: the single
+// writer would emit the sharding key's order, not the one the user asked for.
+// The exporter therefore falls back to a single-threaded run, which executes
+// the query verbatim and preserves the requested order. This closes the gap
+// where the two paths disagreed — see orderByShardKey, which rewrites ORDER BY
+// on the sharded path.
+//
+// Only the top-level ORDER BY counts: a subquery's ORDER BY does not order the
+// rows the outer SELECT returns, so it does not force a fallback. A statement
+// that is not a SELECT, or that cannot be parsed, returns false here — the
+// existing HasComplexFeatures check refuses those shapes before this method is
+// consulted, so this never silently accepts an invalid statement.
+func (p *SQLParser) HasOrderBy(query string) bool {
+	stmt, err := p.parser.Parse(query)
+	if err != nil {
+		return false
+	}
+	selectStmt, ok := stmt.(*sqlparser.Select)
+	if !ok {
+		return false
+	}
+	return len(selectStmt.OrderBy) > 0
+}
+
 // checkJoin detects explicit JOIN and implicit multi-table FROM
 func (p *SQLParser) checkJoin(from sqlparser.TableExprs) (bool, string) {
 	// Implicit JOIN: FROM table1, table2 (multiple tables in FROM)

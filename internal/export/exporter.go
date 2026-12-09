@@ -610,6 +610,19 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		return e.exportSingle(ctx, startTime)
 	}
 
+	// A user-supplied ORDER BY cannot be honoured by a range-sharded export:
+	// shards are concatenated in key-range order, which would silently replace
+	// the requested ordering with the sharding key's. Fall back so the query
+	// runs verbatim and keeps its order. This is the single-threaded half of the
+	// ordering contract whose sharded half is orderByShardKey — without it,
+	// `ORDER BY <other column>` exported differently at --threads 1 and >1.
+	if e.sqlParser.HasOrderBy(e.config.Query) {
+		common.Logger.Warn("query has ORDER BY, using single-threaded export to preserve the requested row order",
+			"threads", e.config.Threads,
+			"hint", "drop the ORDER BY (parallel export orders by shard key) to keep parallelism")
+		return e.exportSingle(ctx, startTime)
+	}
+
 	// Extract the table the query reads from, with the schema it named. A query
 	// that says `FROM otherdb.t` reads otherdb.t whatever --database is, so the
 	// schema travels with the target: the key space, the statistics and the MIN/MAX

@@ -336,3 +336,39 @@ func TestBuildShardedQuery_OrdersByShardKey(t *testing.T) {
 		})
 	}
 }
+
+// TestHasOrderBy pins the detection that makes a parallel export degrade to a
+// single thread when the user asked for an explicit row order: a range-sharded
+// export concatenates shards in key order and cannot honour an arbitrary ORDER
+// BY, so it must step aside and let the query run verbatim. Only a top-level
+// ORDER BY counts — a subquery's ORDER BY does not order the outer result.
+func TestHasOrderBy(t *testing.T) {
+	p := NewSQLParser()
+	cases := []struct {
+		name  string
+		query string
+		want  bool
+	}{
+		{"no order by", "SELECT * FROM t", false},
+		{"where only", "SELECT * FROM t WHERE id > 10", false},
+		{"single column", "SELECT * FROM t ORDER BY id", true},
+		{"multi column", "SELECT id, name FROM t ORDER BY grp DESC, id ASC", true},
+		{"lowercase", "select * from t order by id", true},
+		{"qualified column", "SELECT * FROM t ORDER BY t.created_at", true},
+		{"expression", "SELECT * FROM t ORDER BY a + b", true},
+		{"leading hint then order by", "/*+ parallel(8) */ SELECT * FROM t ORDER BY id", true},
+		{"order by in subquery only", "SELECT * FROM (SELECT * FROM u ORDER BY x) AS s", false},
+		{"limit without order by", "SELECT * FROM t LIMIT 10", false},
+		{"aggregate without order by", "SELECT count(*) FROM t", false},
+		{"not a select", "UPDATE t SET x = 1", false},
+		{"unparseable", "SELECT FROM", false},
+		{"empty", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := p.HasOrderBy(c.query); got != c.want {
+				t.Errorf("HasOrderBy(%q) = %v, want %v", c.query, got, c.want)
+			}
+		})
+	}
+}
