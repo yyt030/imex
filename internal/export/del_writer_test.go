@@ -952,3 +952,113 @@ func TestDelWriter_BareNumericRejectsSeparators(t *testing.T) {
 		}
 	})
 }
+
+// refWriteEscapedDouble / refWriteEscapedBackslash 是快路径引入前的逐字节
+// 参考实现（del_writer.go 历史版本逐字拷贝）。TestEscapeFastPathEquivalence
+// 用它证明新增的 strings.Index 快路径与旧逻辑对任意输入逐字节等价。
+func refWriteEscapedDouble(s string, charDel string) string {
+	var out strings.Builder
+	last := 0
+	if len(charDel) == 1 {
+		delim := charDel[0]
+		for i := 0; i < len(s); i++ {
+			if s[i] == delim {
+				out.WriteString(s[last:i])
+				out.WriteString(charDel)
+				out.WriteString(charDel)
+				last = i + 1
+			}
+		}
+		out.WriteString(s[last:])
+		return out.String()
+	}
+	for i := 0; i < len(s); i++ {
+		if strings.HasPrefix(s[i:], charDel) {
+			out.WriteString(s[last:i])
+			out.WriteString(charDel)
+			out.WriteString(charDel)
+			i += len(charDel) - 1
+			last = i + 1
+		}
+	}
+	out.WriteString(s[last:])
+	return out.String()
+}
+
+func refWriteEscapedBackslash(s string, charDel string, escape string) string {
+	if escape == "" {
+		return s
+	}
+	var out strings.Builder
+	last := 0
+	for i := 0; i < len(s); {
+		switch {
+		case strings.HasPrefix(s[i:], escape):
+			out.WriteString(s[last:i])
+			out.WriteString(escape)
+			out.WriteString(escape)
+			i += len(escape)
+			last = i
+		case strings.HasPrefix(s[i:], charDel):
+			out.WriteString(s[last:i])
+			out.WriteString(escape)
+			out.WriteString(charDel)
+			i += len(charDel)
+			last = i
+		default:
+			i++
+		}
+	}
+	out.WriteString(s[last:])
+	return out.String()
+}
+
+// TestEscapeFastPathEquivalence 用「含/不含分隔符、单/多字节、escape 与
+// charDel 各种组合」的输入，逐字节对比快路径实现与旧参考实现。
+func TestEscapeFastPathEquivalence(t *testing.T) {
+	cases := []struct {
+		s       string
+		charDel string
+		escape  string
+	}{
+		// 快路径命中（无特殊字符）
+		{"hello world plain", `"`, `\`},
+		{"", `"`, `\`},
+		{"1234567890", `"`, `"`},
+		// 快路径未命中（含特殊字符）
+		{`test "quoted" value`, `"`, `\`},
+		{`test "quoted" value`, `"`, `"`},
+		{`back\slash`, `"`, `\`},
+		{`both " and \ here`, `"`, `\`},
+		{"a||b", "||", `\`},
+		{"c!!d", "||", "!!"},
+		{"a<<<b<<<c", "<<<", "!!"},
+		// 多字节 escape 与 charDel 有公共字节
+		{"x!!||y", "!!", "!!"},
+		{"prefix!!suffix", "!!", "!"},
+		{"unicode 中文 plain", `"`, `\`},
+		{"带\"引号中文", `"`, `\`},
+	}
+	for _, c := range cases {
+		t.Run("backslash/"+c.charDel+"/"+c.escape, func(t *testing.T) {
+			var buf bytes.Buffer
+			w := NewDelWriter(&buf, &config.DelModifier{CharDel: c.charDel, Escape: c.escape}, false, nil)
+			w.writeEscapedBackslash(c.s, c.charDel, c.escape)
+			w.bw.Flush()
+			want := refWriteEscapedBackslash(c.s, c.charDel, c.escape)
+			if got := buf.String(); got != want {
+				t.Errorf("writeEscapedBackslash(%q, %q, %q) = %q, want %q", c.s, c.charDel, c.escape, got, want)
+			}
+		})
+		t.Run("double/"+c.charDel, func(t *testing.T) {
+			var buf bytes.Buffer
+			w := NewDelWriter(&buf, &config.DelModifier{CharDel: c.charDel, Escape: c.charDel}, false, nil)
+			w.writeEscapedDouble(c.s, c.charDel)
+			w.bw.Flush()
+			want := refWriteEscapedDouble(c.s, c.charDel)
+			if got := buf.String(); got != want {
+				t.Errorf("writeEscapedDouble(%q, %q) = %q, want %q", c.s, c.charDel, got, want)
+			}
+		})
+	}
+}

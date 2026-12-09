@@ -534,6 +534,14 @@ func (d *DelWriter) formatString(s string) {
 
 // writeEscapedDouble writes s with double-write escaping directly to buffer
 func (d *DelWriter) writeEscapedDouble(s string, charDel string) {
+	// 快路径：值里不含 charDel 时，下面的循环只会逐字节原样拷贝，
+	// 直接 WriteString 省掉整轮扫描。strings.Index 对单字节分隔符走
+	// bytealg 的 SIMD 路径，比对每个字节调用 HasPrefix 快得多；子串
+	// 语义对多字节分隔符同样正确（找不到即确实不出现）。
+	if strings.Index(s, charDel) < 0 {
+		d.bw.WriteString(s)
+		return
+	}
 	last := 0
 	// 单字节字符分隔符优化：直接比较字节，避免 string(s[i]) 分配
 	if len(charDel) == 1 {
@@ -568,6 +576,15 @@ func (d *DelWriter) writeEscapedDouble(s string, charDel string) {
 // delimiter inside the value and let the reader split the field apart.
 func (d *DelWriter) writeEscapedBackslash(s string, charDel string, escape string) {
 	if escape == "" {
+		d.bw.WriteString(s)
+		return
+	}
+	// 快路径：值里同时不含 escape 和 charDel 时，下面的循环只会逐字节
+	// 原样拷贝（两个 HasPrefix 都不命中），直接 WriteString 省掉整轮
+	// 每字节两次 HasPrefix 的开销——这是普通字符串的常见情形。
+	// 用两次 strings.Index 子串查找：HasPrefix(s[i:], x) 命中当且仅当 s 含
+	// x 子串，语义完全一致（含多字节分隔符），且无拼接分配、单字节走 SIMD。
+	if strings.Index(s, escape) < 0 && strings.Index(s, charDel) < 0 {
 		d.bw.WriteString(s)
 		return
 	}
