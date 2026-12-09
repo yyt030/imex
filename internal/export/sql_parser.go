@@ -662,7 +662,16 @@ func sqlExportShapeError(reason string) error {
 	return errors.Errorf("--format sql requires a single-table query (%s): the output file contains CREATE TABLE and INSERT statements for one table. Use --format del or --format parquet, or export a base table with --format sql", reason)
 }
 
-// HasComplexFeatures checks if the query has features that might not work well with sharding
+// HasComplexFeatures checks if the query has features that cannot be sharded
+// without changing its result. Any hit degrades a parallel export to a single
+// thread, which runs the query verbatim.
+//
+// The first group is top-level clauses vitess exposes as fields on Select.
+// The second group is walked over the whole tree, because an aggregate,
+// window function or subquery can hide in the select list, WHERE, FROM or a
+// CTE body — checking only the top level would let a count(*) or a ROW_NUMBER()
+// through, and a range-sharded count(*) returns one count per shard instead of
+// one for the whole table (a silent wrong-answer bug, not just a slow path).
 func (p *SQLParser) HasComplexFeatures(query string) (bool, string) {
 	stmt, err := p.parser.Parse(query)
 	if err != nil {
@@ -674,6 +683,9 @@ func (p *SQLParser) HasComplexFeatures(query string) (bool, string) {
 		return true, "not a SELECT statement"
 	}
 
+	if selectStmt.With != nil {
+		return true, "WITH (CTE) clause"
+	}
 	if selectStmt.GroupBy != nil {
 		return true, "GROUP BY clause"
 	}
@@ -686,10 +698,49 @@ func (p *SQLParser) HasComplexFeatures(query string) (bool, string) {
 	if selectStmt.Limit != nil {
 		return true, "LIMIT clause"
 	}
+	if selectStmt.Lock != 0 {
+		return true, "row-locking clause (FOR UPDATE / LOCK IN SHARE MODE)"
+	}
 
 	// Check for JOIN (explicit or implicit)
 	if hasJoin, desc := p.checkJoin(selectStmt.From); hasJoin {
 		return true, desc
+	}
+
+	// Tree-wide features. Walk returns false to stop descending a matched node;
+	// we still walk on so a deterministic feature name wins regardless of the
+	// AST traversal order (window wins over aggregate, then subquery).
+	var aggr, window, subquery bool
+	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		switch node.(type) {
+		case *sqlparser.Subquery, *sqlparser.DerivedTable:
+			subquery = true
+			return false, nil
+		case *sqlparser.OverClause:
+			window = true
+			return false, nil
+		}
+		// An aggregate used as a window function (e.g. SUM(v) OVER ...) is both
+		// an AggrFunc and a WindowFunc; classify it as a window so the reported
+		// feature matches the reason it must degrade.
+		if wf, ok := node.(sqlparser.WindowFunc); ok && wf.GetOverClause() != nil {
+			window = true
+			return false, nil
+		}
+		if _, ok := node.(sqlparser.AggrFunc); ok {
+			aggr = true
+			return false, nil
+		}
+		return true, nil
+	}, stmt)
+	if window {
+		return true, "window function (OVER clause)"
+	}
+	if aggr {
+		return true, "aggregate function"
+	}
+	if subquery {
+		return true, "subquery"
 	}
 
 	return false, ""

@@ -372,3 +372,54 @@ func TestHasOrderBy(t *testing.T) {
 		})
 	}
 }
+
+// TestHasComplexFeatures_AllFallbacks pins the full set of SQL shapes that
+// degrade a parallel export to a single thread. Keeping this list explicit
+// matters: a shape that slips through is not merely slow — an aggregate or
+// window function cut into key ranges produces a silently wrong answer.
+func TestHasComplexFeatures_AllFallbacks(t *testing.T) {
+	p := NewSQLParser()
+	cases := []struct {
+		name     string
+		query    string
+		wantHit  bool
+		wantFeat string // substring of the reported feature
+	}{
+		// 原有顶层子句
+		{"group by", "SELECT id FROM t GROUP BY id", true, "GROUP BY"},
+		{"having", "SELECT id FROM t HAVING count(*) > 1", true, "HAVING"},
+		{"distinct", "SELECT DISTINCT id FROM t", true, "DISTINCT"},
+		{"limit", "SELECT * FROM t LIMIT 10", true, "LIMIT"},
+		{"explicit join", "SELECT * FROM a JOIN b ON a.id = b.id", true, "JOIN"},
+		{"implicit join", "SELECT * FROM a, b", true, "multi-table FROM"},
+		{"not a select", "UPDATE t SET x = 1", true, "not a SELECT"},
+		{"unparseable", "SELECT FROM", true, "unparseable"},
+		// 新增五类
+		{"cte", "WITH c AS (SELECT * FROM t) SELECT * FROM c", true, "WITH (CTE)"},
+		{"row locking", "SELECT * FROM t FOR UPDATE", true, "row-locking"},
+		{"subquery in where", "SELECT * FROM t WHERE id IN (SELECT id FROM u)", true, "subquery"},
+		{"scalar subquery", "SELECT (SELECT max(x) FROM u) AS m FROM t", true, "subquery"},
+		{"derived table", "SELECT * FROM (SELECT * FROM u) AS s", true, "subquery"},
+		{"window function", "SELECT id, ROW_NUMBER() OVER (ORDER BY id) rn FROM t", true, "window function"},
+		{"aggregate over window", "SELECT sum(v) OVER (PARTITION BY g) FROM t", true, "window function"},
+		{"count star", "SELECT count(*) FROM t", true, "aggregate"},
+		{"max", "SELECT max(v) FROM t", true, "aggregate"},
+		// 普通单表查询不应降级
+		{"plain select", "SELECT * FROM t", false, ""},
+		{"where only", "SELECT * FROM t WHERE id > 10", false, ""},
+		{"arithmetic expression", "SELECT id, v + 1 AS x FROM t", false, ""},
+		{"scalar function", "SELECT id, upper(name) FROM t", false, ""},
+		{"order by is separate check", "SELECT * FROM t ORDER BY id", false, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			hit, feat := p.HasComplexFeatures(c.query)
+			if hit != c.wantHit {
+				t.Fatalf("HasComplexFeatures(%q) = (%v, %q), want hit=%v", c.query, hit, feat, c.wantHit)
+			}
+			if c.wantHit && !strings.Contains(strings.ToLower(feat), strings.ToLower(c.wantFeat)) {
+				t.Errorf("HasComplexFeatures(%q) feature = %q, want it to contain %q", c.query, feat, c.wantFeat)
+			}
+		})
+	}
+}
