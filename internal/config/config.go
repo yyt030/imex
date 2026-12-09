@@ -125,6 +125,12 @@ const (
 const (
 	DefaultBatchSize      = 1000
 	DefaultPipelineBuffer = 10
+	// DefaultShardBufferMB is the default total look-ahead budget (in MiB)
+	// shared by all shard pipes in a parallel export. A larger budget lets a
+	// producer run further ahead of the single stream writer; the memory is
+	// actually held only while data is in flight. See export's
+	// shardStreamQueueBlocks.
+	DefaultShardBufferMB = 256
 )
 
 // DefaultStatementSize is the default max bytes per generated INSERT statement
@@ -300,8 +306,9 @@ type ExportConfig struct {
 	PipelineBuffer int
 
 	// Parallel export options
-	Threads  int    // number of parallel export threads (1 = no parallelism)
-	ShardKey string // column name for sharding (auto-detect primary key if empty; only exportParallel reads it — a single-threaded run warns that it is ignored)
+	Threads       int    // number of parallel export threads (1 = no parallelism)
+	ShardKey      string // column name for sharding (auto-detect primary key if empty; only exportParallel reads it — a single-threaded run warns that it is ignored)
+	ShardBufferMB int    // total look-ahead budget in MiB across all shard pipes (only exportParallel reads it)
 
 	// SnapshotConsistency is --snapshot-consistency: whether each read connection
 	// first opens a repeatable-read consistent snapshot with the engine's own
@@ -405,6 +412,7 @@ func NewExportConfig() *ExportConfig {
 		Threads:            1,
 		BatchSize:          DefaultBatchSize,
 		PipelineBuffer:     DefaultPipelineBuffer,
+		ShardBufferMB:      DefaultShardBufferMB,
 	}
 }
 

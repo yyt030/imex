@@ -23,7 +23,7 @@ import (
 // several small ranges rather than one stuck worker plus idle ones.
 //
 // The cap is a memory cap, not a speed cap: every range owns a pipe whose
-// look-ahead comes from a fixed budget divided across the ranges
+// look-ahead comes from the --shard-buffer-mb budget divided across the ranges
 // (shardStreamQueueBlocks), so the range count is what divides that budget.
 const (
 	shardRangeOversample = 2

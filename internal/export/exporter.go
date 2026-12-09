@@ -664,20 +664,28 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		common.Logger.Info("shard ranges fewer than planned", "planned", numRanges, "ranges", len(shardRanges))
 	}
 
-	// The parallel path never reads --batch-size/--pipeline-buffer: shard
-	// look-ahead comes from a fixed byte budget divided across the shards
-	// (shardStreamQueueBlocks), not from those two. The CLI refuses the pair when
-	// --threads>1 rather than dropping the instruction on the floor
-	// (cmd.validateParallelExportOptions), so this notice is what a caller driving
-	// the library directly gets instead of a refusal.
+	// Look-ahead comes from --shard-buffer-mb (a total byte budget divided
+	// across the shards), never from --batch-size/--pipeline-buffer. The CLI
+	// refuses the pair when --threads>1 rather than dropping the instruction on
+	// the floor (cmd.validateParallelExportOptions), so this notice is what a
+	// caller driving the library directly gets instead of a refusal.
+	bufferMB := e.config.ShardBufferMB
+	if bufferMB <= 0 {
+		bufferMB = config.DefaultShardBufferMB
+	}
+	budgetBytes := bufferMB << 20
+	queueBlocks := shardStreamQueueBlocks(len(shardRanges), budgetBytes)
 	if e.pipelineOptionsIgnoredByParallel() {
-		blocks := shardStreamQueueBlocks(len(shardRanges))
 		common.Logger.Info("parallel export ignores pipeline options",
 			"batch_size", e.config.BatchSize,
 			"pipeline_buffer", e.config.PipelineBuffer,
-			"look_ahead_per_shard", fmt.Sprintf("%.1f MiB", float64(blocks*shardBlockSize)/(1<<20)),
+			"look_ahead_per_shard", fmt.Sprintf("%.1f MiB", float64(queueBlocks*shardBlockSize)/(1<<20)),
 			"applies_to", "single-threaded export only")
 	}
+	common.Logger.Info("parallel shard buffering",
+		"shard_buffer_mb", bufferMB,
+		"shards", len(shardRanges),
+		"look_ahead_per_shard_mib", fmt.Sprintf("%.1f", float64(queueBlocks*shardBlockSize)/(1<<20)))
 
 	// Get columns from a sample query with attribution tag
 	sampleQuery := e.config.Query + " LIMIT 0"
@@ -696,7 +704,6 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	// writer below pulls from them in shard order, so the output is written once
 	// instead of via per-shard temporary files.
 	pipes := make([]*shardPipe, len(shardRanges))
-	queueBlocks := shardStreamQueueBlocks(len(shardRanges))
 	for i := range pipes {
 		pipes[i] = newShardPipe(ctx, queueBlocks, shardBlockSize)
 	}

@@ -288,33 +288,45 @@ func min(a, b int) int {
 	return b
 }
 
-// The look-ahead is a fixed byte budget shared by the shards: enough slack that
-// the single output writer always has blocks to drain, and small enough that a
-// high --threads value does not multiply it.
+// The look-ahead is an operator-supplied byte budget shared by the shards:
+// enough slack that the single output writer always has blocks to drain, and
+// bounded so a high --threads value does not multiply it.
 func TestShardStreamQueueBlocks(t *testing.T) {
+	// Default budget is 256 MiB; 256 KiB blocks → 1024 blocks in total.
+	const budget = 256 << 20
 	cases := []struct {
 		shards int
 		want   int
 	}{
-		{1, 64},   // capped: one shard does not need 64 MiB of look-ahead
-		{2, 64},   // capped at 16 MiB per shard
-		{4, 64},   // exactly the budget: 16 MiB per shard
-		{8, 32},   // 8 MiB per shard
-		{16, 16},  // 4 MiB per shard
-		{64, 4},   // 1 MiB per shard
-		{256, 2},  // floored: a shard can still make progress while draining
-		{1024, 2}, // floored
-		{0, 64},   // treated as one shard
+		{1, 1024}, // one shard gets the whole budget (256 MiB)
+		{2, 512},  // 128 MiB per shard
+		{4, 256},  // 64 MiB per shard
+		{8, 128},  // 32 MiB per shard
+		{16, 64},  // 16 MiB per shard
+		{64, 16},  // 4 MiB per shard
+		{256, 4},  // 1 MiB per shard
+		{1024, 2}, // floored: a shard can still make progress while draining
+		{0, 1024}, // treated as one shard
 	}
 	for _, c := range cases {
-		if got := shardStreamQueueBlocks(c.shards); got != c.want {
-			t.Errorf("shardStreamQueueBlocks(%d) = %d, want %d", c.shards, got, c.want)
+		if got := shardStreamQueueBlocks(c.shards, budget); got != c.want {
+			t.Errorf("shardStreamQueueBlocks(%d, %d) = %d, want %d", c.shards, budget, got, c.want)
 		}
 	}
 
-	// Worst case memory is bounded even with the maximum thread count.
-	if maxBytes := shardStreamQueueBlocks(256) * shardBlockSize * 256; maxBytes > 256<<20 {
-		t.Errorf("256 shards hold %d bytes in flight, want <= %d", maxBytes, 256<<20)
+	// An old-style 64 MiB budget reproduces the historical per-shard numbers.
+	if got := shardStreamQueueBlocks(4, 64<<20); got != 64 {
+		t.Errorf("shardStreamQueueBlocks(4, 64MiB) = %d, want 64", got)
+	}
+
+	// A tiny budget still floors at 2 blocks so a shard can make progress.
+	if got := shardStreamQueueBlocks(8, 1<<20); got != 2 {
+		t.Errorf("shardStreamQueueBlocks(8, 1MiB) = %d, want 2", got)
+	}
+
+	// Worst case memory stays bounded by the budget even with many shards.
+	if maxBytes := shardStreamQueueBlocks(256, budget) * shardBlockSize * 256; maxBytes > budget {
+		t.Errorf("256 shards hold %d bytes in flight, want <= %d", maxBytes, budget)
 	}
 }
 

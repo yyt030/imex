@@ -74,7 +74,7 @@ func registerExportFlags(cmd *cobra.Command) {
 		"Binary encoding ("+enumNames(config.BlobEncodings())+")")
 
 	// Pipeline hand-off controls. Both are read only by the single-threaded path;
-	// a parallel shard sizes its look-ahead from a fixed byte budget divided
+	// a parallel shard sizes its look-ahead from --shard-buffer-mb divided
 	// across shards, so exportParallel reports when these were moved.
 	f.IntVar(&exportCfg.BatchSize, "batch-size", config.DefaultBatchSize, "Rows per hand-off batch; with --threads>1 it is a usage error")
 	f.IntVar(&exportCfg.PipelineBuffer, "pipeline-buffer", config.DefaultPipelineBuffer, "Hand-off queue depth in batches; --threads>1 is a usage error")
@@ -82,6 +82,8 @@ func registerExportFlags(cmd *cobra.Command) {
 	// Parallel export
 	f.IntVar(&exportCfg.Threads, "threads", 1, "Number of parallel export tasks (1 = no parallelism)")
 	f.StringVar(&exportCfg.ShardKey, "shard-key", "", "Column used to shard a parallel export; defaults to the primary key")
+	f.IntVar(&exportCfg.ShardBufferMB, "shard-buffer-mb", config.DefaultShardBufferMB,
+		"Total look-ahead buffer in MiB shared by parallel export shards (1 = minimum; only used with --threads>1)")
 
 	// Read consistency. Off by default: the read is one statement, and the server
 	// fixes that statement's snapshot at its start, so the extra statements bought

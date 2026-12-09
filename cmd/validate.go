@@ -43,6 +43,16 @@ func validatePipelineBuffer(buffer int) error {
 	return nil
 }
 
+// validateShardBufferMB bounds the total parallel-export look-ahead budget. The
+// ceiling keeps a single run from reserving an unbounded amount of memory; the
+// budget is split across shards, so even the maximum stays bounded in flight.
+func validateShardBufferMB(mb int) error {
+	if mb < 1 || mb > 8192 {
+		return common.Usagef("invalid --shard-buffer-mb %d: must be between 1 and 8192", mb)
+	}
+	return nil
+}
+
 // validateImportStatementSize bounds the per-statement byte ceiling the importer
 // may apply. 0 is legal here and means "no extra cap", which is why this is not
 // validateStatementSize: on export the value is a real budget with a non-zero
@@ -377,6 +387,9 @@ func validateExportConfig(cmd *cobra.Command, cfg *config.ExportConfig) error {
 		return err
 	}
 	if err := validatePipelineBuffer(cfg.PipelineBuffer); err != nil {
+		return err
+	}
+	if err := validateShardBufferMB(cfg.ShardBufferMB); err != nil {
 		return err
 	}
 	if err := validateParallelExportOptions(cmd, cfg.Threads); err != nil {

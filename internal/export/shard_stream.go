@@ -53,31 +53,42 @@ func newShardPipe(ctx context.Context, blocks, blockSize int) *shardPipe {
 	}
 }
 
-// shardStreamQueueBlocks sizes the look-ahead of every shard pipe.
+// shardStreamQueueBlocks sizes the look-ahead of every shard pipe from the
+// operator-supplied byte budget (--shard-buffer-mb), split across the shards.
 //
 // It deliberately does not reuse --pipeline-buffer: that option counts rows in
 // the read-to-write pipeline, and a shallow byte queue turns the single output
 // writer into a stopwatch — producers fill their queue, stall, and the writer
 // then waits for the next shard instead of always having blocks ready to drain.
-// The budget is fixed and split across the shards, so in-flight memory stays
-// around budget regardless of the thread count.
+// Splitting a fixed budget across the shards keeps in-flight memory around the
+// budget regardless of the thread count; the budget is only held while data is
+// actually in flight, because blocks come from a pool on demand.
 //
 // The depth is not a detail: on a 4-core box, interleaved 7-run A/B of a 500k-row
 // SQL dump measured 1.09 s for the temporary-file design, 1.24~1.31 s for
 // 2.5 MiB and 8 MiB of look-ahead per shard (14~20% slower, because the writer
 // keeps waiting on producers that stalled), and 1.09 s again at 16 MiB — parity,
-// while writing half as many bytes to disk.
-func shardStreamQueueBlocks(shards int) int {
-	const budget = 64 << 20 // bytes across all shards
+// while writing half as many bytes to disk. That study fixed the budget at
+// 64 MiB; --shard-buffer-mb now lets an operator trade memory for look-ahead,
+// defaulting to 256 MiB.
+//
+// The 4096-block ceiling (1 GiB for a single shard) is a last-resort guard
+// against a pathological configuration; cmd.validateShardBufferMB already bounds
+// the budget at 8192 MiB. The floor of 2 blocks keeps a shard able to make
+// progress while the writer drains an earlier one.
+func shardStreamQueueBlocks(shards int, budgetBytes int) int {
 	if shards < 1 {
 		shards = 1
 	}
-	blocks := budget / shardBlockSize / shards
+	if budgetBytes <= 0 {
+		budgetBytes = 8192 << 20 // defensive: callers pass a validated budget
+	}
+	blocks := budgetBytes / shardBlockSize / shards
 	if blocks < 2 {
 		return 2
 	}
-	if blocks > 64 {
-		return 64
+	if blocks > 4096 {
+		return 4096
 	}
 	return blocks
 }

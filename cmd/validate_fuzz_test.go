@@ -33,6 +33,31 @@ func FuzzValidateBatchSize(f *testing.F) {
 	})
 }
 
+// FuzzValidateShardBufferMB checks boundary consistency for validateShardBufferMB.
+func FuzzValidateShardBufferMB(f *testing.F) {
+	f.Add(-1)
+	f.Add(0)
+	f.Add(1)
+	f.Add(256)
+	f.Add(8192)
+	f.Add(8193)
+
+	f.Fuzz(func(t *testing.T, mb int) {
+		err := validateShardBufferMB(mb)
+		if mb >= 1 && mb <= 8192 {
+			if err != nil {
+				t.Errorf("validateShardBufferMB(%d) returned error for valid value: %v", mb, err)
+			}
+		} else {
+			if err == nil {
+				t.Errorf("validateShardBufferMB(%d) should return error for invalid value", mb)
+			} else if !strings.Contains(err.Error(), "--shard-buffer-mb") {
+				t.Errorf("error message should contain '--shard-buffer-mb', got: %v", err)
+			}
+		}
+	})
+}
+
 // FuzzValidatePipelineBuffer checks boundary consistency for validatePipelineBuffer.
 func FuzzValidatePipelineBuffer(f *testing.F) {
 	// Seed with boundary values

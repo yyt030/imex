@@ -199,3 +199,30 @@ func TestCLIDelimiterParseBoundary(t *testing.T) {
 		}
 	}
 }
+
+// TestShardBufferMBBoundary pins the accepted range of --shard-buffer-mb at the
+// direct validator layer: 1..8192 MiB inclusive, everything else a usage error
+// that names the flag.
+func TestShardBufferMBBoundary(t *testing.T) {
+	valid := []int{1, 64, 256, 8192}
+	invalid := []int{-1, 0, 8193, 100000}
+
+	for _, mb := range valid {
+		if err := validateShardBufferMB(mb); err != nil {
+			t.Errorf("validateShardBufferMB(%d) rejected a valid value: %v", mb, err)
+		}
+	}
+	for _, mb := range invalid {
+		err := validateShardBufferMB(mb)
+		if err == nil {
+			t.Errorf("validateShardBufferMB(%d) accepted an invalid value", mb)
+			continue
+		}
+		if !common.IsUsageError(err) {
+			t.Errorf("validateShardBufferMB(%d) = %q, want a usage error", mb, err)
+		}
+		if !strings.Contains(err.Error(), "--shard-buffer-mb") {
+			t.Errorf("validateShardBufferMB(%d) error %q must name the flag", mb, err)
+		}
+	}
+}
