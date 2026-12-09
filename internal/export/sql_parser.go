@@ -95,6 +95,18 @@ func (p *SQLParser) shardedQueryParts(originalQuery string, shardInfo *ShardInfo
 	shardCondition := p.buildShardCondition(shardInfo, shardRange, rowValue)
 	p.injectShardCondition(selectStmt, shardInfo, shardCondition)
 
+	// A parallel export concatenates the shards in range order, so each shard
+	// must return its rows in the same (shard-key) order for the whole stream to
+	// match a single-threaded scan. Without an explicit ORDER BY the server is
+	// free to return rows in any order — InnoDB's clustered index happens to
+	// yield key order today, but that is an implementation detail, not a
+	// contract (a covering secondary index or a different engine can break it).
+	// Order by the shard key, replacing any user ORDER BY: the shard key is an
+	// indexed primary/unique/explicit key, so the sort is index-backed and adds
+	// no filesort, and any other user ordering could not be preserved by a
+	// range-concatenated parallel export anyway.
+	p.orderByShardKey(selectStmt, shardInfo)
+
 	body = sqlparser.String(selectStmt)
 	if leadingHint != "" {
 		hint = leadingHint + " "
@@ -293,6 +305,31 @@ func (p *SQLParser) injectShardCondition(stmt *sqlparser.Select, shardInfo *Shar
 			Right: condition,
 		}
 	}
+}
+
+// orderByShardKey replaces the SELECT's ORDER BY with an ascending sort on the
+// shard key columns, using the same table qualifier injectShardCondition used
+// for the WHERE condition. This makes each shard's row order deterministic and
+// identical to a single-threaded key-ordered scan, so concatenating shards in
+// range order reproduces that scan byte for byte. The shard key is indexed
+// (primary key, unique key, or explicit --shard-key), so the ORDER BY is served
+// by the index and does not introduce a filesort.
+func (p *SQLParser) orderByShardKey(stmt *sqlparser.Select, shardInfo *ShardInfo) {
+	if len(stmt.From) == 0 || len(shardInfo.Columns) == 0 {
+		return
+	}
+	alias := p.findShardKeyTable(shardInfo.Columns, p.buildTableAliasMap(stmt.From))
+	orderBy := make(sqlparser.OrderBy, 0, len(shardInfo.Columns))
+	for _, col := range shardInfo.Columns {
+		var colExpr *sqlparser.ColName
+		if alias != "" {
+			colExpr = sqlparser.NewColNameWithQualifier(col, sqlparser.TableName{Name: sqlparser.NewIdentifierCS(alias)})
+		} else {
+			colExpr = sqlparser.NewColName(col)
+		}
+		orderBy = append(orderBy, &sqlparser.Order{Expr: colExpr, Direction: sqlparser.AscOrder})
+	}
+	stmt.OrderBy = orderBy
 }
 
 // shardAliasName is the identifier a shard condition has to use to address this

@@ -141,7 +141,7 @@ func TestBuildShardedQueryForPinsBothEngines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "select * from tbl where tbl.NAME >= 'O''Brien' and tbl.NAME <= 'z'"
+	want := "select * from tbl where tbl.NAME >= 'O''Brien' and tbl.NAME <= 'z' order by tbl.NAME asc"
 	if dmQuery != want {
 		t.Errorf("dm shard query = %q, want %q", dmQuery, want)
 	}

@@ -266,3 +266,73 @@ func TestBuildShardedQuery_QualifiedTableName(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildShardedQuery_OrdersByShardKey pins the parallel-export ordering
+// contract: every sharded SELECT must sort explicitly on the shard key, so a
+// shard's row order does not depend on InnoDB's clustered-index implementation
+// detail, and concatenating shards in range order reproduces a single-threaded
+// key-ordered scan. The user's own ORDER BY (if any) is replaced — a
+// range-concatenated parallel export cannot honour an arbitrary user ordering.
+func TestBuildShardedQuery_OrdersByShardKey(t *testing.T) {
+	p := NewSQLParser()
+	rng := ShardRange{Mins: []interface{}{int64(0)}, Maxs: []interface{}{int64(100)}, IsLast: true}
+
+	cases := []struct {
+		name   string
+		query  string
+		shard  *ShardInfo
+		want   []string // fragments that must appear
+		forbid []string // fragments that must not (user ORDER BY replaced)
+	}{
+		{
+			name:  "single key, plain table",
+			query: "SELECT * FROM t",
+			shard: &ShardInfo{Columns: []string{"id"}},
+			want:  []string{"order by t.id asc"},
+		},
+		{
+			name:  "single key, aliased table",
+			query: "SELECT * FROM t AS u WHERE u.status = 1",
+			shard: &ShardInfo{Columns: []string{"id"}},
+			want:  []string{"order by u.id asc"},
+		},
+		{
+			name:  "schema-qualified table uses bare alias",
+			query: "SELECT * FROM imex_ign.qtest",
+			shard: &ShardInfo{Columns: []string{"id"}},
+			want:  []string{"order by qtest.id asc"},
+		},
+		{
+			name:  "composite key keeps column order",
+			query: "SELECT * FROM t",
+			shard: &ShardInfo{Columns: []string{"tenant_id", "user_id"}},
+			want:  []string{"order by t.tenant_id asc, t.user_id asc"},
+		},
+		{
+			name:   "user ORDER BY is replaced",
+			query:  "SELECT * FROM t ORDER BY created_at DESC",
+			shard:  &ShardInfo{Columns: []string{"id"}},
+			want:   []string{"order by t.id asc"},
+			forbid: []string{"created_at"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out, err := p.BuildShardedQuery(c.query, c.shard, rng)
+			if err != nil {
+				t.Fatalf("BuildShardedQuery(%q): %v", c.query, err)
+			}
+			lower := strings.ToLower(out)
+			for _, w := range c.want {
+				if !strings.Contains(lower, w) {
+					t.Errorf("BuildShardedQuery(%q) = %q, want it to contain %q", c.query, out, w)
+				}
+			}
+			for _, f := range c.forbid {
+				if strings.Contains(lower, f) {
+					t.Errorf("BuildShardedQuery(%q) = %q, must not contain %q (user ORDER BY replaced)", c.query, out, f)
+				}
+			}
+		})
+	}
+}
