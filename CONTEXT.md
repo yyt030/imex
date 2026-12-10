@@ -1253,3 +1253,16 @@ done
 - **验收**：gofmt 0（发现并格式化 `shard_probe_test.go`）、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿；新增上限回归测试断言 2 亿行/步长 100w 截断到 64 片、探测 offset 重算为 3124999。
 - **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.62.0`）待 push 后回填、随下一轮带上；上版 v0.61.2 真值 `97f27d4`（全 `97f27d472b4513a98d8e676c9e1e37ae0a567265`）随本轮带上。
 - **边界**：range 数上限 64 沿用旧 `maxShardRanges` 常量，截断必同步重算步长否则尾片偏斜；可空分片键与达梦/SQL Server 直接单线程（能力较旧版回退路径退化、用户裁定接受）；探测次数 = range 数-1，大表串行探测 RTT 累积（用户知悉）；分片键须非空且尽量数值，浮点列不宜作 `--shard-key`（只作 WHERE 过滤没问题）；删除的等宽/采样函数保留为死代码未物理删除。
+
+## 六十二、238 轮发版快照（2026-12-11，「多线程时分界查询时导出在并行吗？」→「评估探测与导出是否可并行、能否加速」→「探测和后续分片导出是否并行？」→「改成流水线的并行，边探测边导出」→「发版」；用户裁定 Y 档 minor 进位 0.62.0 → 0.63.0 — 探测与导出流水线并行）
+
+- **背景**：v0.62.0 把并行分片统一为 EXPLAIN 估行 + 固定步长 keyset 算法，但探测仍是导出的串行前置段——`planShardRangesWithQuery` 先探完所有 `range-1` 个边界、集齐全部 range 才启动 worker，大表多次 keyset seek 的串行 RTT 全压在导出开始前。用户连续追问探测与导出是否可并行、能否加速，最终裁定改为流水线「边探测边导出」。
+- **改动（`perf(export)` 提交 `1cdfee0`）**：
+  ① **探测拆三段可复用单元**：`planProbe` 抽出批式/流式共享规划（`numRanges`/`step`/`total`，nil 即降级单线程）；`probeOneBoundary` 执行单次 keyset seek（`last==nil` 为纯 `WHERE + ORDER BY + LIMIT`，否则 `key > last`，返回值经 `exactValue` 归一化）；`streamProbeRanges` 逐边界 `emit`——首边界确定即 emit range 0，每个后续边界确定即 emit 一个中间 range，探测停止（耗尽/截断/ctx 取消）即 emit 开放尾片。
+  ② **边界归属唯一真值**：`probeFirstRange`/`probeMiddleRange`/`probeTailRange` 三个构造器被批式 `rangesFromProbeBounds` 与流式 `streamProbeRanges` 共用，保证同一边界序列下分片 SQL 逐字节一致。
+  ③ **入口流水线**：`exportParallel` 同步探首边界（在建文件/起 writer 之前，失败即干净降级 `exportSingle`），producer goroutine 调 `streamProbeRanges` 每探出 range 即投递 `jobs channel`，`workers=min(threads,numRanges)` 个 worker 领取导出；提前探测停止的未填充 pipe 由 producer 关闭，writer 按 pipe 索引顺序消费保证字节不变；`workersWg.Wait()` 后关闭 `resultCh` 再汇总；setup 计时只含首边界探测，其余探测与导出重叠不计入。
+  ④ **测试**：`shard_probe_test.go` 新增 3 个——`TestStreamProbeRangesByteIdenticalToBatch`（逐 range 比对流式/批式分片 SQL）、`TestStreamProbeRangesEarlyStopKeepsOpenTail`（提前停止保留开放尾片不丢行）、`TestStreamProbeRangesOverlapsEmitWithNextProbe`（onQuery hook 观测 emit 与下次探测重叠）；`probeFake` 加 `onQuery` hook。
+- **契约面**：面②产物字节不变（byte-identical 测试固定）、面①帮助面不变、面③退出码枚举不变、面④ `IMEX_*` 环境变量不变；面⑤服务端语句流时序变（探测与分片导出由严格先后改为交错，语句内容本身不变）⇒ 按纪律 1「任一面变即 ≥Y」用户裁定 **Y 档 minor `0.62.0 → 0.63.0`**。
+- **验收**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿。
+- **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.63.0`）待 push 后回填、随下一轮带上；上版 v0.62.0 真值 `573d72f`（全 `573d72f3fa04f1f8a5d89d86bef4a8dd17699ae9`）随本轮带上。
+- **边界**：探测次数仍为 range 数-1，但大部分 RTT 与导出重叠被掩盖；非唯一 `--shard-key` 的相同值连续段由 `sameBoundTuple` 跳过（批式/流式一致）；首边界探测失败在产物写入前降级、尾片始终开放不丢行；`--threads` 仍只控 worker 并发、不决定 range 数。
