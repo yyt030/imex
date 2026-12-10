@@ -1,6 +1,7 @@
 package export
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -51,14 +52,21 @@ func probePlannerSupported(be backend.Backend) bool {
 	return false
 }
 
-// planShardRangesWithQuery is the sole range planner on the parallel path. It
-// returns nil when the run must degrade to single-threaded: an unknown engine,
-// no usable EXPLAIN estimate, a nullable key, or a result set too small to fill
-// even two ranges. The parser is the run's own, so probe SQL uses the same AST
-// grammar as the shard export. step is the fixed target rows per shard
-// (--min-parallel-rows, default 1M); --threads is not consulted here — it only
-// bounds worker concurrency in exportParallel.
-func planShardRangesWithQuery(db *sql.DB, be backend.Backend, target shardTarget, info *ShardInfo, query string, parser *SQLParser, step int64) []ShardRange {
+// probePlan is the EXPLAIN-derived setup shared by the batch and streaming
+// planners: how many ranges to cut and how many rows per step. Computing it in
+// one place guarantees both paths plan the same shards. step is the fixed
+// target rows per shard (--min-parallel-rows, default 1M); --threads is not
+// consulted here — it only bounds worker concurrency in exportParallel.
+type probePlan struct {
+	numRanges int
+	step      int64
+	total     int64
+}
+
+// planProbe computes the probe plan. It returns nil when the run must degrade to
+// single-threaded: an unknown engine, a nullable key, no usable EXPLAIN estimate,
+// or a result set too small to fill two ranges.
+func planProbe(db *sql.DB, be backend.Backend, target shardTarget, info *ShardInfo, query string, parser *SQLParser, step int64) *probePlan {
 	if parser == nil || !probePlannerSupported(be) || len(info.Columns) == 0 {
 		return nil
 	}
@@ -101,20 +109,80 @@ func planShardRangesWithQuery(db *sql.DB, be backend.Backend, target shardTarget
 			"table", target.display(), "estimated_rows", total,
 			"max_ranges", maxShardRanges, "effective_step", step)
 	}
+	return &probePlan{numRanges: numRanges, step: step, total: total}
+}
 
-	// Step 4: walk the filtered result set with keyset seeks.
-	bounds := probeBoundaries(db, parser, query, be, info, numRanges, step)
+func planShardRangesWithQuery(db *sql.DB, be backend.Backend, target shardTarget, info *ShardInfo, query string, parser *SQLParser, step int64) []ShardRange {
+	plan := planProbe(db, be, target, info, query, parser, step)
+	if plan == nil {
+		return nil
+	}
+
+	// Walk the filtered result set with keyset seeks (batch: all boundaries
+	// first, then export).
+	bounds := probeBoundaries(db, parser, query, be, info, plan.numRanges, plan.step)
 	if len(bounds) < 1 {
 		common.Logger.Debug("keyset probe: no boundary found, using single-threaded export", "table", target.display())
 		return nil
 	}
 
-	// Step 5: boundaries belong to the shard on their left.
+	// Boundaries belong to the shard on their left.
 	ranges := rangesFromProbeBounds(info, bounds)
 	common.Logger.Info("shard ranges from keyset probe",
 		"table", target.display(), "shard_key", info.Columns[0],
-		"estimated_rows", total, "step", step, "ranges", len(ranges))
+		"estimated_rows", plan.total, "step", plan.step, "ranges", len(ranges))
 	return ranges
+}
+
+// streamProbeRanges is the streaming counterpart of probeBoundaries +
+// rangesFromProbeBounds. It walks the filtered result set one boundary at a
+// time and calls emit for each finished range THE MOMENT it is determined:
+//   - the first boundary v0 closes range 0 as (.., v0];
+//   - each later boundary vi closes range i as (v[i-1], vi];
+//   - when probing stops (exhausted, capped, or ctx cancelled), the open tail
+//     (v_last, ..) is emitted.
+//
+// The caller starts exporting a range inside emit while this function goes on
+// to probe the next boundary — that is the "probe while exporting" pipeline.
+// The ranges are produced through the same probeFirstRange / probeMiddleRange /
+// probeTailRange builders as the batch path, so for a given boundary sequence
+// the two paths emit byte-identical shard SQL.
+//
+// firstBoundary is the boundary from the caller's synchronous first probe; it
+// is passed in so the caller can decide to degrade to single-threaded BEFORE
+// allocating pipes or starting the output writer. Returns the number of
+// ranges emitted.
+func streamProbeRanges(ctx context.Context, db *sql.DB, parser *SQLParser, query string, be backend.Backend, info *ShardInfo, plan *probePlan, firstBoundary []interface{}, emit func(idx int, r ShardRange)) int {
+	// Range 0 is already determined by the first boundary.
+	emit(0, probeFirstRange(info, firstBoundary))
+	n := 1
+
+	last := firstBoundary
+	// One boundary per remaining range; the last range is the open tail and
+	// needs no probe of its own (same count as batch: numRanges-1 probes total).
+	for i := 1; i < plan.numRanges-1; i++ {
+		if err := ctx.Err(); err != nil {
+			break
+		}
+		vals, ok := probeOneBoundary(db, parser, query, be, info, last, plan.step)
+		if !ok {
+			break
+		}
+		if sameBoundTuple(vals, last) {
+			// Non-unique user --shard-key: a keyset seek cannot split a run of
+			// identical values. Same skip as the batch planner.
+			continue
+		}
+		emit(n, probeMiddleRange(info, last, vals))
+		n++
+		last = vals
+	}
+
+	// Open tail: (last, ..). Always emitted — the batch path likewise ends
+	// with one range after the final boundary.
+	emit(n, probeTailRange(info, last))
+	n++
+	return n
 }
 
 // explainRowCount returns the optimizer's estimated number of rows the query
@@ -320,6 +388,49 @@ func parseRowsInt(s string) (int64, bool) {
 	return n, err == nil && n > 0
 }
 
+// probeOneBoundary runs a single keyset seek and returns the boundary tuple,
+// normalized exactly as the batch planner expects. last==nil means the first
+// probe (no keyset condition, pure ORDER BY + LIMIT); otherwise the seek is
+// `key > last`. ok=false means no row came back (result set exhausted) or the
+// probe failed; the caller stops collecting boundaries in either case. This is
+// the unit both the batch planner and the streaming producer use, so their
+// boundaries — and therefore their rendered shard SQL — are identical.
+func probeOneBoundary(db *sql.DB, parser *SQLParser, query string, be backend.Backend, info *ShardInfo, last []interface{}, c int64) ([]interface{}, bool) {
+	probeSQL, err := parser.BuildProbeQuery(query, info, last, be, c-1)
+	if err != nil {
+		common.Logger.Warn("keyset probe: failed to build probe query", "reason", err.Error())
+		return nil, false
+	}
+	common.LogInteractionSQL(probeSQL)
+
+	rows, err := db.Query(common.TagSQL(probeSQL))
+	if err != nil {
+		common.Logger.Warn("keyset probe failed, stopping boundary collection", "reason", err.Error())
+		return nil, false
+	}
+
+	vals := make([]interface{}, len(info.Columns))
+	dest := make([]interface{}, len(info.Columns))
+	for j := range vals {
+		dest[j] = &vals[j]
+	}
+	fetched := false
+	if rows.Next() {
+		if err := rows.Scan(dest...); err == nil {
+			fetched = true
+		}
+	}
+	rows.Close()
+	if !fetched {
+		return nil, false
+	}
+
+	for j := range vals {
+		vals[j] = exactValue(vals[j], info.IsNumeric[j])
+	}
+	return vals, true
+}
+
 // probeBoundaries walks the filtered result set c rows at a time. The first
 // probe carries no keyset condition — ORDER BY key ASC + LIMIT already returns
 // the c-th filtered row from the smallest key. Later probes use `key > last`
@@ -332,40 +443,11 @@ func probeBoundaries(db *sql.DB, parser *SQLParser, query string, be backend.Bac
 	var last []interface{}
 
 	for i := 0; i < numRanges-1; i++ {
-		probeSQL, err := parser.BuildProbeQuery(query, info, last, be, c-1)
-		if err != nil {
-			common.Logger.Warn("keyset probe: failed to build probe query", "reason", err.Error())
+		vals, ok := probeOneBoundary(db, parser, query, be, info, last, c)
+		if !ok {
+			// The filtered result set has fewer rows than estimated, or a probe
+			// failed; everything from `last` on belongs to the final shard.
 			break
-		}
-		common.LogInteractionSQL(probeSQL)
-
-		rows, err := db.Query(common.TagSQL(probeSQL))
-		if err != nil {
-			common.Logger.Warn("keyset probe failed, using boundaries collected so far",
-				"boundary", i, "reason", err.Error())
-			break
-		}
-
-		vals := make([]interface{}, len(info.Columns))
-		dest := make([]interface{}, len(info.Columns))
-		for j := range vals {
-			dest[j] = &vals[j]
-		}
-		fetched := false
-		if rows.Next() {
-			if err := rows.Scan(dest...); err == nil {
-				fetched = true
-			}
-		}
-		rows.Close()
-		if !fetched {
-			// The filtered result set has fewer rows than estimated; everything
-			// from `last` on belongs to the final shard.
-			break
-		}
-
-		for j := range vals {
-			vals[j] = exactValue(vals[j], info.IsNumeric[j])
 		}
 		if len(last) > 0 && sameBoundTuple(vals, last) {
 			// Unique keys cannot produce this, but a user-chosen --shard-key can:
@@ -401,6 +483,25 @@ func sameBoundTuple(a, b []interface{}) bool {
 	return true
 }
 
+// The three range builders below are the single source of truth for boundary
+// ownership, shared by the batch planner (rangesFromProbeBounds) and the
+// streaming planner (exportParallel's producer). Keeping them in one place is
+// what makes "probe while exporting" produce byte-identical output to "probe
+// everything, then export": both construct each range from the same helper.
+// Boundaries belong to the shard on their LEFT: a value v[i] is admitted by
+// (.., v[i]] and excluded by (v[i], ..), so a unique key lands in one range.
+func probeFirstRange(info *ShardInfo, v []interface{}) ShardRange {
+	return ShardRange{NoLower: true, Maxs: exactBound(v, info), UpperInclusive: true}
+}
+
+func probeMiddleRange(info *ShardInfo, lo, v []interface{}) ShardRange {
+	return ShardRange{Mins: exactBound(lo, info), Maxs: exactBound(v, info), LowerExclusive: true, UpperInclusive: true}
+}
+
+func probeTailRange(info *ShardInfo, v []interface{}) ShardRange {
+	return ShardRange{Mins: exactBound(v, info), LowerExclusive: true, NoUpper: true, IsLast: true}
+}
+
 // rangesFromProbeBounds turns the ascending probed boundaries v[0..n-1] into
 // n+1 left-owned ranges: first (.., v0], middle (v[i-1], v[i]], last (vn-1, ..).
 // The first and last ranges use open ends (NoLower / NoUpper): no MIN/MAX scan
@@ -412,26 +513,14 @@ func rangesFromProbeBounds(info *ShardInfo, bounds [][]interface{}) []ShardRange
 	n := len(bounds)
 	ranges := make([]ShardRange, 0, n+1)
 	for i := 0; i <= n; i++ {
-		r := ShardRange{
-			IsLast:         i == n,
-			LowerExclusive: i > 0,
-			UpperInclusive: i < n,
-		}
 		switch {
 		case i == 0:
-			// First shard: (.., v0]. No lower bound; upper is v0, closed.
-			r.NoLower = true
-			r.Maxs = exactBound(bounds[0], info)
+			ranges = append(ranges, probeFirstRange(info, bounds[0]))
 		case i == n:
-			// Last shard: (vn-1, ..). Lower open at vn-1; no upper bound.
-			r.NoUpper = true
-			r.Mins = exactBound(bounds[n-1], info)
+			ranges = append(ranges, probeTailRange(info, bounds[n-1]))
 		default:
-			// Middle: (v[i-1], v[i]].
-			r.Mins = exactBound(bounds[i-1], info)
-			r.Maxs = exactBound(bounds[i], info)
+			ranges = append(ranges, probeMiddleRange(info, bounds[i-1], bounds[i]))
 		}
-		ranges = append(ranges, r)
 	}
 	return ranges
 }

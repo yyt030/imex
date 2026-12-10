@@ -25,6 +25,7 @@ type probeFake struct {
 	probeVals       []interface{}
 	probeTuples     [][]interface{} // when set, each probe returns a full key tuple
 	queries         []string
+	onQuery         func(sql string) // optional hook, called before answering any query
 }
 
 func (f *probeFake) take() ([]interface{}, bool) {
@@ -76,6 +77,9 @@ func (s *probeStmt) Exec([]driver.Value) (driver.Result, error) {
 }
 func (s *probeStmt) Query([]driver.Value) (driver.Rows, error) {
 	s.f.queries = append(s.f.queries, s.query)
+	if s.f.onQuery != nil {
+		s.f.onQuery(s.query)
+	}
 	trimmed := strings.ToUpper(strings.TrimSpace(s.query))
 	if strings.HasPrefix(trimmed, "EXPLAIN") {
 		if s.f.explainErr != nil {
@@ -697,5 +701,117 @@ func TestExplainRowCountAppliesFiltered(t *testing.T) {
 				t.Errorf("explainRowCount = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// ---------- streaming producer: byte identity with the batch planner ----------
+
+// The streaming planner emits each range the instant its boundary is known so
+// export can overlap the next probe. It MUST produce byte-identical shard SQL
+// to the batch planner for the same boundaries — otherwise a parallel export
+// would differ from itself depending on timing. This pins that invariant.
+func TestStreamProbeRangesByteIdenticalToBatch(t *testing.T) {
+	info := keyInfo("bigint", true, int64(1), int64(1000000))
+	be := backend.Must(backend.EngineMySQL)
+	p := NewSQLParser()
+	plan := &probePlan{numRanges: 4, step: 250, total: 1000}
+	bounds := [][]interface{}{{int64(250)}, {int64(500)}, {int64(750)}}
+
+	batch := rangesFromProbeBounds(info, bounds)
+
+	// firstBoundary was probed synchronously by the caller; producer only
+	// discovers the later boundaries.
+	f := &probeFake{explainRows: 1000, probeVals: []interface{}{int64(500), int64(750)}}
+	db := newProbeDB(t, f)
+	var stream []ShardRange
+	n := streamProbeRanges(context.Background(), db, p, "SELECT * FROM t", be, info, plan,
+		[]interface{}{int64(250)}, func(idx int, r ShardRange) { stream = append(stream, r) })
+	if n != len(batch) {
+		t.Fatalf("stream emitted %d ranges, batch built %d", n, len(batch))
+	}
+	for i := range batch {
+		qs, err := p.BuildShardedQueryFor("SELECT * FROM t", info, stream[i], be)
+		if err != nil {
+			t.Fatal(err)
+		}
+		qb, err := p.BuildShardedQueryFor("SELECT * FROM t", info, batch[i], be)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if qs != qb {
+			t.Errorf("range %d SQL differs:\n stream: %s\n batch : %s", i, qs, qb)
+		}
+	}
+}
+
+// When probing stops early (result set smaller than the estimate), the
+// stream must still close the key space with an open tail, exactly as the
+// batch path does — no rows are lost past the last boundary found.
+func TestStreamProbeRangesEarlyStopKeepsOpenTail(t *testing.T) {
+	info := keyInfo("bigint", true, int64(1), int64(1000000))
+	be := backend.Must(backend.EngineMySQL)
+	p := NewSQLParser()
+	plan := &probePlan{numRanges: 8, step: 125, total: 1000}
+	// Only one later boundary available; the next probe returns no row.
+	f := &probeFake{explainRows: 1000, probeVals: []interface{}{int64(250)}}
+	db := newProbeDB(t, f)
+	var got []ShardRange
+	n := streamProbeRanges(context.Background(), db, p, "SELECT * FROM t", be, info, plan,
+		[]interface{}{int64(125)}, func(idx int, r ShardRange) { got = append(got, r) })
+	if n != 3 {
+		t.Fatalf("want 3 ranges (first + one middle + tail), got %d", n)
+	}
+	tail := got[2]
+	if !tail.IsLast || !tail.NoUpper || !tail.LowerExclusive {
+		t.Errorf("tail must be open-ended (IsLast, NoUpper, LowerExclusive): %+v", tail)
+	}
+	if fmt.Sprintf("%v", tail.Mins[0]) != "250" {
+		t.Errorf("tail lower bound = %v, want 250", tail.Mins[0])
+	}
+}
+
+// The producer must emit each range BEFORE probing the next boundary, so a
+// worker can start exporting range i while boundary i+1 is still being found.
+// This test observes the interleaving: at the moment the k-th later probe runs,
+// at least k ranges must already have been emitted (range 0 + k-1 middles).
+func TestStreamProbeRangesOverlapsEmitWithNextProbe(t *testing.T) {
+	info := keyInfo("bigint", true, int64(1), int64(1000000))
+	be := backend.Must(backend.EngineMySQL)
+	p := NewSQLParser()
+	plan := &probePlan{numRanges: 5, step: 200, total: 1000}
+
+	var emitted int
+	probeSeenAtEmit := []int{}
+	f := &probeFake{
+		explainRows: 1000,
+		probeVals:   []interface{}{int64(400), int64(600), int64(800), int64(1000)},
+	}
+	f.onQuery = func(sql string) {
+		trimmed := strings.ToUpper(strings.TrimSpace(sql))
+		if strings.HasPrefix(trimmed, "EXPLAIN") {
+			return
+		}
+		// A keyset probe is running; record how many ranges were emitted so far.
+		probeSeenAtEmit = append(probeSeenAtEmit, emitted)
+	}
+	db := newProbeDB(t, f)
+
+	n := streamProbeRanges(context.Background(), db, p, "SELECT * FROM t", be, info, plan,
+		[]interface{}{int64(200)}, func(idx int, r ShardRange) { emitted++ })
+
+	// numRanges-2 later probes (plan.numRanges=5 -> 3): probe i runs after
+	// range i has been emitted (range 0 first, then one per probe). If emit
+	// were deferred until all probes finished, every recorded value would be 0.
+	if len(probeSeenAtEmit) != plan.numRanges-2 {
+		t.Fatalf("want %d probe observations, got %d", plan.numRanges-2, len(probeSeenAtEmit))
+	}
+	for i, seen := range probeSeenAtEmit {
+		want := i + 1 // at least i+1 ranges emitted before this probe
+		if seen < want {
+			t.Errorf("probe %d saw %d emitted ranges, want >= %d — emit is not overlapping probing", i+1, seen, want)
+		}
+	}
+	if n != plan.numRanges {
+		t.Errorf("want %d ranges, got %d", plan.numRanges, n)
 	}
 }

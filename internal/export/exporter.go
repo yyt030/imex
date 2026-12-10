@@ -674,9 +674,19 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	if step <= 0 {
 		step = config.DefaultMinParallelRows
 	}
-	shardRanges := planShardRangesWithQuery(e.db, e.backend(), target, shardInfo, e.config.Query, e.sqlParser, step)
-	if len(shardRanges) <= 1 {
-		common.Logger.Warn("only 1 shard range, falling back to single-threaded export")
+	plan := planProbe(e.db, e.backend(), target, shardInfo, e.config.Query, e.sqlParser, step)
+	if plan == nil {
+		return e.exportSingle(ctx, startTime)
+	}
+
+	// Probe the FIRST boundary synchronously, before creating the output file
+	// or starting any worker. If the filtered result set cannot be split at all,
+	// degrade here so exportSingle starts from a clean, unwritten output file.
+	// Every later boundary is discovered in the producer goroutine below and
+	// overlaps with the export of the ranges already determined — the pipeline.
+	firstBoundary, ok := probeOneBoundary(e.db, e.sqlParser, e.config.Query, e.backend(), shardInfo, nil, plan.step)
+	if !ok {
+		common.Logger.Warn("keyset probe found no boundary, falling back to single-threaded export")
 		return e.exportSingle(ctx, startTime)
 	}
 
@@ -690,7 +700,7 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		bufferMB = config.DefaultShardBufferMB
 	}
 	budgetBytes := bufferMB << 20
-	queueBlocks := shardStreamQueueBlocks(len(shardRanges), budgetBytes)
+	queueBlocks := shardStreamQueueBlocks(plan.numRanges, budgetBytes)
 	if e.pipelineOptionsIgnoredByParallel() {
 		common.Logger.Info("parallel export ignores pipeline options",
 			"batch_size", e.config.BatchSize,
@@ -700,7 +710,7 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	}
 	common.Logger.Info("parallel shard buffering",
 		"shard_buffer_mb", bufferMB,
-		"shards", len(shardRanges),
+		"shards", plan.numRanges,
 		"look_ahead_per_shard_mib", fmt.Sprintf("%.1f", float64(queueBlocks*shardBlockSize)/(1<<20)))
 
 	// Get columns from a sample query with attribution tag
@@ -716,18 +726,16 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		return errors.Wrap(err, "failed to get columns")
 	}
 
-	// One pipe per shard: the shard goroutines serialize into it and the stream
-	// writer below pulls from them in shard order, so the output is written once
-	// instead of via per-shard temporary files.
-	pipes := make([]*shardPipe, len(shardRanges))
+	// One pipe per PLANNED range. The actual count may be smaller — probing can
+	// stop early when the result set is under the estimate — so the producer
+	// closes every unused pipe, letting the stream writer reach EOF instead of
+	// waiting forever. Pipes are indexed by range number, which is what keeps
+	// the writer's in-order consumption byte-identical to the batch path.
+	pipes := make([]*shardPipe, plan.numRanges)
 	for i := range pipes {
 		pipes[i] = newShardPipe(ctx, queueBlocks, shardBlockSize)
 	}
 
-	// Start the shard workers: threads goroutines claim ranges in ascending order
-	// from a shared cursor. Claiming in order matters — the stream writer below
-	// consumes the pipes in range order, so a worker must never sit on a late
-	// range while the range the writer is waiting for is still unclaimed.
 	type shardResult struct {
 		workerID int
 		shardIdx int
@@ -735,34 +743,64 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		duration time.Duration
 		err      error
 	}
-	resultCh := make(chan shardResult, len(shardRanges))
+	resultCh := make(chan shardResult, plan.numRanges)
+
+	// jobs carries determined ranges from the probe producer to the workers.
+	// Buffered to the plan size so the producer never blocks on a slow worker:
+	// it can hand off all ranges and close early, while workers drain the queue.
+	type shardJob struct {
+		idx int
+		r   ShardRange
+	}
+	jobs := make(chan shardJob, plan.numRanges)
 
 	workers := e.config.Threads
-	if workers > len(shardRanges) {
-		workers = len(shardRanges)
+	if workers > plan.numRanges {
+		workers = plan.numRanges
 	}
-	nextRange := int64(-1)
+
+	// Workers claim jobs off the queue as ranges become known. The stream
+	// writer consumes pipes in range order, so a worker may export a later
+	// range before an earlier one finishes — that is fine, its bytes simply
+	// wait in pipes[idx] until the writer reaches that index.
+	var workersWg sync.WaitGroup
 	for w := 0; w < workers; w++ {
+		workersWg.Add(1)
 		go func(workerID int) {
-			for {
-				idx := int(atomic.AddInt64(&nextRange, 1))
-				if idx >= len(shardRanges) {
-					return
-				}
+			defer workersWg.Done()
+			for job := range jobs {
 				// The shard's wall time runs from claiming the range to handing
 				// over its last block, so it includes waiting for the stream
-				// writer to drain an earlier shard's pipe. That is the number an
-				// operator needs when one slow range holds the output back.
+				// writer to drain an earlier shard's pipe.
 				shardStart := time.Now()
-				rowCount, err := e.exportShard(ctx, workerID, idx, shardInfo, shardRanges[idx], columns, pipes[idx])
-				resultCh <- shardResult{workerID: workerID, shardIdx: idx, rowCount: rowCount, duration: time.Since(shardStart), err: err}
+				rowCount, err := e.exportShard(ctx, workerID, job.idx, shardInfo, job.r, columns, pipes[job.idx])
+				resultCh <- shardResult{workerID: workerID, shardIdx: job.idx, rowCount: rowCount, duration: time.Since(shardStart), err: err}
 			}
 		}(w)
 	}
 
-	// Everything up to the first row of the first shard — detection, sampling,
-	// range planning, the column sample and pipe allocation — is the parallel
-	// path's setup segment.
+	// Probe producer: emit each range the instant its boundary is known, so
+	// its export overlaps with the next boundary's probe. When probing stops
+	// early, close the never-filled pipes so the writer sees EOF on them.
+	var emittedShards int64
+	go func() {
+		n := streamProbeRanges(ctx, e.db, e.sqlParser, e.config.Query, e.backend(), shardInfo, plan, firstBoundary,
+			func(idx int, r ShardRange) {
+				atomic.AddInt64(&emittedShards, 1)
+				jobs <- shardJob{idx: idx, r: r}
+			})
+		close(jobs)
+		for i := n; i < plan.numRanges; i++ {
+			pipes[i].Close()
+		}
+		common.Logger.Info("shard ranges from streaming keyset probe",
+			"table", target.display(), "shard_key", shardInfo.Columns[0],
+			"estimated_rows", plan.total, "step", plan.step, "ranges", n, "planned", plan.numRanges)
+	}()
+
+	// Everything up to the first row of the first shard — detection, the first
+	// boundary probe, sampling, planning and pipe allocation — is setup. The
+	// remaining probes overlap with export and are not charged to setup.
 	setupDur := time.Since(startTime)
 
 	// Consume the shards in order while they are still running.
@@ -774,13 +812,14 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		}
 	}
 
-	// Collect shard results. Every producer has returned by now: a shard only
-	// ends when its pipe is closed, and the stream above consumed them all (or
-	// released them after an error).
+	// All workers finish once the producer has emitted every range and closed
+	// jobs (or a stream error terminated their pipes). Only then is resultCh
+	// complete, so close it and drain every recorded shard result.
+	workersWg.Wait()
+	close(resultCh)
 	totalRows := int64(0)
 	exportErr := streamErr
-	for i := 0; i < len(shardRanges); i++ {
-		result := <-resultCh
+	for result := range resultCh {
 		if result.err != nil {
 			common.Logger.Error("shard export failed", "worker", result.workerID, "shard", result.shardIdx, "error", result.err)
 			if exportErr == nil {
@@ -811,7 +850,7 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	e.stopMonitor()
 
 	total := e.stats.Snapshot()
-	common.Logger.Info("parallel export completed", "rows", total.Processed, "bytes", common.FileSize(e.config.Output), "output", e.config.Output, "shards", len(shardRanges), "workers", workers, "duration", common.Seconds(duration), "rate", fmt.Sprintf("%.2f rows/sec", total.RatePerSec()),
+	common.Logger.Info("parallel export completed", "rows", total.Processed, "bytes", common.FileSize(e.config.Output), "output", e.config.Output, "shards", atomic.LoadInt64(&emittedShards), "workers", workers, "duration", common.Seconds(duration), "rate", fmt.Sprintf("%.2f rows/sec", total.RatePerSec()),
 		"connect", common.Seconds(e.connectDur), "setup", common.Seconds(setupDur))
 
 	return nil
