@@ -153,17 +153,10 @@ func TestDetectShardKey_PostgresCatalogue(t *testing.T) {
 		t.Errorf("column type reads = %d, want 1 from information_schema.columns", len(got))
 	}
 
-	minMax := f.callsFor("SELECT MIN(")
-	if len(minMax) != 1 {
-		t.Fatalf("MIN/MAX reads = %d, want 1", len(minMax))
-	}
-	for _, want := range []string{`MIN("id")`, `MAX("id")`, `FROM "app"."t"`} {
-		if !strings.Contains(minMax[0].sql, want) {
-			t.Errorf("MIN/MAX read missing %q: %s", want, minMax[0].sql)
-		}
-	}
-	if strings.Contains(minMax[0].sql, "`") {
-		t.Error("MySQL backticks leaked into a PostgreSQL data read")
+	// No MIN/MAX scan exists on the parallel path any more; DetectShardKey only
+	// reads the key columns and their types from the named PostgreSQL schema.
+	if got := len(f.callsFor("SELECT MIN(")); got != 0 {
+		t.Errorf("MIN/MAX reads = %d, want 0 on the parallel path", got)
 	}
 }
 

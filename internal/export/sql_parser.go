@@ -126,6 +126,14 @@ func (p *SQLParser) buildShardCondition(shardInfo *ShardInfo, shardRange ShardRa
 		}
 	}
 
+	// Open ends of the keyset planner: the first shard has no lower bound and
+	// the last has no upper bound. Emit only the bound that exists instead of a
+	// redundant `key >= MIN` / `key <= MAX`, which removes the need to scan the
+	// table for MIN/MAX at all.
+	if shardRange.NoLower || shardRange.NoUpper {
+		return p.openEndCondition(shardInfo, shardRange, rowValue)
+	}
+
 	lowerOp := sqlparser.GreaterEqualOp
 	if shardRange.LowerExclusive {
 		lowerOp = sqlparser.GreaterThanOp
@@ -208,6 +216,51 @@ func (p *SQLParser) buildShardCondition(shardInfo *ShardInfo, shardRange ShardRa
 		Left:  p.lexicographicComparison(shardInfo.Columns, shardRange.Mins, lowerOp),
 		Right: p.lexicographicComparison(shardInfo.Columns, shardRange.Maxs, upperOp),
 	}
+}
+
+// openEndCondition builds the WHERE for a keyset range with one open end.
+// NoLower → only `key <= upper` (first shard, upper is v0); NoUpper → only
+// `key > lower` (last shard, lower is vn-1). Composite keys use the same
+// row-value / lexicographic grammar as the two-sided case, with a single bound.
+func (p *SQLParser) openEndCondition(shardInfo *ShardInfo, shardRange ShardRange, rowValue bool) sqlparser.Expr {
+	noLower := shardRange.NoLower
+	var vals []interface{}
+	if noLower {
+		vals = shardRange.Maxs
+	} else {
+		vals = shardRange.Mins
+	}
+
+	colExprs := make([]sqlparser.Expr, len(shardInfo.Columns))
+	for i, c := range shardInfo.Columns {
+		colExprs[i] = sqlparser.NewColName(c)
+	}
+	if len(colExprs) == 1 {
+		op := sqlparser.GreaterThanOp
+		if noLower {
+			op = sqlparser.LessEqualOp // first shard includes its upper boundary
+		}
+		return &sqlparser.ComparisonExpr{
+			Operator: op,
+			Left:     colExprs[0],
+			Right:    p.valueToExpr(vals[0]),
+		}
+	}
+
+	op := sqlparser.GreaterThanOp
+	if noLower {
+		op = sqlparser.LessEqualOp
+	}
+	if rowValue {
+		cols := make(sqlparser.ValTuple, len(colExprs))
+		copy(cols, colExprs)
+		boundVals := make(sqlparser.ValTuple, len(vals))
+		for i, v := range vals {
+			boundVals[i] = p.valueToExpr(v)
+		}
+		return &sqlparser.ComparisonExpr{Operator: op, Left: cols, Right: boundVals}
+	}
+	return p.lexicographicComparisonExprs(colExprs, vals, op)
 }
 
 // lexicographicComparison expands "tuple op (val1, val2, ...)" into OR-of-ANDs
@@ -470,7 +523,12 @@ func (p *SQLParser) valueToExpr(val interface{}) sqlparser.Expr {
 // and quadratic probe cost as the shard index grows. The result is rendered in
 // the target engine's grammar via the same translateShardQuery path the shard
 // export uses.
-func (p *SQLParser) BuildProbeQuery(originalQuery string, shardInfo *ShardInfo, boundary []interface{}, inclusive bool, be backend.Backend, off int64) (string, error) {
+// BuildProbeQuery builds a keyset boundary probe. An empty boundary means the
+// first probe: it keeps the user's WHERE, adds ORDER BY <shard key> ASC and the
+// LIMIT/OFFSET only — no `key >= MIN` guard, because ORDER BY already walks from
+// the smallest filtered row. A non-empty boundary adds `key > boundary` so the
+// next probe seeks past the previous boundary on the key index.
+func (p *SQLParser) BuildProbeQuery(originalQuery string, shardInfo *ShardInfo, boundary []interface{}, be backend.Backend, off int64) (string, error) {
 	_, parseable := splitLeadingOptimizerHint(originalQuery)
 	stmt, err := p.parser.Parse(parseable)
 	if err != nil {
@@ -502,35 +560,36 @@ func (p *SQLParser) BuildProbeQuery(originalQuery string, shardInfo *ShardInfo, 
 	}
 	sel.SetSelectExprs(selectExprs...)
 
-	// Build the keyset condition on the shard key.
-	op := sqlparser.GreaterThanOp
-	if inclusive {
-		op = sqlparser.GreaterEqualOp
-	}
-	var keyCond sqlparser.Expr
-	if len(keyExprs) == 1 {
-		keyCond = &sqlparser.ComparisonExpr{
-			Operator: op,
-			Left:     keyExprs[0],
-			Right:    p.valueToExpr(boundary[0]),
+	// No keyset condition on the first probe: ORDER BY key ASC + LIMIT already
+	// returns the c-th filtered row from the smallest key. A boundary is added
+	// only for later probes, as `key > boundary` (strict), so the boundary row
+	// belongs solely to the shard on its left.
+	if len(boundary) > 0 {
+		var keyCond sqlparser.Expr
+		if len(keyExprs) == 1 {
+			keyCond = &sqlparser.ComparisonExpr{
+				Operator: sqlparser.GreaterThanOp,
+				Left:     keyExprs[0],
+				Right:    p.valueToExpr(boundary[0]),
+			}
+		} else if shardRowValueComparison(be) {
+			left := make(sqlparser.ValTuple, len(keyExprs))
+			right := make(sqlparser.ValTuple, len(boundary))
+			copy(left, keyExprs)
+			for i, v := range boundary {
+				right[i] = p.valueToExpr(v)
+			}
+			keyCond = &sqlparser.ComparisonExpr{Operator: sqlparser.GreaterThanOp, Left: left, Right: right}
+		} else {
+			keyCond = p.lexicographicComparisonExprs(keyExprs, boundary, sqlparser.GreaterThanOp)
 		}
-	} else if shardRowValueComparison(be) {
-		left := make(sqlparser.ValTuple, len(keyExprs))
-		right := make(sqlparser.ValTuple, len(boundary))
-		copy(left, keyExprs)
-		for i, v := range boundary {
-			right[i] = p.valueToExpr(v)
-		}
-		keyCond = &sqlparser.ComparisonExpr{Operator: op, Left: left, Right: right}
-	} else {
-		keyCond = p.lexicographicComparisonExprs(keyExprs, boundary, op)
-	}
 
-	// AND the keyset condition into the user's WHERE (which is preserved).
-	if sel.Where == nil {
-		sel.Where = &sqlparser.Where{Type: sqlparser.WhereClause, Expr: keyCond}
-	} else {
-		sel.Where.Expr = &sqlparser.AndExpr{Left: sel.Where.Expr, Right: keyCond}
+		// AND the keyset condition into the user's WHERE (which is preserved).
+		if sel.Where == nil {
+			sel.Where = &sqlparser.Where{Type: sqlparser.WhereClause, Expr: keyCond}
+		} else {
+			sel.Where.Expr = &sqlparser.AndExpr{Left: sel.Where.Expr, Right: keyCond}
+		}
 	}
 
 	// ORDER BY the shard key so OFFSET counts in key order and the probe returns

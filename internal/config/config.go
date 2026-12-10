@@ -131,10 +131,11 @@ const (
 	// actually held only while data is in flight. See export's
 	// shardStreamQueueBlocks.
 	DefaultShardBufferMB = 256
-	// DefaultMinParallelRows is the result-set size below which a parallel
-	// export degrades to a single thread. Below this many rows the EXPLAIN +
-	// keyset planning cost and the fan-in overhead outweigh the parallelism
-	// gain; 0 disables the check. Only exportParallel reads this.
+	// DefaultMinParallelRows is the target rows per shard of a parallel export.
+	// EXPLAIN estimates the filtered result size and the range count is
+	// ceil(estimate / this value), so this is the shard step, not a minimum.
+	// A result smaller than one step yields a single range and degrades to
+	// single-threaded. 0 falls back to this default. Only exportParallel reads it.
 	DefaultMinParallelRows = 1000000
 )
 
@@ -314,7 +315,7 @@ type ExportConfig struct {
 	Threads         int    // number of parallel export threads (1 = no parallelism)
 	ShardKey        string // column name for sharding (auto-detect primary key if empty; only exportParallel reads it — a single-threaded run warns that it is ignored)
 	ShardBufferMB   int    // total look-ahead budget in MiB across all shard pipes (only exportParallel reads it)
-	MinParallelRows int64  // result-set rows below which a parallel export degrades to single-threaded (0 = disabled; only exportParallel reads it)
+	MinParallelRows int64  // target rows per shard of a parallel export (0 = use default; only exportParallel reads it)
 
 	// SnapshotConsistency is --snapshot-consistency: whether each read connection
 	// first opens a repeatable-read consistent snapshot with the engine's own

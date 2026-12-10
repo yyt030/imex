@@ -253,8 +253,8 @@ func baseTargetFake() *targetFake {
 }
 
 // TestDetectShardKey_ReadsTheSchemaTheQueryNamed is the precedence property: a
-// query that names a schema has its key, its column type and its MIN/MAX read
-// from that schema, not from the connection's --database.
+// query that names a schema has its key and its column type read from that
+// schema, not from the connection's --database.
 func TestDetectShardKey_ReadsTheSchemaTheQueryNamed(t *testing.T) {
 	f := baseTargetFake()
 	db := newTargetDB(t, f)
@@ -269,12 +269,13 @@ func TestDetectShardKey_ReadsTheSchemaTheQueryNamed(t *testing.T) {
 
 	assertSchemaScoped(t, f, "other", "t")
 
-	minMax := f.callsFor("SELECT MIN(")
-	if len(minMax) != 1 {
-		t.Fatalf("MIN/MAX reads = %d, want 1", len(minMax))
+	// No MIN/MAX scan exists on the parallel path any more; DetectShardKey only
+	// reads the key columns and their types. Both must resolve to the named table.
+	if got := f.callsFor("KEY_COLUMN_USAGE"); len(got) != 1 {
+		t.Fatalf("primary-key reads = %d, want 1", len(got))
 	}
-	if want := "FROM `other`.`t`"; !strings.Contains(minMax[0].sql, want) {
-		t.Errorf("MIN/MAX reads the wrong table: got %s, want it to contain %q", minMax[0].sql, want)
+	if got := f.callsFor("INFORMATION_SCHEMA.COLUMNS"); len(got) != 1 {
+		t.Fatalf("column-type reads = %d, want 1", len(got))
 	}
 }
 
@@ -294,15 +295,11 @@ func TestDetectShardKey_BareQueryKeepsTheConnectionDatabase(t *testing.T) {
 	// some other schema's key space.
 	assertSchemaScoped(t, f, "", "t")
 
-	minMax := f.callsFor("SELECT MIN(")
-	if len(minMax) != 1 {
-		t.Fatalf("MIN/MAX reads = %d, want 1", len(minMax))
-	}
-	if want := "FROM `t`"; !strings.Contains(minMax[0].sql, want) {
-		t.Errorf("MIN/MAX: got %s, want it to contain %q", minMax[0].sql, want)
-	}
-	if strings.Contains(minMax[0].sql, "`other`") {
-		t.Errorf("unqualified target must not pick up a schema: %s", minMax[0].sql)
+	// With no MIN/MAX scan, the column-type read is the remaining per-column
+	// lookup; it must fall back to the connection database (empty schema arg).
+	colReads := f.callsFor("INFORMATION_SCHEMA.COLUMNS")
+	if len(colReads) != 1 {
+		t.Fatalf("column-type reads = %d, want 1", len(colReads))
 	}
 }
 
@@ -371,15 +368,11 @@ func TestPlanShardRanges_ProbesTheNamedSchema(t *testing.T) {
 	}
 }
 
-// TestCompositeMinMaxIsOneStatementPerColumn pins the performance fix: a
-// composite shard key must not put MIN/MAX for several columns into a single
-// SELECT. MySQL answers MIN(k),MAX(k) for an indexed k by reading the index ends
-// (O(1)), but a statement mixing a second column degrades to a full index scan
-// (measured 0.08 ms vs 13.9 ms on a 100k-row composite-PK table). Each column
-// therefore gets its own statement, carrying only that column's MIN/MAX, while
-// the value each statement returns is the same as before — boundaries, NULL
-// handling and precision downstream are untouched.
-func TestCompositeMinMaxIsOneStatementPerColumn(t *testing.T) {
+// TestCompositeKeyReadsEachColumnType pins the remaining per-column catalogue
+// work for a composite shard key: with the MIN/MAX scan gone from the parallel
+// path, DetectShardKey still reads each key column's type separately so the
+// numeric/nullable decisions that the keyset planner uses stay column-exact.
+func TestCompositeKeyReadsEachColumnType(t *testing.T) {
 	f := baseTargetFake()
 	f.pkCols = []string{"tenant_id", "user_id"}
 	db := newTargetDB(t, f)
@@ -392,28 +385,17 @@ func TestCompositeMinMaxIsOneStatementPerColumn(t *testing.T) {
 		t.Fatalf("shard key = %v, want two columns", info.Columns)
 	}
 
-	minMax := f.callsFor("SELECT MIN(")
-	if len(minMax) != 2 {
-		t.Fatalf("MIN/MAX reads = %d, want one per key column (2)", len(minMax))
+	colReads := f.callsFor("INFORMATION_SCHEMA.COLUMNS")
+	if len(colReads) != 2 {
+		t.Fatalf("column type reads = %d, want one per key column (2)", len(colReads))
 	}
-	// Each statement carries exactly one column's aggregate — never the other's.
 	for i, col := range info.Columns {
-		quoted := "`" + col + "`"
-		sql := minMax[i].sql
-		if !strings.Contains(sql, "MIN("+quoted+")") || !strings.Contains(sql, "MAX("+quoted+")") {
-			t.Errorf("MIN/MAX read %d missing %s: %s", i, col, sql)
-		}
-		other := info.Columns[1-i]
-		if strings.Contains(sql, "`"+other+"`") {
-			t.Errorf("MIN/MAX read %d mixed in other column %s: %s", i, other, sql)
-		}
-		if !strings.Contains(sql, "FROM `t`") {
-			t.Errorf("MIN/MAX read %d reads the wrong table: %s", i, sql)
+		if len(colReads[i].args) < 3 || colReads[i].args[2] != col {
+			t.Errorf("column-type read %d is for %v, want %s", i, colReads[i].args, col)
 		}
 	}
-	// Both columns still get their type read, so numeric/lineage decisions are
-	// unchanged by the split.
-	if got := len(f.callsFor("INFORMATION_SCHEMA.COLUMNS")); got != 2 {
-		t.Errorf("column type reads = %d, want 2", got)
+	// The parallel path never scans MIN/MAX: no such statement is issued.
+	if got := len(f.callsFor("SELECT MIN(")); got != 0 {
+		t.Errorf("MIN/MAX reads = %d, want 0 on the parallel path", got)
 	}
 }

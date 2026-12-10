@@ -85,7 +85,7 @@ func registerExportFlags(cmd *cobra.Command) {
 	f.IntVar(&exportCfg.ShardBufferMB, "shard-buffer-mb", config.DefaultShardBufferMB,
 		"Total look-ahead buffer in MiB shared by parallel export shards (1 = minimum; only used with --threads>1)")
 	f.Int64Var(&exportCfg.MinParallelRows, "min-parallel-rows", config.DefaultMinParallelRows,
-		"Estimated result rows below which a parallel export degrades to single-threaded (0 = disable; only used with --threads>1)")
+		"Target rows per shard of a parallel export; range count = ceil(EXPLAIN estimate / this value) (0 = use default; only used with --threads>1)")
 
 	// Read consistency. Off by default: the read is one statement, and the server
 	// fixes that statement's snapshot at its start, so the extra statements bought

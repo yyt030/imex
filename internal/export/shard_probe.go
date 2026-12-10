@@ -12,38 +12,34 @@ import (
 	"github.com/imex/internal/common"
 )
 
-// This file implements the "keyset boundary probe" shard planner, an
-// alternative to the MIN/MAX equal-width and table-statistics samplers in
-// shard.go / shard_sample.go. It targets the shape this tool's parallel path
+// This file implements the "keyset boundary probe" shard planner — the only
+// planner on the parallel path. It targets the shape this tool's parallel path
 // already restricts the query to: a single table, optionally filtered by a
-// WHERE clause (see HasComplexFeatures). Unlike the samplers — which read the
-// whole table's statistics and probe the key index without the user's filter —
-// this planner estimates the *filtered* row count with EXPLAIN and places every
-// boundary by walking the filtered result set with a keyset seek. That is what
-// keeps shards even when the query carries a selective WHERE.
+// WHERE clause (see HasComplexFeatures). It estimates the *filtered* row count
+// with EXPLAIN and places every boundary by walking the filtered result set
+// with a keyset seek, which keeps shards even when the query has a selective
+// WHERE and avoids any table-wide MIN/MAX or statistics scan.
 //
-// The four steps mirror the algorithm as specified:
+// The steps:
 //   1. EXPLAIN the (filtered) query to estimate the total row count s.
-//   2. c = ceil(s / numRanges) — the target rows per shard.
-//   3. Walk the result set c rows at a time. Each probe carries BOTH the user's
-//      WHERE (preserved from the original query) and the previous boundary
-//      (`key > last`), so the server seeks to the last boundary on the key
-//      index instead of re-reading every preceding row. That is the keyset
-//      pagination that keeps probe cost linear rather than O(n^2) as a plain
-//      `LIMIT c OFFSET i*c` over the whole table would.
-//   4. Boundaries belong to the shard on their LEFT: the first shard is
-//      (.., v1], middle shards are (v[i-1], v[i]], and the last is (vm, ..).
-//      With a unique shard key this covers each filtered row exactly once.
+//   2. step = rows per shard, fixed at --min-parallel-rows (default 1M).
+//   3. numRanges = ceil(s / step) — the data volume, not --threads, decides how
+//      many ranges exist; --threads only bounds how many are read at once.
+//   4. Walk the result set step rows at a time. Each probe carries BOTH the
+//      user's WHERE (preserved) and the previous boundary (`key > last`), so
+//      the server seeks to the last boundary on the key index instead of
+//      re-reading preceding rows — O(n) rather than O(n^2).
+//   5. Boundaries belong to the shard on their LEFT: first (.., v1], middle
+//      (v[i-1], v[i]], last (vm, ..). Open ends emit no MIN/MAX bound at all.
 //
-// Any failure is non-fatal: planShardRangesWithQuery falls back to the existing
-// planner, so this path cannot make a previously working export fail or change
-// its output.
+// Any failure is non-fatal: planShardRangesWithQuery returns nil and the caller
+// degrades to single-threaded, so this path can never silently drop rows.
 
 // probePlannerSupported lists the engines whose EXPLAIN output this file knows
 // how to read. MySQL (and its MariaDB/OceanBase siblings, all EngineMySQL)
 // expose a `rows` column; PostgreSQL returns JSON with a "Plan Rows" field.
-// Dameng and SQL Server are left to the existing sampler until their EXPLAIN
-// shape has been measured on a live server.
+// Dameng and SQL Server have no measured EXPLAIN shape, so they cannot supply
+// the row estimate this planner needs and fall back to single-threaded export.
 func probePlannerSupported(be backend.Backend) bool {
 	if be == nil {
 		return false
@@ -55,58 +51,69 @@ func probePlannerSupported(be backend.Backend) bool {
 	return false
 }
 
-// planShardRangesWithQuery prefers the keyset probe and falls back to the
-// existing planner on any engine or data shape it cannot handle. The parser is
-// the run's own, so the probe query is built from the same AST grammar as the
-// shard export.
-func planShardRangesWithQuery(db *sql.DB, be backend.Backend, target shardTarget, info *ShardInfo, numRanges int, query string, parser *SQLParser) []ShardRange {
-	if parser != nil && probePlannerSupported(be) && numRanges >= 2 {
-		if ranges := planProbeRanges(db, be, target, info, numRanges, query, parser); ranges != nil {
-			return ranges
-		}
-	}
-	return planShardRanges(db, target, info, numRanges)
-}
-
-// planProbeRanges runs the four algorithm steps. It returns nil to signal
-// "use the fallback planner" — callers must treat nil as such, not as "no
-// shards".
-func planProbeRanges(db *sql.DB, be backend.Backend, target shardTarget, info *ShardInfo, numRanges int, query string, parser *SQLParser) []ShardRange {
-	if len(info.Columns) == 0 || len(info.Mins) == 0 {
+// planShardRangesWithQuery is the sole range planner on the parallel path. It
+// returns nil when the run must degrade to single-threaded: an unknown engine,
+// no usable EXPLAIN estimate, a nullable key, or a result set too small to fill
+// even two ranges. The parser is the run's own, so probe SQL uses the same AST
+// grammar as the shard export. step is the fixed target rows per shard
+// (--min-parallel-rows, default 1M); --threads is not consulted here — it only
+// bounds worker concurrency in exportParallel.
+func planShardRangesWithQuery(db *sql.DB, be backend.Backend, target shardTarget, info *ShardInfo, query string, parser *SQLParser, step int64) []ShardRange {
+	if parser == nil || !probePlannerSupported(be) || len(info.Columns) == 0 {
 		return nil
 	}
-	// A NULL shard key cannot be reached by a `key > last` keyset seek. The
-	// existing planner's IS NULL shard is the well-trodden path for that case,
-	// so defer to it rather than risk a silent row loss here.
+	// A NULL shard key cannot be reached by a `key > last` keyset seek, so a
+	// probe would silently drop those rows. Degrade to single-threaded.
 	if anyNullable(info.Nullable) {
+		common.Logger.Warn("nullable shard key, using single-threaded export", "table", target.display())
 		return nil
+	}
+	if step < 1 {
+		step = 1
 	}
 
 	// Step 1: estimate the filtered row count.
 	total, ok := explainRowCount(db, be, query)
 	if !ok || total <= 0 {
-		common.Logger.Debug("keyset probe: no usable EXPLAIN row estimate", "table", target.display())
+		common.Logger.Debug("keyset probe: no usable EXPLAIN row estimate, using single-threaded export", "table", target.display())
 		return nil
 	}
 
-	// Step 2: target rows per shard.
-	c := (total + int64(numRanges) - 1) / int64(numRanges)
-	if c < 1 {
-		c = 1
-	}
-
-	// Step 3: walk the filtered result set with keyset seeks.
-	bounds := probeBoundaries(db, parser, query, be, info, numRanges, c)
-	if len(bounds) < 2 {
-		common.Logger.Debug("keyset probe: fewer than two boundaries", "table", target.display())
+	// Steps 2+3: fixed step → range count from the data volume, not threads.
+	numRanges := int((total + step - 1) / step)
+	if numRanges < 2 {
+		common.Logger.Warn("result set below one shard step, using single-threaded export",
+			"table", target.display(), "estimated_rows", total, "step", step)
 		return nil
 	}
 
-	// Step 4: boundaries belong to the shard on their left.
+	// Cap the range count. A huge total must not become thousands of pipes and
+	// probe round-trips. When capped, the step MUST be recomputed from the
+	// capped count: truncating the count alone would leave every row beyond
+	// cap*originalStep in the final shard, turning a guard into severe skew.
+	if numRanges > maxShardRanges {
+		numRanges = maxShardRanges
+		step = (total + int64(numRanges) - 1) / int64(numRanges)
+		if step < 1 {
+			step = 1
+		}
+		common.Logger.Info("shard range count capped, effective step recomputed",
+			"table", target.display(), "estimated_rows", total,
+			"max_ranges", maxShardRanges, "effective_step", step)
+	}
+
+	// Step 4: walk the filtered result set with keyset seeks.
+	bounds := probeBoundaries(db, parser, query, be, info, numRanges, step)
+	if len(bounds) < 1 {
+		common.Logger.Debug("keyset probe: no boundary found, using single-threaded export", "table", target.display())
+		return nil
+	}
+
+	// Step 5: boundaries belong to the shard on their left.
 	ranges := rangesFromProbeBounds(info, bounds)
 	common.Logger.Info("shard ranges from keyset probe",
 		"table", target.display(), "shard_key", info.Columns[0],
-		"estimated_rows", total, "rows_per_range", c, "ranges", len(ranges))
+		"estimated_rows", total, "step", step, "ranges", len(ranges))
 	return ranges
 }
 
@@ -314,18 +321,18 @@ func parseRowsInt(s string) (int64, bool) {
 }
 
 // probeBoundaries walks the filtered result set c rows at a time. The first
-// probe uses `key >= MIN` (inclusive) so the first filtered row is reachable;
-// later probes use `key > last` (exclusive) so the boundary row belongs only to
-// the shard on its left. Each boundary is a full key tuple so composite keys
-// are supported. The returned slice starts with a sentinel (the global minimum)
-// and ends with the last boundary actually found.
+// probe carries no keyset condition — ORDER BY key ASC + LIMIT already returns
+// the c-th filtered row from the smallest key. Later probes use `key > last`
+// (strict) so the boundary row belongs only to the shard on its left. Each
+// boundary is a full key tuple so composite keys are supported. No MIN sentinel
+// is planted: the returned slice holds only boundaries actually found, so an
+// empty slice means the filtered result set was too small to split.
 func probeBoundaries(db *sql.DB, parser *SQLParser, query string, be backend.Backend, info *ShardInfo, numRanges int, c int64) [][]interface{} {
-	bounds := [][]interface{}{exactBound(info.Mins, info)}
-	last := bounds[0]
+	bounds := make([][]interface{}, 0, numRanges-1)
+	var last []interface{}
 
-	for i := 1; i < numRanges; i++ {
-		inclusive := i == 1
-		probeSQL, err := parser.BuildProbeQuery(query, info, last, inclusive, be, c-1)
+	for i := 0; i < numRanges-1; i++ {
+		probeSQL, err := parser.BuildProbeQuery(query, info, last, be, c-1)
 		if err != nil {
 			common.Logger.Warn("keyset probe: failed to build probe query", "reason", err.Error())
 			break
@@ -360,7 +367,7 @@ func probeBoundaries(db *sql.DB, parser *SQLParser, query string, be backend.Bac
 		for j := range vals {
 			vals[j] = exactValue(vals[j], info.IsNumeric[j])
 		}
-		if sameBoundTuple(vals, last) {
+		if len(last) > 0 && sameBoundTuple(vals, last) {
 			// Unique keys cannot produce this, but a user-chosen --shard-key can:
 			// a run of identical values cannot be split by a keyset seek.
 			continue
@@ -372,7 +379,8 @@ func probeBoundaries(db *sql.DB, parser *SQLParser, query string, be backend.Bac
 }
 
 // exactBound normalizes a MIN/MAX tuple exactly as probe results are
-// normalized, so the sentinel and probed boundaries compare in the same form.
+// normalized, so the open-end sentinels and probed boundaries take the same
+// form when the query builder renders them.
 func exactBound(src []interface{}, info *ShardInfo) []interface{} {
 	out := make([]interface{}, len(src))
 	for i, v := range src {
@@ -393,46 +401,37 @@ func sameBoundTuple(a, b []interface{}) bool {
 	return true
 }
 
-// rangesFromProbeBounds turns ascending probe boundaries into left-owned
-// ranges: first (.., v1], middle (v[i-1], v[i]], last (vm, ..). The global
-// MIN/MAX fill the open ends so each ShardRange stays self-describing for the
-// query builder, while the exclusive/inclusive flags carry the half-open
-// semantics. With a unique shard key, each filtered row lands in exactly one
-// range: a boundary value v[i] is admitted by the range on its left (<= v[i])
-// and excluded by the one on its right (> v[i]).
+// rangesFromProbeBounds turns the ascending probed boundaries v[0..n-1] into
+// n+1 left-owned ranges: first (.., v0], middle (v[i-1], v[i]], last (vn-1, ..).
+// The first and last ranges use open ends (NoLower / NoUpper): no MIN/MAX scan
+// is needed because an open end simply omits its bound. With a unique shard key
+// each filtered row lands in exactly one range: a boundary value v[i] is
+// admitted by the range on its left (<= v[i]) and excluded by the one on its
+// right (> v[i]).
 func rangesFromProbeBounds(info *ShardInfo, bounds [][]interface{}) []ShardRange {
 	n := len(bounds)
-	ranges := make([]ShardRange, 0, n)
-	for i := 0; i < n; i++ {
-		mins := exactBound(info.Mins, info)
-		maxs := exactBound(info.Maxs, info)
-		copy(mins, bounds[i])
-
+	ranges := make([]ShardRange, 0, n+1)
+	for i := 0; i <= n; i++ {
+		r := ShardRange{
+			IsLast:         i == n,
+			LowerExclusive: i > 0,
+			UpperInclusive: i < n,
+		}
 		switch {
 		case i == 0:
-			// First shard: (.., v1]. Lower sentinel kept at global MIN (inclusive);
-			// upper bound is v1, closed.
-			copy(maxs, bounds[1])
-		case i == n-1:
-			// Last shard: (vm, ..). Lower bound open at vm; upper sentinel is the
-			// real MAX, kept inclusive via IsLast.
-			// mins already == bounds[i]; maxs stays at global MAX.
+			// First shard: (.., v0]. No lower bound; upper is v0, closed.
+			r.NoLower = true
+			r.Maxs = exactBound(bounds[0], info)
+		case i == n:
+			// Last shard: (vn-1, ..). Lower open at vn-1; no upper bound.
+			r.NoUpper = true
+			r.Mins = exactBound(bounds[n-1], info)
 		default:
-			copy(mins, bounds[i])
-			copy(maxs, bounds[i+1])
+			// Middle: (v[i-1], v[i]].
+			r.Mins = exactBound(bounds[i-1], info)
+			r.Maxs = exactBound(bounds[i], info)
 		}
-
-		ranges = append(ranges, ShardRange{
-			Mins:           mins,
-			Maxs:           maxs,
-			IsLast:         i == n-1,
-			LowerExclusive: i > 0,
-			UpperInclusive: i < n-1,
-		})
-	}
-
-	if anyNullable(info.Nullable) {
-		return nil // caller defers nullable keys to the existing planner
+		ranges = append(ranges, r)
 	}
 	return ranges
 }

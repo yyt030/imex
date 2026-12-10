@@ -651,22 +651,6 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 
 	common.Logger.Info("parallel export detected", "table", target.display(), "shard_key", shardInfo.Columns, "threads", e.config.Threads)
 
-	// A result set too small to repay the planning cost is exported in one
-	// thread. The EXPLAIN estimate is O(1) and already accounts for the user's
-	// WHERE, so it is read before any range planning or worker is started —
-	// otherwise a 3-row dump would pay the EXPLAIN + keyset probes just to
-	// discover it never had enough rows to split. Only engines whose EXPLAIN
-	// shape this code understands are checked; on an unknown shape, or when the
-	// estimate is unavailable, the parallel path carries on as before.
-	minRows := e.config.MinParallelRows
-	if minRows > 0 && probePlannerSupported(e.backend()) {
-		if total, ok := explainRowCount(e.db, e.backend(), e.config.Query); ok && total > 0 && total < minRows {
-			common.Logger.Warn("result set below --min-parallel-rows, using single-threaded export",
-				"estimated_rows", total, "min_parallel_rows", minRows, "threads", e.config.Threads)
-			return e.exportSingle(ctx, startTime)
-		}
-	}
-
 	// Every shard worker holds its own connection, so a thread count above the
 	// server's ceiling is a likely mid-run failure rather than a slowdown. The
 	// CLI bound (1..256) knows nothing about the target, which is why this is read
@@ -681,16 +665,19 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		common.Logger.Debug("could not read max_connections", "error", err)
 	}
 
-	// Generate shard ranges: more ranges than workers, so a range that turns out
-	// bigger than the estimate is drained by a worker instead of by a whole slot.
-	numRanges := shardRangeCount(e.config.Threads)
-	shardRanges := planShardRangesWithQuery(e.db, e.backend(), target, shardInfo, numRanges, e.config.Query, e.sqlParser)
+	// Plan the ranges. The step is fixed at --min-parallel-rows (default 1M):
+	// EXPLAIN supplies the filtered row count and range count = ceil(total/step),
+	// so the data volume — not --threads — decides how many ranges exist.
+	// --threads only bounds worker concurrency below. When no usable estimate
+	// is available the planner returns nil and the run degrades to single-threaded.
+	step := e.config.MinParallelRows
+	if step <= 0 {
+		step = config.DefaultMinParallelRows
+	}
+	shardRanges := planShardRangesWithQuery(e.db, e.backend(), target, shardInfo, e.config.Query, e.sqlParser, step)
 	if len(shardRanges) <= 1 {
 		common.Logger.Warn("only 1 shard range, falling back to single-threaded export")
 		return e.exportSingle(ctx, startTime)
-	}
-	if len(shardRanges) < numRanges {
-		common.Logger.Info("shard ranges fewer than planned", "planned", numRanges, "ranges", len(shardRanges))
 	}
 
 	// Look-ahead comes from --shard-buffer-mb (a total byte budget divided

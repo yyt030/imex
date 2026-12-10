@@ -213,38 +213,14 @@ func getShardInfo(db *sql.DB, be backend.Backend, target shardTarget, columnName
 		info.IsNumeric[i] = be.MetadataKind(colType) == common.KindNumber
 	}
 
-	// Get min/max values for all columns, one statement per column.
-	//
-	// A single statement carrying MIN/MAX for every shard column defeats the
-	// optimiser's MIN/MAX shortcut: MySQL can answer MIN(k),MAX(k) for an
-	// indexed k by reading the index ends ("Select tables optimized away", O(1)),
-	// but only while each aggregate is the sole thing asked of the index. Mixing
-	// a second column forces a full index/table scan for the whole statement —
-	// measured on a 100k-row composite-PK InnoDB table: MIN(a),MAX(a) alone
-	// 0.08 ms, MIN(a),MAX(a),MIN(b),MAX(b) together 13.9 ms with type=index and
-	// rows=100000. Splitting keeps the leading column O(1) and never scans an
-	// index that already answers the question.
-	//
-	// The values are identical to the old single statement (same MIN/MAX over
-	// the same table), so boundaries, NULL handling and exact parsing downstream
-	// are unchanged. Identifier quoting is the dialect's: PostgreSQL reads
-	// MIN("id"), MySQL keeps MIN(`id`) byte for byte.
-	for i, colName := range columnNames {
-		quoted := be.QuoteIdent(colName)
-		minMaxSQL := fmt.Sprintf("SELECT MIN(%s), MAX(%s) FROM %s", quoted, quoted, target.source())
-		common.LogInteractionSQL(minMaxSQL)
-
-		var minVal, maxVal interface{}
-		if err := db.QueryRow(common.TagSQL(minMaxSQL)).Scan(&minVal, &maxVal); err != nil {
-			return nil, errors.Wrap(err, "failed to get min/max values")
-		}
-		if minVal == nil || maxVal == nil {
-			return nil, errors.Errorf("table is empty or column %s has no data", colName)
-		}
-		info.Mins[i] = minVal
-		info.Maxs[i] = maxVal
-	}
-
+	// No MIN/MAX scan: the keyset planner discovers every boundary by walking
+	// the filtered result set with `ORDER BY key ASC LIMIT`, so the open ends of
+	// the first and last ranges need no table-wide minimum or maximum. Dropping
+	// this scan also removes the empty-table check it used to provide — an empty
+	// or tiny result set is now caught by the EXPLAIN estimate and by the keyset
+	// probes returning no boundary, both of which degrade to single-threaded.
+	// Mins/Maxs stay empty; only the two-sided legacy planner reads them, and
+	// that planner is no longer on the parallel path.
 	return info, nil
 }
 
@@ -426,6 +402,14 @@ type ShardRange struct {
 	// byte-for-byte SQL every existing planner emits.
 	LowerExclusive bool // use > instead of >= on the lower bound
 	UpperInclusive bool // use <= instead of < on the upper bound
+
+	// NoLower/NoUpper mark an open end that needs no bound at all: the first
+	// shard is (.., v0] (no lower bound) and the last is (vn-1, ..) (no upper
+	// bound). This is the keyset planner's way of avoiding a MIN/MAX scan —
+	// an open end is simply left out of the WHERE instead of bounded by the
+	// table's global MIN/MAX. Mins/Maxs are ignored on an open end.
+	NoLower bool // omit the lower bound entirely
+	NoUpper bool // omit the upper bound entirely
 }
 
 // formatValue formats a value for SQL query

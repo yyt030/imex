@@ -53,11 +53,11 @@ func validateShardBufferMB(mb int) error {
 	return nil
 }
 
-// validateMinParallelRows bounds the row count below which a parallel export
-// degrades to a single thread. 0 is legal and disables the check entirely.
+// validateMinParallelRows bounds the target rows per shard of a parallel export.
+// 0 is legal and means "use the default step" (DefaultMinParallelRows).
 func validateMinParallelRows(rows int64) error {
 	if rows < 0 || rows > 1<<62 {
-		return common.Usagef("invalid --min-parallel-rows %d: must be >= 0 and <= %d (0 = disable)", rows, int64(1)<<62)
+		return common.Usagef("invalid --min-parallel-rows %d: must be >= 0 and <= %d (0 = use default)", rows, int64(1)<<62)
 	}
 	return nil
 }

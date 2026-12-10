@@ -19,7 +19,7 @@ import (
 
 type probeFake struct {
 	explainRows     int64
-	explainFiltered float64 // EXPLAIN `filtered` percentage; 0 means column absent
+	explainFiltered float64  // EXPLAIN `filtered` percentage; 0 means column absent
 	explainCols     []string // when set, override EXPLAIN column labels (e.g. OceanBase EST. ROWS)
 	explainErr      error
 	probeVals       []interface{}
@@ -188,7 +188,7 @@ func TestBuildProbeQueryPreservesWhereAndAlias(t *testing.T) {
 
 	q, err := p.BuildProbeQuery(
 		"SELECT id, name FROM users AS u WHERE u.status = 1 AND u.age > 18",
-		info, []interface{}{int64(100)}, false, be, 9)
+		info, []interface{}{int64(100)}, be, 9)
 	if err != nil {
 		t.Fatalf("BuildProbeQuery: %v", err)
 	}
@@ -211,53 +211,83 @@ func TestBuildProbeQueryPreservesWhereAndAlias(t *testing.T) {
 	}
 }
 
-func TestBuildProbeQueryFirstProbeInclusive(t *testing.T) {
+func TestBuildProbeQueryFirstProbeNoKeysetGuard(t *testing.T) {
+	// The first probe walks from the smallest filtered row via ORDER BY alone:
+	// no `key >= MIN` guard, because the planner no longer fetches MIN for this
+	// path. WHERE, ORDER BY and LIMIT are all still present.
 	p := NewSQLParser()
 	be := backend.Must(backend.EngineMySQL)
 	info := keyInfo("bigint", true, int64(1), int64(1000))
-	q, err := p.BuildProbeQuery("SELECT * FROM t", info, []interface{}{int64(1)}, true, be, 0)
+	q, err := p.BuildProbeQuery("SELECT * FROM t WHERE status = 1", info, nil, be, 0)
 	if err != nil {
 		t.Fatalf("BuildProbeQuery: %v", err)
 	}
-	if !strings.Contains(q, "id >= 1") {
-		t.Errorf("first probe must use >= on the MIN sentinel, got: %s", q)
+	lower := strings.ToLower(q)
+	for _, want := range []string{
+		"status",            // user WHERE preserved
+		"order by t.id asc", // keyset ordering drives the walk
+		"limit 0, 1",        // off=0
+	} {
+		if !strings.Contains(lower, want) {
+			t.Errorf("first probe missing %q: %s", want, q)
+		}
+	}
+	if strings.Contains(lower, "id >= ") {
+		t.Errorf("first probe must not carry a >= MIN guard, got: %s", q)
 	}
 }
 
 // ---------- end-to-end planner ----------
 
 func TestPlanProbeRangesBoundaryOwnership(t *testing.T) {
+	// 1000 rows at a fixed step of 250 => 4 ranges (from the data volume, not
+	// from any thread count). Three probed boundaries v0=250, v1=500, v2=750
+	// land on the shard to their LEFT. First shard (.., 250] and last (750, ..)
+	// have OPEN ends — no MIN/MAX bound is emitted or scanned.
 	f := &probeFake{explainRows: 1000, probeVals: []interface{}{int64(250), int64(500), int64(750)}}
 	db := newProbeDB(t, f)
 	be := backend.Must(backend.EngineMySQL)
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, 4, "SELECT * FROM t WHERE status = 1", NewSQLParser())
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t WHERE status = 1", NewSQLParser(), 250)
 	if len(ranges) != 4 {
 		t.Fatalf("got %d ranges, want 4", len(ranges))
 	}
 
-	// Boundaries belong to the shard on their LEFT: first <= v1, middle
-	// (v[i-1], v[i]], last (vm, ..).
 	type want struct {
-		lo, hi string
-		loExcl bool
-		hiIncl bool
-		last   bool
+		lo, hi  string
+		loExcl  bool
+		hiIncl  bool
+		last    bool
+		noLower bool
+		noUpper bool
 	}
 	wants := []want{
-		{"1", "250", false, true, false},
-		{"250", "500", true, true, false},
-		{"500", "750", true, true, false},
-		{"750", "1000", true, false, true},
+		{"", "250", false, true, false, true, false},
+		{"250", "500", true, true, false, false, false},
+		{"500", "750", true, true, false, false, false},
+		{"750", "", true, false, true, false, true},
 	}
 	for i, r := range ranges {
 		w := wants[i]
-		if got := fmt.Sprintf("%v", r.Mins[0]); got != w.lo {
+		if r.NoLower != w.noLower || r.NoUpper != w.noUpper {
+			t.Errorf("range %d open ends = (NoLower %v, NoUpper %v), want (%v,%v)", i, r.NoLower, r.NoUpper, w.noLower, w.noUpper)
+		}
+		if w.lo == "" {
+			if r.NoLower {
+				continue
+			}
+			t.Errorf("range %d expected no lower bound", i)
+		} else if got := fmt.Sprintf("%v", r.Mins[0]); got != w.lo {
 			t.Errorf("range %d lo = %s, want %s", i, got, w.lo)
 		}
-		if got := fmt.Sprintf("%v", r.Maxs[0]); got != w.hi {
+		if w.hi == "" {
+			if r.NoUpper {
+				continue
+			}
+			t.Errorf("range %d expected no upper bound", i)
+		} else if got := fmt.Sprintf("%v", r.Maxs[0]); got != w.hi {
 			t.Errorf("range %d hi = %s, want %s", i, got, w.hi)
 		}
 		if r.LowerExclusive != w.loExcl {
@@ -271,35 +301,36 @@ func TestPlanProbeRangesBoundaryOwnership(t *testing.T) {
 		}
 	}
 
-	// The rendered SQL must reflect the half-open semantics.
-	// vitess qualifies the key with the table alias (`t.id`) and lowercases;
-	// check each bound operator separately so the qualifier does not interfere.
+	// Rendered SQL: middle range is bounded on both sides; the first has NO
+	// lower bound and the last has NO upper bound (no MIN/MAX scan).
 	p := NewSQLParser()
-	assertBounds := func(label, sql string, loFrag, hiFrag string) {
-		lowerSQL := strings.ToLower(sql)
-		if !strings.Contains(lowerSQL, loFrag) || !strings.Contains(lowerSQL, hiFrag) {
-			t.Errorf("%s SQL missing %q / %q: %s", label, loFrag, hiFrag, sql)
-		}
-	}
 	q0, err := p.BuildShardedQuery("SELECT * FROM t", info, ranges[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertBounds("first", q0, "id >= 1", "id <= 250")
 	q1, err := p.BuildShardedQuery("SELECT * FROM t", info, ranges[1])
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertBounds("middle", q1, "id > 250", "id <= 500")
 	qLast, err := p.BuildShardedQuery("SELECT * FROM t", info, ranges[3])
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertBounds("last", qLast, "id > 750", "id <= 1000")
-	// The distinguishing detail between old (right-owned) and new (left-owned)
-	// semantics: the FIRST shard now closes its top with <= (old used <).
-	if strings.Contains(strings.ToLower(q0), "id < 250") {
-		t.Errorf("first shard must use <= on its top bound (boundary owned on the left): %s", q0)
+	lower0, lower1, lowerLast := strings.ToLower(q0), strings.ToLower(q1), strings.ToLower(qLast)
+	if !strings.Contains(lower0, "id <= 250") {
+		t.Errorf("first shard should end at v0: %s", q0)
+	}
+	if strings.Contains(lower0, "id >= ") {
+		t.Errorf("first shard must NOT emit a lower (MIN) bound: %s", q0)
+	}
+	if !strings.Contains(lower1, "id > 250") || !strings.Contains(lower1, "id <= 500") {
+		t.Errorf("middle shard should be (250, 500]: %s", q1)
+	}
+	if !strings.Contains(lowerLast, "id > 750") {
+		t.Errorf("last shard should start past vn-1: %s", qLast)
+	}
+	if strings.Contains(lowerLast, "id <= ") {
+		t.Errorf("last shard must NOT emit an upper (MAX) bound: %s", qLast)
 	}
 
 	// Every probe carried the user's WHERE: each query after EXPLAIN must
@@ -328,32 +359,74 @@ func TestPlanProbeRangesEarlyStop(t *testing.T) {
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, 4, "SELECT * FROM t", NewSQLParser())
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
 	if len(ranges) != 2 {
 		t.Fatalf("got %d ranges, want 2 (early stop)", len(ranges))
 	}
-	if !ranges[0].UpperInclusive || ranges[0].LowerExclusive {
-		t.Errorf("first range should be (.., v1], got %+v", ranges[0])
+	if !ranges[0].UpperInclusive || !ranges[0].NoLower {
+		t.Errorf("first range should be (.., v1] with an open lower end, got %+v", ranges[0])
 	}
-	if !ranges[1].IsLast || !ranges[1].LowerExclusive {
-		t.Errorf("last range should be (v1, ..), got %+v", ranges[1])
+	if !ranges[1].IsLast || !ranges[1].NoUpper {
+		t.Errorf("last range should be (v1, ..) with an open upper end, got %+v", ranges[1])
 	}
 }
 
-func TestPlanProbeRangesFallsBackOnNoRows(t *testing.T) {
-	// EXPLAIN yields no usable estimate -> the planner must fall back to the
-	// existing sampler (which reads TABLE_ROWS), not return nothing.
+func TestPlanProbeRangesDegradesOnNoEstimate(t *testing.T) {
+	// EXPLAIN yields no usable estimate -> the planner returns nil so the caller
+	// degrades to single-threaded. There is no sampler fallback to guess from.
 	f := &probeFake{explainErr: errors.New("explain unavailable")}
 	db := newProbeDB(t, f)
 	be := backend.Must(backend.EngineMySQL)
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, 4, "SELECT * FROM t", NewSQLParser())
-	// No TABLE_ROWS support in this fake, so the sampler also falls back to
-	// equal-width ranges — a non-empty result proves the chain did not break.
-	if len(ranges) == 0 {
-		t.Fatal("planner returned no ranges after EXPLAIN failed")
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
+	if ranges != nil {
+		t.Fatalf("planner should return nil (single-threaded) after EXPLAIN failed, got %d ranges", len(ranges))
+	}
+}
+
+func TestPlanProbeRangesDegradesBelowOneStep(t *testing.T) {
+	// A result set smaller than one step yields fewer than two ranges; the
+	// planner must return nil rather than produce a single shard.
+	f := &probeFake{explainRows: 200, probeVals: []interface{}{int64(100)}}
+	db := newProbeDB(t, f)
+	be := backend.Must(backend.EngineMySQL)
+	info := keyInfo("bigint", true, int64(1), int64(1000))
+	target := shardTarget{schema: "", table: "t", be: be}
+
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
+	if ranges != nil {
+		t.Fatalf("result below one step should degrade to single-threaded, got %d ranges", len(ranges))
+	}
+}
+
+func TestPlanProbeRangesDegradesOnUnsupportedEngine(t *testing.T) {
+	// An engine whose EXPLAIN shape is unknown cannot supply the row estimate.
+	f := &probeFake{explainRows: 1000, probeVals: []interface{}{int64(250), int64(500), int64(750)}}
+	db := newProbeDB(t, f)
+	be := backend.Must(backend.EngineDM)
+	info := keyInfo("bigint", true, int64(1), int64(1000))
+	target := shardTarget{schema: "", table: "t", be: be}
+
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
+	if ranges != nil {
+		t.Fatalf("unsupported engine should degrade to single-threaded, got %d ranges", len(ranges))
+	}
+}
+
+func TestPlanProbeRangesDegradesOnNullableKey(t *testing.T) {
+	// A NULL key cannot be reached by a keyset seek; degrade rather than drop rows.
+	f := &probeFake{explainRows: 1000, probeVals: []interface{}{int64(250), int64(500), int64(750)}}
+	db := newProbeDB(t, f)
+	be := backend.Must(backend.EngineMySQL)
+	info := keyInfo("bigint", true, int64(1), int64(1000))
+	info.Nullable = []bool{true}
+	target := shardTarget{schema: "", table: "t", be: be}
+
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
+	if ranges != nil {
+		t.Fatalf("nullable key should degrade to single-threaded, got %d ranges", len(ranges))
 	}
 }
 
@@ -394,18 +467,18 @@ func TestPlanProbeRangesCompositeKey(t *testing.T) {
 	}
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, 3, "SELECT * FROM t", NewSQLParser())
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 100)
 	if len(ranges) != 3 {
 		t.Fatalf("got %d ranges, want 3", len(ranges))
 	}
-	if !ranges[0].UpperInclusive || ranges[0].LowerExclusive {
-		t.Errorf("first composite range should be (.., v1], got %+v", ranges[0])
+	if !ranges[0].UpperInclusive || !ranges[0].NoLower {
+		t.Errorf("first composite range should be (.., v1] with open lower end, got %+v", ranges[0])
 	}
 	if !ranges[1].LowerExclusive || !ranges[1].UpperInclusive {
 		t.Errorf("middle composite range should be (v1, v2], got %+v", ranges[1])
 	}
-	if !ranges[2].IsLast || !ranges[2].LowerExclusive {
-		t.Errorf("last composite range should be (v2, ..), got %+v", ranges[2])
+	if !ranges[2].IsLast || !ranges[2].NoUpper {
+		t.Errorf("last composite range should be (v2, ..) with open upper end, got %+v", ranges[2])
 	}
 
 	p := NewSQLParser()
@@ -418,24 +491,38 @@ func TestPlanProbeRangesCompositeKey(t *testing.T) {
 	if !strings.Contains(lower, "(t.a, t.b) > (10, 100)") || !strings.Contains(lower, "(t.a, t.b) <= (20, 200)") {
 		t.Errorf("composite middle range SQL wrong: %s", q1)
 	}
+	// Open ends: first has only `<= (10, 100)`, last only `> (20, 200)`.
+	q0, err := p.BuildShardedQueryFor("SELECT * FROM t", info, ranges[0], be)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qLast, err := p.BuildShardedQueryFor("SELECT * FROM t", info, ranges[2], be)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.ToLower(q0), "(t.a, t.b) <= (10, 100)") {
+		t.Errorf("first composite range SQL wrong: %s", q0)
+	}
+	if !strings.Contains(strings.ToLower(qLast), "(t.a, t.b) > (20, 200)") {
+		t.Errorf("last composite range SQL wrong: %s", qLast)
+	}
 }
 
-func TestPlanProbeRangesFilteredEstimateDrivesChunkSize(t *testing.T) {
-	// The core value over the table-statistics sampler: EXPLAIN reports the
-	// filtered count (200), so c=50 and probes seek in 50-row steps, not the
-	// full table's row count.
+func TestPlanProbeRangesStepIsFixed(t *testing.T) {
+	// The step is fixed (50 here) regardless of the key span (1..1,000,000):
+	// EXPLAIN's filtered count (200) only decides the range count = 200/50 = 4,
+	// while every probe seeks in 50-row steps.
 	f := &probeFake{explainRows: 200, probeVals: []interface{}{int64(50), int64(100), int64(150)}}
 	db := newProbeDB(t, f)
 	be := backend.Must(backend.EngineMySQL)
 	info := keyInfo("bigint", true, int64(1), int64(1000000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, 4, "SELECT * FROM t WHERE tenant = 7", NewSQLParser())
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t WHERE tenant = 7", NewSQLParser(), 50)
 	if len(ranges) != 4 {
 		t.Fatalf("got %d ranges, want 4", len(ranges))
 	}
-	// Each probe's OFFSET must be c-1 = 49, proving the estimate came from
-	// EXPLAIN and not the million-row key span.
+	// Each probe's OFFSET is step-1 = 49, independent of the million-row span.
 	for _, q := range f.queries {
 		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(q)), "EXPLAIN") {
 			continue
@@ -443,6 +530,61 @@ func TestPlanProbeRangesFilteredEstimateDrivesChunkSize(t *testing.T) {
 		if !strings.Contains(strings.ToLower(q), "limit 49, 1") {
 			t.Errorf("probe should seek 50 rows at a time (offset 49): %s", q)
 		}
+	}
+}
+
+func TestPlanProbeRangesCountFollowsEstimate(t *testing.T) {
+	// Same step (100) but a larger estimate yields more ranges: the data volume
+	// decides the range count, not --threads (which is never passed here).
+	f := &probeFake{explainRows: 500, probeVals: []interface{}{int64(100), int64(200), int64(300), int64(400)}}
+	db := newProbeDB(t, f)
+	be := backend.Must(backend.EngineMySQL)
+	info := keyInfo("bigint", true, int64(1), int64(1000))
+	target := shardTarget{schema: "", table: "t", be: be}
+
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 100)
+	if len(ranges) != 5 {
+		t.Fatalf("got %d ranges, want 5 (ceil(500/100))", len(ranges))
+	}
+}
+
+func TestPlanProbeRangesCapsCountAndRescalesStep(t *testing.T) {
+	// A huge estimate must not produce one range per step (200 here). The count
+	// is capped at maxShardRanges, and — critically — the step is recomputed
+	// from the capped count. Capping the count alone would leave every row past
+	// cap*originalStep in the final shard, turning the guard into severe skew.
+	const total = int64(200_000_000)
+	f := &probeFake{
+		explainRows: total,
+		probeVals:   []interface{}{int64(3_125_000), int64(6_250_000), int64(9_375_000)},
+	}
+	db := newProbeDB(t, f)
+	be := backend.Must(backend.EngineMySQL)
+	info := keyInfo("bigint", true, int64(1), total)
+	target := shardTarget{schema: "", table: "t", be: be}
+
+	// step=1M would mean 200 ranges; capped to 64 → effective step =
+	// ceil(200M/64) = 3,125,000, so probes seek with offset 3,124,999.
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 1_000_000)
+	if len(ranges) < 2 {
+		t.Fatalf("got %d ranges, want at least 2", len(ranges))
+	}
+	if len(ranges) > maxShardRanges {
+		t.Fatalf("got %d ranges, exceeds cap %d", len(ranges), maxShardRanges)
+	}
+
+	probes := 0
+	for _, q := range f.queries {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(q)), "EXPLAIN") {
+			continue
+		}
+		probes++
+		if !strings.Contains(strings.ToLower(q), "limit 3124999, 1") {
+			t.Errorf("probe must use the rescaled step (offset 3124999), got: %s", q)
+		}
+	}
+	if probes == 0 {
+		t.Fatal("no probe query was issued")
 	}
 }
 
@@ -499,8 +641,8 @@ func TestExplainRowCountColumnsDialectSpelling(t *testing.T) {
 
 func TestPlanProbeRangesOceanBaseESTRows(t *testing.T) {
 	// Regression: with OceanBase's EST. ROWS label the probe must recognize the
-	// estimate, place keyset boundaries and produce 4 shards — not fall back to
-	// the sampler that produced a single range and the `only 1 shard range` WARN.
+	// estimate at step=250 and place keyset boundaries into 4 shards, rather
+	// than degrading to single-threaded on an unreadable estimate.
 	f := &probeFake{
 		explainRows: 1000,
 		explainCols: []string{"ID", "EST. ROWS", "COST"},
@@ -511,12 +653,11 @@ func TestPlanProbeRangesOceanBaseESTRows(t *testing.T) {
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, 4, "SELECT * FROM t", NewSQLParser())
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
 	if len(ranges) != 4 {
 		t.Fatalf("got %d ranges, want 4 (OceanBase EST. ROWS should drive the probe)", len(ranges))
 	}
-	// c = 1000/4 = 250, so every keyset probe seeks with offset c-1 = 249.
-	// The sampler fallback never emits this query shape.
+	// step=250 => every keyset probe seeks with offset step-1 = 249.
 	probeSeen := false
 	for _, q := range f.queries {
 		if strings.Contains(strings.ToLower(q), "limit 249, 1") {

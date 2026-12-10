@@ -149,25 +149,17 @@ func TestDetectShardKey_DamengCatalogue(t *testing.T) {
 		t.Errorf("column type read bound %v, want [IMEXIT DMPAR169 ID]", types[0].args)
 	}
 
-	minMax := f.callsFor("SELECT MIN(")
-	if len(minMax) != 1 {
-		t.Fatalf("MIN/MAX reads = %d, want 1", len(minMax))
-	}
-	for _, want := range []string{`MIN("ID")`, `MAX("ID")`, `FROM "IMEXIT"."DMPAR169"`} {
-		if !strings.Contains(minMax[0].sql, want) {
-			t.Errorf("MIN/MAX read missing %q: %s", want, minMax[0].sql)
-		}
-	}
-	if strings.Contains(minMax[0].sql, "`") {
-		t.Error("MySQL backticks leaked into a Dameng data read")
+	// No MIN/MAX scan exists on the parallel path any more; DetectShardKey only
+	// reads the key columns and their types from the named Dameng schema.
+	if got := len(f.callsFor("SELECT MIN(")); got != 0 {
+		t.Errorf("MIN/MAX reads = %d, want 0 on the parallel path", got)
 	}
 }
 
 // TestDetectShardKey_DamengNullableKey is the row-loss guard: Dameng reports
-// NULLABLE as 'Y', the statement folds it to 'YES', and a nullable single-column
-// key must therefore gain the IS NULL shard. Read the raw 'Y' instead and every
-// shard compares against a value a NULL can never match, so those rows leave no
-// trace in the dump.
+// NULLABLE as 'Y', the statement folds it to 'YES', and DetectShardKey must
+// surface that so the parallel planner can refuse to shard a nullable key
+// (degrading to single-threaded rather than dropping NULL rows).
 func TestDetectShardKey_DamengNullableKey(t *testing.T) {
 	f := baseTargetFake()
 	f.pkCols = nil
@@ -189,13 +181,9 @@ func TestDetectShardKey_DamengNullableKey(t *testing.T) {
 	if !info.Nullable[0] {
 		t.Fatal("NULLABLE folded to 'YES' must read as nullable")
 	}
-	ranges := GenerateShardRanges(info, 2)
-	if ranges == nil {
-		t.Fatal("a nullable single-column key must still shard")
-	}
-	if !ranges[len(ranges)-1].NullOnly {
-		t.Errorf("last range must be the IS NULL shard, got %+v", ranges[len(ranges)-1])
-	}
+	// A nullable key is now refused by the parallel planner (planShardRangesWithQuery
+	// returns nil) so the run degrades to single-threaded; no IS NULL shard is
+	// built in this path any more.
 }
 
 // TestPlanShardRanges_DamengProbe pins the two remaining surfaces of the
