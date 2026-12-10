@@ -129,8 +129,12 @@ func explainRowCount(db *sql.DB, be backend.Backend, query string) (int64, bool)
 // alone would overestimate the chunk size by 1/selectivity, so the very first
 // keyset probe would seek past the end of the filtered result set and find
 // nothing. Multiplying by filtered/100 yields the estimated output rows.
-// Column lookup is by name (case-insensitive) rather than position because
-// MariaDB and OceanBase do not all agree on the column order.
+// Column lookup is by name rather than position because MariaDB and OceanBase
+// do not all agree on the column order. MySQL/MariaDB expose `rows` (scanned
+// rows, to be multiplied by `filtered`); OceanBase MySQL mode exposes
+// `EST. ROWS` / `EST.ROWS` (already an estimated output row count, so it must
+// NOT be multiplied by a selectivity). normalizeExplainColumn folds the
+// spacing/punctuation variants into one token so both dialects are read.
 func explainRowCountColumns(db *sql.DB, query string) (int64, bool) {
 	sqlText := "EXPLAIN " + query
 	common.LogInteractionSQL(sqlText)
@@ -145,16 +149,25 @@ func explainRowCountColumns(db *sql.DB, query string) (int64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	rowsIdx, filteredIdx := -1, -1
+	rowsIdx, estRowsIdx, filteredIdx := -1, -1, -1
 	for i, name := range cols {
-		switch strings.ToLower(strings.TrimSpace(name)) {
+		switch normalizeExplainColumn(name) {
 		case "rows":
 			rowsIdx = i
+		case "estrows":
+			estRowsIdx = i
 		case "filtered":
 			filteredIdx = i
 		}
 	}
-	if rowsIdx < 0 {
+	// OceanBase's EST. ROWS is already the estimated number of returned rows,
+	// so prefer it over MySQL's scanned-rows column when both happen to be
+	// present and skip the filtered multiplication below.
+	estOutput := false
+	if estRowsIdx >= 0 {
+		rowsIdx = estRowsIdx
+		estOutput = true
+	} else if rowsIdx < 0 {
 		return 0, false
 	}
 
@@ -175,7 +188,7 @@ func explainRowCountColumns(db *sql.DB, query string) (int64, bool) {
 		// the column report 100. Clamp to (0,100] so a bad statistic cannot
 		// turn the estimate into zero or a negative chunk size.
 		filtered := 100.0
-		if filteredIdx >= 0 {
+		if !estOutput && filteredIdx >= 0 {
 			if f, ok := explainFilteredValue(cells[filteredIdx]); ok && f > 0 && f <= 100 {
 				filtered = f
 			}
@@ -190,6 +203,23 @@ func explainRowCountColumns(db *sql.DB, query string) (int64, bool) {
 		return 0, false
 	}
 	return 0, false
+}
+
+// normalizeExplainColumn folds an EXPLAIN column label into a single token so
+// dialect spellings of the same statistic compare equal: "EST. ROWS",
+// "EST.ROWS", "est_rows" and "Est. Rows" all become "estrows"; "Rows" becomes
+// "rows". This keeps column matching case-insensitive and position-independent
+// across MySQL, MariaDB and OceanBase.
+func normalizeExplainColumn(name string) string {
+	s := strings.ToLower(strings.TrimSpace(name))
+	var b strings.Builder
+	for _, r := range s {
+		if r == ' ' || r == '.' || r == '_' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // explainFilteredValue converts the EXPLAIN `filtered` cell into a percentage.

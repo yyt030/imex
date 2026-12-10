@@ -20,6 +20,7 @@ import (
 type probeFake struct {
 	explainRows     int64
 	explainFiltered float64 // EXPLAIN `filtered` percentage; 0 means column absent
+	explainCols     []string // when set, override EXPLAIN column labels (e.g. OceanBase EST. ROWS)
 	explainErr      error
 	probeVals       []interface{}
 	probeTuples     [][]interface{} // when set, each probe returns a full key tuple
@@ -79,6 +80,21 @@ func (s *probeStmt) Query([]driver.Value) (driver.Rows, error) {
 	if strings.HasPrefix(trimmed, "EXPLAIN") {
 		if s.f.explainErr != nil {
 			return nil, s.f.explainErr
+		}
+		if len(s.f.explainCols) > 0 {
+			cols := s.f.explainCols
+			row := make([]driver.Value, len(cols))
+			for i, c := range cols {
+				switch {
+				case strings.EqualFold(strings.TrimSpace(c), "filtered"):
+					row[i] = s.f.explainFiltered
+				case strings.Contains(strings.ToLower(c), "rows"):
+					row[i] = s.f.explainRows
+				default:
+					row[i] = "x"
+				}
+			}
+			return &probeRows{cols: cols, row: row}, nil
 		}
 		if s.f.explainFiltered > 0 {
 			return &probeRows{cols: []string{"rows", "filtered"},
@@ -427,6 +443,88 @@ func TestPlanProbeRangesFilteredEstimateDrivesChunkSize(t *testing.T) {
 		if !strings.Contains(strings.ToLower(q), "limit 49, 1") {
 			t.Errorf("probe should seek 50 rows at a time (offset 49): %s", q)
 		}
+	}
+}
+
+func TestNormalizeExplainColumn(t *testing.T) {
+	cases := map[string]string{
+		"rows":       "rows",
+		"Rows":       "rows",
+		" ROWS ":     "rows",
+		"EST. ROWS":  "estrows",
+		"EST.ROWS":   "estrows",
+		"est_rows":   "estrows",
+		"Est. Rows":  "estrows",
+		"filtered":   "filtered",
+		" Filtered ": "filtered",
+	}
+	for in, want := range cases {
+		if got := normalizeExplainColumn(in); got != want {
+			t.Errorf("normalizeExplainColumn(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestExplainRowCountColumnsDialectSpelling(t *testing.T) {
+	// OceanBase MySQL mode names the estimate `EST. ROWS` (or `EST.ROWS`);
+	// it is already an output-row estimate, so `filtered` must NOT be applied.
+	// MySQL's `rows` remains a scanned-row count multiplied by `filtered`.
+	cases := []struct {
+		name     string
+		cols     []string
+		rows     int64
+		filtered float64
+		want     int64
+	}{
+		{"MySQL rows+filtered", []string{"id", "rows", "filtered"}, 1000000, 10, 100000},
+		{"OceanBase EST. ROWS", []string{"ID", "EST. TIME", "EST. ROWS", "COST"}, 1000000, 0, 1000000},
+		{"OceanBase EST.ROWS", []string{"ID", "EST.ROWS", "COST"}, 500000, 0, 500000},
+		{"OceanBase est. rows lower", []string{"id", "est. rows"}, 42, 0, 42},
+		{"OceanBase est_rows", []string{"id", "est_rows"}, 99, 0, 99},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &probeFake{explainRows: tc.rows, explainFiltered: tc.filtered, explainCols: tc.cols}
+			db := newProbeDB(t, f)
+			got, ok := explainRowCount(db, backend.Must(backend.EngineMySQL), "SELECT * FROM t")
+			if !ok {
+				t.Fatal("explainRowCount returned false")
+			}
+			if got != tc.want {
+				t.Errorf("explainRowCount = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPlanProbeRangesOceanBaseESTRows(t *testing.T) {
+	// Regression: with OceanBase's EST. ROWS label the probe must recognize the
+	// estimate, place keyset boundaries and produce 4 shards — not fall back to
+	// the sampler that produced a single range and the `only 1 shard range` WARN.
+	f := &probeFake{
+		explainRows: 1000,
+		explainCols: []string{"ID", "EST. ROWS", "COST"},
+		probeVals:   []interface{}{int64(250), int64(500), int64(750)},
+	}
+	db := newProbeDB(t, f)
+	be := backend.Must(backend.EngineMySQL)
+	info := keyInfo("bigint", true, int64(1), int64(1000))
+	target := shardTarget{schema: "", table: "t", be: be}
+
+	ranges := planShardRangesWithQuery(db, be, target, info, 4, "SELECT * FROM t", NewSQLParser())
+	if len(ranges) != 4 {
+		t.Fatalf("got %d ranges, want 4 (OceanBase EST. ROWS should drive the probe)", len(ranges))
+	}
+	// c = 1000/4 = 250, so every keyset probe seeks with offset c-1 = 249.
+	// The sampler fallback never emits this query shape.
+	probeSeen := false
+	for _, q := range f.queries {
+		if strings.Contains(strings.ToLower(q), "limit 249, 1") {
+			probeSeen = true
+		}
+	}
+	if !probeSeen {
+		t.Errorf("keyset probe did not run; queries: %v", f.queries)
 	}
 }
 
