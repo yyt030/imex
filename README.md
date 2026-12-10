@@ -2,7 +2,7 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.61.1`**（2026-12-09，**Z 档：纯注释收口，回填 v0.61.0 推成真值**）。本轮把 `internal/export/sql_parser.go` 里 4 处过时注释改准确——原注释称分片 SQL「替换用户 ORDER BY」（replacing/rewrites user ORDER BY），但当前 `exportParallel` 入口早已用 `HasOrderBy` / `HasComplexFeatures` 把带用户 ORDER BY 的查询降级单线程，根本走不到 `orderByShardKey` / `BuildProbeQuery`，故「替换」说法不成立；现改为「设置分片键 ORDER BY」（sets the shard-key order）并补充为何是「添加键序」而非「覆盖用户排序」。改动全在 `//` 注释行、零逻辑变更：产物字节、帮助面、退出码、环境变量、服务端语句五面全不变，按纪律 1「任一面变即 ≥Y」此处无任何面变，为 Z 档 patch 进位 `0.61.0 → 0.61.1`。验证：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race` 相关包全绿。上一版 `v0.61.0`（2026-12-09，Y 档）收口真值为 `release:` 提交 `244bf6b`（全 `244bf6bcb387a88d48f45c8f942a4a0fd76efef6`）＋轻量 tag `v0.61.0`，本地/远端四值逐项相等，随本轮带上。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.61.1`，本地/远端四值逐项相等，按纪律随下一轮带上。完整理由见 `docs/requirements.md` 十四节「变更记录」235（本轮落地）。
+> **当前版本 `v0.61.2`**（2026-12-10，**Z 档：回填 v0.61.1 收口真值，纯文档**）。本轮无代码变更：把上一版 `v0.61.1` 的收口真值回填 README/CONTEXT/requirements——`release:` 提交 `8378035`（全 `83780356d49a9124cd4fd278ef12b72821efd4bb`）＋轻量 tag `v0.61.1`，本地/远端四值逐项相等，随本轮带上。这是 v0.61.1 发版时按纪律「随下一轮带上」留下的收口动作，与 v0.61.1 回填 v0.61.0、v0.61.0 回填 v0.60.1 的模式一致。五面契约全不变（无代码、无 flag、无语句）：产物字节、帮助面、退出码、环境变量、服务端语句均不变，为 Z 档 patch 进位 `0.61.1 → 0.61.2`。验证：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.61.2`，本地/远端四值逐项相等，按纪律随下一轮带上。完整理由见 `docs/requirements.md` 十四节「变更记录」236（本轮落地）。
 
 ## 目录
 

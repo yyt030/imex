@@ -1230,3 +1230,12 @@ done
 - **验收**：grep 残留检查无 "replacing/rewrites ORDER BY" 措辞、`git diff --check` 0、gofmt 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race` 相关包全绿。
 - **状态**：Z 档 patch 由本轮发版兑现（0.61.0→0.61.1）；收口真值（`release:` 提交 hash＋轻量 tag `v0.61.1`）待 push 后回填，按纪律随下一轮带上。上版 v0.61.0 真值 `244bf6b`（全 `244bf6bcb387a88d48f45c8f942a4a0fd76efef6`）随本轮文档带上。
 - **边界**：纯注释改动不影响二进制产物（逐字节相同）；push 环节曾遇 GnuTLS TLS 中断（tag 推送），HTTP/1.1 规避有效，本轮沿用。
+
+## 六十、236 轮发版快照（2026-12-10，「发版」→用户裁定「回填真值 Z 档 v0.61.2」；Z 档 patch 进位 0.61.1 → 0.61.2 — 纯文档，回填 v0.61.1 收口真值）
+
+- **背景**：本轮三轮产出（10x 性能再审视、imp 性能评判、imp/exp 参数审计）均为 `/workspace` 下的分析报告，产品代码零改动、工作区干净、`main` 与 `origin/main` ahead/behind 均为 0、最新 tag 即 `v0.61.1`。按纪律无代码面变不另造版本；用户裁定仅执行 v0.61.1 发版时按惯例留下的「收口真值随下一轮带上」动作。
+- **动作**：把 v0.61.1 的 `release:` 提交 `8378035`（全 `83780356d49a9124cd4fd278ef12b72821efd4bb`）＋轻量 tag `v0.61.1` 回填 README 版本头、本节与 requirements 变更记录 236，标注本地/远端四值逐项相等。
+- **定级**：Z 档 patch `0.61.1 → 0.61.2`——纯文档，五面契约（产物字节、帮助面、退出码、`IMEX_*`、服务端语句）全不变，二进制产物逐字节相同。
+- **验证**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿。
+- **状态**：收口真值（`release:` 提交 hash＋轻量 tag `v0.61.2`）待 push 后回填，按纪律随下一轮带上。
+- **边界**：报告 `/workspace/imex_perf_10x_reexamination_2026-12-09.md`、`/workspace/imex_import_perf_2026-12-09.md`、`/workspace/imex_params_audit_2026-12-10.md` 留在工作区根、不入库（与既有性能报告口径一致）。
