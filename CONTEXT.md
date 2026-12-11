@@ -1279,3 +1279,16 @@ done
 - **验收**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿。MySQL 8.0 容器（休眠后重启、500w 行表保留）端到端：默认 5 片、`--max-shard-ranges 3`→3 片（步长重算 1620854）、`--shard-rows 500000`→10 片、旧别名→10 片+废弃警告，四份产物逐字节相同。
 - **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.64.0`）待 push 后回填、随下一轮带上；上版 v0.63.0 真值 `4b2c98b`（全 `4b2c98b62bfacad7c47f1be4045428763a59bd14`）随本轮带上。
 - **边界**：旧名 `--min-parallel-rows` 保留一个版本后移除（写入 Help 时隐藏、使用时警告）；`--max-shard-ranges` 调小减少探测 RTT 但降低并发度，是上一轮实测 deep-offset 探测链瓶颈的用户可调缓解手段而非根治（根治需并行探测，会破坏按序 emit 的字节一致性契约）；`--threads` 仍只控 worker 并发、不决定 range 数。
+
+## 六十四、240 轮发版快照（2026-12-11，「日志中的 sql 为什么没有具体值？而是❔」→「改代码」→「发版」；Y 档 minor 进位 0.64.0 → 0.65.0 — --echo-sql-values 同时作用于交互日志）
+
+- **背景**：用户看导出日志时 SQL 占位符显示问号图标、绑定参数只有类型/长度标签，追问为何没有具体值。分析确认这是默认脱敏设计（`SQLInteractionPreview` 把绑定值渲染成 `num`/`str(长度)`/`bytes(长度)`/`NULL`），但发现一个文档与实现的不一致：README 第 1138 行写「真实值仍需 `--echo-sql-values`」，实测该开关只对失败 SQL 回显生效，`db interaction` 交互日志即使开关打开仍脱敏——`LogInteractionSQL` 直接调 `SQLInteractionPreview`，硬编码不读 `EchoSQLValues`。用户裁定「改代码」让两者一致。
+- **改动（`fix(common)` 提交 `7679d9b`）**：
+  ① **渲染分层**：`sqlpreview.go` 抽出 `sqlPreviewWithValuesTo(query, args, limit)`（带上限的带值渲染），`SQLPreviewWithValues` 保持错误路径 2048 上限改为调它；新增 `InteractionSQLPreview` 作为交互日志按开关渲染入口——`EchoSQLValues=true` 走带值渲染但用 `MaxSQLInteractionPreview`(512) 上限，否则退回原 `SQLInteractionPreview` 纯脱敏渲染。`SQLPreviewWithValues` 与 `SQLInteractionPreview` 对外契约均不变。
+  ② **入口改接**：`logsql.go` 的 `LogInteractionSQL` 改调 `InteractionSQLPreview`。
+  ③ **文案同步**：`cmd/root.go` 帮助文案改为 "Echo real row values in failed SQL and db interaction logs"；README 两处 flag 表 + 第 1138 行 + 目录职责注释同步，明确开启后真值进入 stderr 与 `--messages` 文件。
+  ④ **测试**：`logsql_test.go` 新增 `TestLogInteractionSQLHonorsEchoSwitch`（默认脱敏带 `str(N)` 标签、开关开内联 `'secret'`）、`TestLogInteractionSQLValuesStillClipAtInteractionCap`（开关开时超长语句仍按 512 上限截断 + `/* ... truncated */` 标记），均用 `defer` 恢复全局 `EchoSQLValues` 与 logger 防止测试间污染；原有脱敏测试未动仍通过。
+- **契约面**：面①帮助面变（echo-sql-values 文案），面③退出码枚举不变、面④ `IMEX_*` 枚举不变（沿用 `IMEX_ECHO_SQL_VALUES`）、面②产物字节不变（MySQL 端到端 SHA256 全同 `7c76449f…`）、面⑤服务端语句不变 ⇒ 按纪律 1「任一面变即 ≥Y」用户裁定 **Y 档 minor `0.64.0 → 0.65.0`**。
+- **验收**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿。MySQL 8.0 容器（休眠后重启、500w 行表保留）端到端：并行路径 `INFORMATION_SCHEMA` 带绑定参数语句，默认 `TABLE_NAME = ? /* args: str(0), str(9) */`、开关开 `TABLE_NAME = 'bench_big'`，两模式产物 SHA256 全同 `7c76449f…`。
+- **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.65.0`）待 push 后回填、随下一轮带上；上版 v0.64.0 真值 `a796db4`（全 `a796db4c8e482233ecdc8a9258e38f8ca9860227`）随本轮带上。
+- **边界**：开关开启后真值进入 `--messages` 长期留存文件（文档提示排障后关掉）；内联真值仍受 512 字节交互日志上限（逐条写入、比一次性失败 SQL 更需控体积），超长语句尾部带截断标记；`SQLInteractionPreview` 保留为纯脱敏函数不动契约；失败 SQL 回显与交互日志现由同一开关控制，文档与实现恢复一致。
