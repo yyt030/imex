@@ -80,12 +80,21 @@ func registerExportFlags(cmd *cobra.Command) {
 	f.IntVar(&exportCfg.PipelineBuffer, "pipeline-buffer", config.DefaultPipelineBuffer, "Hand-off queue depth in batches; --threads>1 is a usage error")
 
 	// Parallel export
-	f.IntVar(&exportCfg.Threads, "threads", 1, "Number of parallel export tasks (1 = no parallelism)")
+	f.IntVar(&exportCfg.Threads, "threads", 1, "Number of parallel export workers (1 = no parallelism); range count is decided by data volume and --shard-rows, not by this value")
 	f.StringVar(&exportCfg.ShardKey, "shard-key", "", "Column used to shard a parallel export; defaults to the primary key")
 	f.IntVar(&exportCfg.ShardBufferMB, "shard-buffer-mb", config.DefaultShardBufferMB,
 		"Total look-ahead buffer in MiB shared by parallel export shards (1 = minimum; only used with --threads>1)")
-	f.Int64Var(&exportCfg.MinParallelRows, "min-parallel-rows", config.DefaultMinParallelRows,
-		"Target rows per shard of a parallel export; range count = ceil(EXPLAIN estimate / this value) (0 = use default; only used with --threads>1)")
+	f.Int64Var(&exportCfg.ShardRows, "shard-rows", config.DefaultShardRows,
+		"Target rows per shard of a parallel export (the probe step); range count = ceil(EXPLAIN estimate / this value), capped by --max-shard-ranges (0 = use default; only used with --threads>1)")
+	f.IntVar(&exportCfg.MaxShardRanges, "max-shard-ranges", config.DefaultMaxShardRanges,
+		"Hard cap on the number of parallel export ranges; when hit, the step is recomputed from the cap to keep shards balanced (only used with --threads>1)")
+
+	// Deprecated alias: --min-parallel-rows was renamed to --shard-rows because
+	// the value is the per-shard step, not a minimum. Both write through to the
+	// same field; the alias is hidden from help and prints a deprecation warning.
+	f.Int64Var(&exportCfg.ShardRows, "min-parallel-rows", config.DefaultShardRows,
+		"Deprecated alias for --shard-rows")
+	_ = f.MarkDeprecated("min-parallel-rows", "use --shard-rows instead")
 
 	// Read consistency. Off by default: the read is one statement, and the server
 	// fixes that statement's snapshot at its start, so the extra statements bought

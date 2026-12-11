@@ -131,12 +131,16 @@ const (
 	// actually held only while data is in flight. See export's
 	// shardStreamQueueBlocks.
 	DefaultShardBufferMB = 256
-	// DefaultMinParallelRows is the target rows per shard of a parallel export.
+	// DefaultShardRows is the target rows per shard of a parallel export.
 	// EXPLAIN estimates the filtered result size and the range count is
 	// ceil(estimate / this value), so this is the shard step, not a minimum.
 	// A result smaller than one step yields a single range and degrades to
 	// single-threaded. 0 falls back to this default. Only exportParallel reads it.
-	DefaultMinParallelRows = 1000000
+	DefaultShardRows = 1000000
+	// DefaultMaxShardRanges caps how many ranges a parallel export may cut.
+	// The cap bounds both probe round-trips and pipe count; when hit, the step
+	// is recomputed from the capped count to keep shards balanced.
+	DefaultMaxShardRanges = 64
 )
 
 // DefaultStatementSize is the default max bytes per generated INSERT statement
@@ -312,10 +316,11 @@ type ExportConfig struct {
 	PipelineBuffer int
 
 	// Parallel export options
-	Threads         int    // number of parallel export threads (1 = no parallelism)
-	ShardKey        string // column name for sharding (auto-detect primary key if empty; only exportParallel reads it — a single-threaded run warns that it is ignored)
-	ShardBufferMB   int    // total look-ahead budget in MiB across all shard pipes (only exportParallel reads it)
-	MinParallelRows int64  // target rows per shard of a parallel export (0 = use default; only exportParallel reads it)
+	Threads        int    // number of parallel export workers (1 = no parallelism); bounds concurrency, never decides the range count
+	ShardKey       string // column name for sharding (auto-detect primary key if empty; only exportParallel reads it — a single-threaded run warns that it is ignored)
+	ShardBufferMB  int    // total look-ahead budget in MiB across all shard pipes (only exportParallel reads it)
+	ShardRows      int64  // target rows per shard (the probe step); 0 = use DefaultShardRows
+	MaxShardRanges int    // hard cap on range count; 0 = use DefaultMaxShardRanges
 
 	// SnapshotConsistency is --snapshot-consistency: whether each read connection
 	// first opens a repeatable-read consistent snapshot with the engine's own
@@ -420,7 +425,8 @@ func NewExportConfig() *ExportConfig {
 		BatchSize:          DefaultBatchSize,
 		PipelineBuffer:     DefaultPipelineBuffer,
 		ShardBufferMB:      DefaultShardBufferMB,
-		MinParallelRows:    DefaultMinParallelRows,
+		ShardRows:          DefaultShardRows,
+		MaxShardRanges:     DefaultMaxShardRanges,
 	}
 }
 

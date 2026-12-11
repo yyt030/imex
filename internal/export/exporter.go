@@ -665,16 +665,20 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		common.Logger.Debug("could not read max_connections", "error", err)
 	}
 
-	// Plan the ranges. The step is fixed at --min-parallel-rows (default 1M):
+	// Plan the ranges. The step is fixed at --shard-rows (default 1M):
 	// EXPLAIN supplies the filtered row count and range count = ceil(total/step),
 	// so the data volume — not --threads — decides how many ranges exist.
 	// --threads only bounds worker concurrency below. When no usable estimate
 	// is available the planner returns nil and the run degrades to single-threaded.
-	step := e.config.MinParallelRows
+	step := e.config.ShardRows
 	if step <= 0 {
-		step = config.DefaultMinParallelRows
+		step = config.DefaultShardRows
 	}
-	plan := planProbe(e.db, e.backend(), target, shardInfo, e.config.Query, e.sqlParser, step)
+	maxRanges := e.config.MaxShardRanges
+	if maxRanges < 1 {
+		maxRanges = config.DefaultMaxShardRanges
+	}
+	plan := planProbe(e.db, e.backend(), target, shardInfo, e.config.Query, e.sqlParser, step, maxRanges)
 	if plan == nil {
 		return e.exportSingle(ctx, startTime)
 	}

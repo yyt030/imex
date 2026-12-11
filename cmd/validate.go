@@ -53,11 +53,31 @@ func validateShardBufferMB(mb int) error {
 	return nil
 }
 
-// validateMinParallelRows bounds the target rows per shard of a parallel export.
-// 0 is legal and means "use the default step" (DefaultMinParallelRows).
-func validateMinParallelRows(rows int64) error {
+// validateShardRows bounds the target rows per shard of a parallel export.
+// 0 is legal and means "use the default step" (DefaultShardRows).
+func validateShardRows(rows int64) error {
 	if rows < 0 || rows > 1<<62 {
-		return common.Usagef("invalid --min-parallel-rows %d: must be >= 0 and <= %d (0 = use default)", rows, int64(1)<<62)
+		return common.Usagef("invalid --shard-rows %d: must be >= 0 and <= %d (0 = use default)", rows, int64(1)<<62)
+	}
+	return nil
+}
+
+// validateMaxShardRanges bounds the hard cap on parallel export ranges. The
+// ceiling keeps probe round-trips and pipe count bounded; it must be at least
+// 1 so a non-degenerate run can still make one range.
+func validateMaxShardRanges(n int) error {
+	if n < 1 || n > 256 {
+		return common.Usagef("invalid --max-shard-ranges %d: must be between 1 and 256", n)
+	}
+	return nil
+}
+
+// validateShardRowsAliasConflict rejects passing both the new --shard-rows and
+// its deprecated alias --min-parallel-rows: two values for one setting is an
+// ambiguous request, not a "last one wins" surprise.
+func validateShardRowsAliasConflict(cmd *cobra.Command) error {
+	if cmd.Flags().Changed("shard-rows") && cmd.Flags().Changed("min-parallel-rows") {
+		return common.Usagef("--shard-rows and its deprecated alias --min-parallel-rows cannot both be set; use --shard-rows only")
 	}
 	return nil
 }
@@ -401,7 +421,13 @@ func validateExportConfig(cmd *cobra.Command, cfg *config.ExportConfig) error {
 	if err := validateShardBufferMB(cfg.ShardBufferMB); err != nil {
 		return err
 	}
-	if err := validateMinParallelRows(cfg.MinParallelRows); err != nil {
+	if err := validateShardRowsAliasConflict(cmd); err != nil {
+		return err
+	}
+	if err := validateShardRows(cfg.ShardRows); err != nil {
+		return err
+	}
+	if err := validateMaxShardRanges(cfg.MaxShardRanges); err != nil {
 		return err
 	}
 	if err := validateParallelExportOptions(cmd, cfg.Threads); err != nil {

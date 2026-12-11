@@ -254,7 +254,7 @@ func TestPlanProbeRangesBoundaryOwnership(t *testing.T) {
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t WHERE status = 1", NewSQLParser(), 250)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t WHERE status = 1", NewSQLParser(), 250, maxShardRanges)
 	if len(ranges) != 4 {
 		t.Fatalf("got %d ranges, want 4", len(ranges))
 	}
@@ -363,7 +363,7 @@ func TestPlanProbeRangesEarlyStop(t *testing.T) {
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250, maxShardRanges)
 	if len(ranges) != 2 {
 		t.Fatalf("got %d ranges, want 2 (early stop)", len(ranges))
 	}
@@ -384,7 +384,7 @@ func TestPlanProbeRangesDegradesOnNoEstimate(t *testing.T) {
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250, maxShardRanges)
 	if ranges != nil {
 		t.Fatalf("planner should return nil (single-threaded) after EXPLAIN failed, got %d ranges", len(ranges))
 	}
@@ -399,7 +399,7 @@ func TestPlanProbeRangesDegradesBelowOneStep(t *testing.T) {
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250, maxShardRanges)
 	if ranges != nil {
 		t.Fatalf("result below one step should degrade to single-threaded, got %d ranges", len(ranges))
 	}
@@ -413,7 +413,7 @@ func TestPlanProbeRangesDegradesOnUnsupportedEngine(t *testing.T) {
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250, maxShardRanges)
 	if ranges != nil {
 		t.Fatalf("unsupported engine should degrade to single-threaded, got %d ranges", len(ranges))
 	}
@@ -428,7 +428,7 @@ func TestPlanProbeRangesDegradesOnNullableKey(t *testing.T) {
 	info.Nullable = []bool{true}
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250, maxShardRanges)
 	if ranges != nil {
 		t.Fatalf("nullable key should degrade to single-threaded, got %d ranges", len(ranges))
 	}
@@ -471,7 +471,7 @@ func TestPlanProbeRangesCompositeKey(t *testing.T) {
 	}
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 100)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 100, maxShardRanges)
 	if len(ranges) != 3 {
 		t.Fatalf("got %d ranges, want 3", len(ranges))
 	}
@@ -522,7 +522,7 @@ func TestPlanProbeRangesStepIsFixed(t *testing.T) {
 	info := keyInfo("bigint", true, int64(1), int64(1000000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t WHERE tenant = 7", NewSQLParser(), 50)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t WHERE tenant = 7", NewSQLParser(), 50, maxShardRanges)
 	if len(ranges) != 4 {
 		t.Fatalf("got %d ranges, want 4", len(ranges))
 	}
@@ -546,7 +546,7 @@ func TestPlanProbeRangesCountFollowsEstimate(t *testing.T) {
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 100)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 100, maxShardRanges)
 	if len(ranges) != 5 {
 		t.Fatalf("got %d ranges, want 5 (ceil(500/100))", len(ranges))
 	}
@@ -569,7 +569,7 @@ func TestPlanProbeRangesCapsCountAndRescalesStep(t *testing.T) {
 
 	// step=1M would mean 200 ranges; capped to 64 → effective step =
 	// ceil(200M/64) = 3,125,000, so probes seek with offset 3,124,999.
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 1_000_000)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 1_000_000, maxShardRanges)
 	if len(ranges) < 2 {
 		t.Fatalf("got %d ranges, want at least 2", len(ranges))
 	}
@@ -585,6 +585,38 @@ func TestPlanProbeRangesCapsCountAndRescalesStep(t *testing.T) {
 		probes++
 		if !strings.Contains(strings.ToLower(q), "limit 3124999, 1") {
 			t.Errorf("probe must use the rescaled step (offset 3124999), got: %s", q)
+		}
+	}
+	if probes == 0 {
+		t.Fatal("no probe query was issued")
+	}
+}
+
+func TestPlanProbeMaxRangesIsConfigurable(t *testing.T) {
+	// --max-shard-ranges must actually drive the cap, not just the package
+	// constant. With a 1000-row estimate and step 10 the ideal is 100 ranges;
+	// capping at 5 must yield 5 ranges and recompute step to ceil(1000/5)=200.
+	f := &probeFake{
+		explainRows: 1000,
+		probeVals:   []interface{}{int64(200), int64(400), int64(600), int64(800)},
+	}
+	db := newProbeDB(t, f)
+	be := backend.Must(backend.EngineMySQL)
+	info := keyInfo("bigint", true, int64(1), 1000)
+	target := shardTarget{table: "t", be: be}
+
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 10, 5)
+	if len(ranges) != 5 {
+		t.Fatalf("got %d ranges with --max-shard-ranges=5, want 5", len(ranges))
+	}
+	probes := 0
+	for _, q := range f.queries {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(q)), "EXPLAIN") {
+			continue
+		}
+		probes++
+		if !strings.Contains(strings.ToLower(q), "limit 199, 1") {
+			t.Errorf("probe must use the cap-rescaled step (offset 199), got: %s", q)
 		}
 	}
 	if probes == 0 {
@@ -657,7 +689,7 @@ func TestPlanProbeRangesOceanBaseESTRows(t *testing.T) {
 	info := keyInfo("bigint", true, int64(1), int64(1000))
 	target := shardTarget{schema: "", table: "t", be: be}
 
-	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250)
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250, maxShardRanges)
 	if len(ranges) != 4 {
 		t.Fatalf("got %d ranges, want 4 (OceanBase EST. ROWS should drive the probe)", len(ranges))
 	}

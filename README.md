@@ -302,10 +302,11 @@ SQL 格式还会在文件头写出**自描述字符集**语句 `/*!40101 SET NAM
 | `--messages` | `-m` | 把全部日志记录**追加**到该文件，终端不再打印（文件内容就是命令行日志本身；已存在的内容保留） | 空 |
 | `--progress-interval` | | 定时进度日志的间隔（必须 > 0 且 ≥ 100ms，否则用法错误退出码 2） | `5s` |
 | `--no-overwrite` | | 拒绝覆盖已存在的输出文件（默认允许覆盖；原名 `--no-replace`，已改名且不留别名） | `false` |
-| `--threads` | | 并行导出任务数（1=不并行；上限 256）。每个 worker 全程一条连接，worker 数 + 1 超过服务端 `@@max_connections` 时在数据移动前记一条 `warn` | `1` |
+| `--threads` | | 并行导出 worker 数（1=不并行；上限 256）。**分片数由数据量和 `--shard-rows` 决定，与本值无关**——本值只限制同时导出的 worker 数（实际 worker 数取 `min(本值, 分片数)`）。每个 worker 全程一条连接，worker 数 + 1 超过服务端 `@@max_connections` 时在数据移动前记一条 `warn` | `1` |
 | `--shard-key` | | 分片键列名（空=自动检测主键/唯一键）；**只有并行导出读取并校验它**——显式给出的列在表里不存在时为用法错误、退出码 2，自动检测失败仍回落单线程；`--threads 1` 或并行请求回落到单线程时该值不起作用，运行记一条 `warn` 并在配置记录标 `shard_key_ignored=true`（不改变退出码与产物） | 空 |
 | `--shard-buffer-mb` | | 并行导出的扇入 Look-ahead **总预算**（MiB，范围 1~8192），在所有分片间均分，每片块数 = 预算 ÷ 256KiB ÷ 分片数（下限 2 块）。预算只在数据在途时占用，来自 `sync.Pool` 按需取用；**只有 `--threads>1` 读取**，单线程导出忽略。实测（100 万行/265MB）：相对旧的固定 64MiB，默认 256MiB 在 threads=2 快约 12.5%、threads=4 快约 5.9%、threads=8 无差异；峰值 RSS 从 68~99MB 升至 158~216MB。继续加大超过 256MiB 无稳定收益 | `256` |
-| `--min-parallel-rows` | | 并行导出的**每片目标行数（步长）**（行数，≥1；`0`=用默认值 100 万），仅 `--threads>1` 读取。分片规划先用 `EXPLAIN` 估过滤后结果行数（MySQL `rows×filtered/100`、OceanBase `EST. ROWS`、PG JSON `Plan Rows`），`range 数 = ceil(估行/步长)`（上限 64，截断时同步放大步长），首片纯 `ORDER BY 分片键 LIMIT 步长-1,1`、后续 `key > 上次边界` 逐片 seek；估行不足一片、可空分片键、读不到 EXPLAIN 的引擎（达梦/SQL Server）降级单线程。`--threads` 只控制 worker 并发、不决定分片数 | `1000000` |
+| `--shard-rows` | | 并行导出的**每片目标行数（步长）**（行数，≥0；`0`=用默认值 100 万），仅 `--threads>1` 读取。分片规划先用 `EXPLAIN` 估过滤后结果行数（MySQL `rows×filtered/100`、OceanBase `EST. ROWS`、PG JSON `Plan Rows`），`range 数 = ceil(估行/步长)`（受 `--max-shard-ranges` 上限约束，截断时同步放大步长），首片纯 `ORDER BY 分片键 LIMIT 步长-1,1`、后续 `key > 上次边界` 逐片 seek；估行不足一片、可空分片键、读不到 EXPLAIN 的引擎（达梦/SQL Server）降级单线程。**旧名 `--min-parallel-rows` 为已废弃别名**（帮助中隐藏、使用时打印 deprecated 警告），二者同时给出即用法错误退出码 2 | `1000000` |
+| `--max-shard-ranges` | | 并行导出的**分片数硬上限**（1~256），仅 `--threads>1` 读取。命中上限时步长重算为 `ceil(估行/上限)`，避免尾片严重偏斜；探测次数 = 实际分片数 - 1，调小本值可减少探测往返但降低并发度 | `64` |
 | `--snapshot-consistency` | | 读取前是否先在每条读连接上开启一致性快照。**默认关闭＝一条隔离级别语句都不发**（v0.45.0 起）：MySQL 不发 `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` 与 `START TRANSACTION WITH CONSISTENT SNAPSHOT`，pg／gauss 不发 `BEGIN ISOLATION LEVEL REPEATABLE READ`，dm 不发 `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`。理由见「导出的一致性快照」段；给出该选项即回到旧行为，服务端可见语句数为 `2×(1+分片数)`（`--threads 4` 实测 18 条） | 关 |
 | `--batch-size` | | 读→写交接每批的行数（仅单线程导出流水线；与 `--threads>1` 同时显式给出即用法错误，退出码 2） | `1000` |
 | `--pipeline-buffer` | | 读→写交接队列深度（批数；0=同步交接；仅单线程导出，与 `--threads>1` 同时显式给出即用法错误，退出码 2） | `10` |

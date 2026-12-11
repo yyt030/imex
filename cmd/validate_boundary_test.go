@@ -227,29 +227,52 @@ func TestShardBufferMBBoundary(t *testing.T) {
 	}
 }
 
-// TestMinParallelRowsBoundary pins --min-parallel-rows: negative values are
-// rejected, 0 (disable) and positive values are accepted, and the error names
+// TestShardRowsBoundary pins --shard-rows: negative values are
+// rejected, 0 (use default) and positive values are accepted, and the error names
 // the flag.
-func TestMinParallelRowsBoundary(t *testing.T) {
+func TestShardRowsBoundary(t *testing.T) {
 	valid := []int64{0, 1, 1000000, 1 << 62}
 	invalid := []int64{-1, -100, (1 << 62) + 1, 4611686018427387904 + 1}
 
 	for _, rows := range valid {
-		if err := validateMinParallelRows(rows); err != nil {
-			t.Errorf("validateMinParallelRows(%d) rejected a valid value: %v", rows, err)
+		if err := validateShardRows(rows); err != nil {
+			t.Errorf("validateShardRows(%d) rejected a valid value: %v", rows, err)
 		}
 	}
 	for _, rows := range invalid {
-		err := validateMinParallelRows(rows)
+		err := validateShardRows(rows)
 		if err == nil {
-			t.Errorf("validateMinParallelRows(%d) accepted an invalid value", rows)
+			t.Errorf("validateShardRows(%d) accepted an invalid value", rows)
 			continue
 		}
 		if !common.IsUsageError(err) {
-			t.Errorf("validateMinParallelRows(%d) = %q, want a usage error", rows, err)
+			t.Errorf("validateShardRows(%d) = %q, want a usage error", rows, err)
 		}
-		if !strings.Contains(err.Error(), "--min-parallel-rows") {
-			t.Errorf("validateMinParallelRows(%d) error %q must name the flag", rows, err)
+		if !strings.Contains(err.Error(), "--shard-rows") {
+			t.Errorf("validateShardRows(%d) error %q must name the flag", rows, err)
+		}
+	}
+}
+
+// TestMaxShardRangesBoundary pins --max-shard-ranges: 1..256 accepted,
+// outside rejected with a usage error naming the flag.
+func TestMaxShardRangesBoundary(t *testing.T) {
+	for _, n := range []int{1, 4, 64, 256} {
+		if err := validateMaxShardRanges(n); err != nil {
+			t.Errorf("validateMaxShardRanges(%d) rejected a valid value: %v", n, err)
+		}
+	}
+	for _, n := range []int{-1, 0, 257, 1000} {
+		err := validateMaxShardRanges(n)
+		if err == nil {
+			t.Errorf("validateMaxShardRanges(%d) accepted an invalid value", n)
+			continue
+		}
+		if !common.IsUsageError(err) {
+			t.Errorf("validateMaxShardRanges(%d) = %q, want a usage error", n, err)
+		}
+		if !strings.Contains(err.Error(), "--max-shard-ranges") {
+			t.Errorf("validateMaxShardRanges(%d) error %q must name the flag", n, err)
 		}
 	}
 }

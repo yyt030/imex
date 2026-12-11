@@ -23,9 +23,10 @@ import (
 //
 // The steps:
 //   1. EXPLAIN the (filtered) query to estimate the total row count s.
-//   2. step = rows per shard, fixed at --min-parallel-rows (default 1M).
+//   2. step = rows per shard, fixed at --shard-rows (default 1M).
 //   3. numRanges = ceil(s / step) — the data volume, not --threads, decides how
 //      many ranges exist; --threads only bounds how many are read at once.
+//      numRanges is capped at --max-shard-ranges (default 64).
 //   4. Walk the result set step rows at a time. Each probe carries BOTH the
 //      user's WHERE (preserved) and the previous boundary (`key > last`), so
 //      the server seeks to the last boundary on the key index instead of
@@ -55,8 +56,9 @@ func probePlannerSupported(be backend.Backend) bool {
 // probePlan is the EXPLAIN-derived setup shared by the batch and streaming
 // planners: how many ranges to cut and how many rows per step. Computing it in
 // one place guarantees both paths plan the same shards. step is the fixed
-// target rows per shard (--min-parallel-rows, default 1M); --threads is not
-// consulted here — it only bounds worker concurrency in exportParallel.
+// target rows per shard (--shard-rows, default 1M) and maxRanges is the hard
+// cap (--max-shard-ranges, default 64); --threads is not consulted here — it
+// only bounds worker concurrency in exportParallel.
 type probePlan struct {
 	numRanges int
 	step      int64
@@ -66,9 +68,12 @@ type probePlan struct {
 // planProbe computes the probe plan. It returns nil when the run must degrade to
 // single-threaded: an unknown engine, a nullable key, no usable EXPLAIN estimate,
 // or a result set too small to fill two ranges.
-func planProbe(db *sql.DB, be backend.Backend, target shardTarget, info *ShardInfo, query string, parser *SQLParser, step int64) *probePlan {
+func planProbe(db *sql.DB, be backend.Backend, target shardTarget, info *ShardInfo, query string, parser *SQLParser, step int64, maxRanges int) *probePlan {
 	if parser == nil || !probePlannerSupported(be) || len(info.Columns) == 0 {
 		return nil
+	}
+	if maxRanges < 1 {
+		maxRanges = maxShardRanges
 	}
 	// A NULL shard key cannot be reached by a `key > last` keyset seek, so a
 	// probe would silently drop those rows. Degrade to single-threaded.
@@ -99,21 +104,21 @@ func planProbe(db *sql.DB, be backend.Backend, target shardTarget, info *ShardIn
 	// probe round-trips. When capped, the step MUST be recomputed from the
 	// capped count: truncating the count alone would leave every row beyond
 	// cap*originalStep in the final shard, turning a guard into severe skew.
-	if numRanges > maxShardRanges {
-		numRanges = maxShardRanges
+	if numRanges > maxRanges {
+		numRanges = maxRanges
 		step = (total + int64(numRanges) - 1) / int64(numRanges)
 		if step < 1 {
 			step = 1
 		}
 		common.Logger.Info("shard range count capped, effective step recomputed",
 			"table", target.display(), "estimated_rows", total,
-			"max_ranges", maxShardRanges, "effective_step", step)
+			"max_ranges", maxRanges, "effective_step", step)
 	}
 	return &probePlan{numRanges: numRanges, step: step, total: total}
 }
 
-func planShardRangesWithQuery(db *sql.DB, be backend.Backend, target shardTarget, info *ShardInfo, query string, parser *SQLParser, step int64) []ShardRange {
-	plan := planProbe(db, be, target, info, query, parser, step)
+func planShardRangesWithQuery(db *sql.DB, be backend.Backend, target shardTarget, info *ShardInfo, query string, parser *SQLParser, step int64, maxRanges int) []ShardRange {
+	plan := planProbe(db, be, target, info, query, parser, step, maxRanges)
 	if plan == nil {
 		return nil
 	}

@@ -43,7 +43,7 @@ var (
 	commonKeys        = []string{
 		"host", "port", "user", "database",
 		"output", "format", "query", "no_overwrite",
-		"threads", "shard_key", "shard_buffer_mb", "min_parallel_rows", "batch_size", "pipeline_buffer", "snapshot_consistency",
+		"threads", "shard_key", "shard_buffer_mb", "shard_rows", "max_shard_ranges", "batch_size", "pipeline_buffer", "snapshot_consistency",
 		"default_charset",
 		"log_level", "progress_interval",
 	}
