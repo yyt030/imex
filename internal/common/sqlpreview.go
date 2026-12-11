@@ -63,7 +63,9 @@ func SQLPreview(query string, args []interface{}) string {
 // SQLInteractionPreview renders a statement for the `db interaction` trace: same
 // redaction rule as SQLPreview (identifiers verbatim, bound values as type/length
 // tags), same trailing `/* args: ... */` comment, but clipped to
-// MaxSQLInteractionPreview instead of the error cap.
+// MaxSQLInteractionPreview instead of the error cap. This is the disclosure-OFF
+// renderer only; callers that honour --echo-sql-values should use
+// InteractionSQLPreview so the opt-in path is not bypassed.
 func SQLInteractionPreview(query string, args []interface{}) string {
 	return sqlPreview(query, args, MaxSQLInteractionPreview)
 }
@@ -151,6 +153,26 @@ func sqlPreview(query string, args []interface{}, limit int) string {
 // execute it, and never write it to a persistent sink unless the user
 // explicitly opted in (--echo-sql-values / IMEX_ECHO_SQL_VALUES=1).
 func SQLPreviewWithValues(query string, args []interface{}) string {
+	return sqlPreviewWithValuesTo(query, args, MaxSQLErrorPreview)
+}
+
+// InteractionSQLPreview renders a `db interaction` record, honouring the
+// EchoSQLValues switch the same way FailingSQL does: the default path is the
+// redacted SQLInteractionPreview, and the opt-in path inlines real values at
+// the interaction cap (MaxSQLInteractionPreview, not the larger error cap) so a
+// multi-shard export cannot flood the log even with values echoed. Both paths
+// share the truncateSQLTo boundary rule; only disclosure differs.
+func InteractionSQLPreview(query string, args []interface{}) string {
+	if EchoSQLValues {
+		return sqlPreviewWithValuesTo(query, args, MaxSQLInteractionPreview)
+	}
+	return SQLInteractionPreview(query, args)
+}
+
+// sqlPreviewWithValuesTo is the disclosure-on renderer behind both
+// SQLPreviewWithValues and InteractionSQLPreview; limit keeps the interaction
+// trace shorter than the failing-SQL echo.
+func sqlPreviewWithValuesTo(query string, args []interface{}, limit int) string {
 	// Normalize only the statement template. Inlined values are real row data
 	// and must be shown byte for byte, so their whitespace is left alone.
 	query = NormalizeSQLWhitespace(query)
@@ -167,7 +189,7 @@ func SQLPreviewWithValues(query string, args []interface{}) string {
 		}
 		sb.WriteByte(c)
 	}
-	return truncateSQL(sb.String())
+	return truncateSQLTo(sb.String(), limit)
 }
 
 // argTypeTag classifies an arg WITHOUT exposing its content. String and

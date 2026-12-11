@@ -337,7 +337,7 @@ SQL 格式还会在文件头写出**自描述字符集**语句 `/*!40101 SET NAM
 | `--log-level` | 日志级别（debug/info/warn/error） | `info` |
 | `--log-format` | 日志布局 `console`/`text`（亦 `IMEX_LOG_FORMAT`）；与 `--log-level` 同层同处 | `console` |
 | `--error-stack` | 失败时打印完整调用堆栈（可用 `IMEX_ERROR_STACK=1`） | `false` |
-| `--echo-sql-values` | 失败 SQL 回显内联真实数据值（默认脱敏，可用 `IMEX_ECHO_SQL_VALUES=1`） | `false` |
+| `--echo-sql-values` | 失败 SQL 回显与 `db interaction` 交互日志内联真实数据值（默认脱敏，可用 `IMEX_ECHO_SQL_VALUES=1`；开启后真实值进入 stderr 与 `--messages` 文件） | `false` |
 | `--no-sql-tag` | 不在工具主动执行的语句前加 `/* imex:<commit> */` 归因注释（默认加，可用 `IMEX_NO_SQL_TAG=1`） | `false` |
 
 **SQL 格式修饰选项：**
@@ -417,7 +417,7 @@ imex import [连接选项] [导入选项] [修饰选项]
 | `--log-level` | 日志级别（debug/info/warn/error） | `info` |
 | `--log-format` | 日志布局 `console`/`text`（亦 `IMEX_LOG_FORMAT`）；与 `--log-level` 同层同处 | `console` |
 | `--error-stack` | 失败时打印完整调用堆栈（可用 `IMEX_ERROR_STACK=1`） | `false` |
-| `--echo-sql-values` | 失败 SQL 回显内联真实数据值（默认脱敏，可用 `IMEX_ECHO_SQL_VALUES=1`） | `false` |
+| `--echo-sql-values` | 失败 SQL 回显与 `db interaction` 交互日志内联真实数据值（默认脱敏，可用 `IMEX_ECHO_SQL_VALUES=1`；开启后真实值进入 stderr 与 `--messages` 文件） | `false` |
 | `--no-sql-tag` | 不在工具主动执行的语句前加 `/* imex:<commit> */` 归因注释（默认加，可用 `IMEX_NO_SQL_TAG=1`） | `false` |
 
 ### list - 元数据查询
@@ -1135,7 +1135,7 @@ imex export -h 127.0.0.1 -u root -p password -D mydb \
   | grep 'db interaction'
 ```
 
-工具与数据库之间的**交互语句**逐条记成 `db interaction`，从 v0.16.0 起走 **info 级别，即默认就能看到**，不需要加 `--log-level debug`——跑在生产上的导入/导出出错时，第一个要确认的就是"工具究竟发了什么"。绑定参数按既有脱敏规则以 `num`/`str(长度)`/`bytes(长度)`/`NULL` 呈现，真实值仍需 `--echo-sql-values`。
+工具与数据库之间的**交互语句**逐条记成 `db interaction`，从 v0.16.0 起走 **info 级别，即默认就能看到**，不需要加 `--log-level debug`——跑在生产上的导入/导出出错时，第一个要确认的就是"工具究竟发了什么"。绑定参数按既有脱敏规则以 `num`/`str(长度)`/`bytes(长度)`/`NULL` 呈现，**真实值已可随 `--echo-sql-values` / `IMEX_ECHO_SQL_VALUES=1` 在交互日志中内联**（与失败 SQL 回显同一开关；开启后真实值进入 stderr 与 `--messages` 文件，且交互日志仍按 512 字节上限截断）。
 
 覆盖范围是"语句数量不随行数增长"的那一类：导出侧的 `INFORMATION_SCHEMA` 分片统计与列类型、`MIN`/`MAX`、`LIMIT 0` 列探测、采样探针、`version_comment`、`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` 与 `START TRANSACTION WITH CONSISTENT SNAPSHOT`；导入侧的表/列/唯一键校验、表头判定、`SHOW VARIABLES max_allowed_packet`、`CREATE TABLE`、`DELETE`、`SET FOREIGN_KEY_CHECKS`；`list databases|tables|columns|indexes` 的那条元数据查询、以及 `show <kind>` 的那条 `SHOW CREATE …` 定义查询同样回显（自变更记录 127 起，导出不再读 `SHOW CREATE TABLE`，全工具只有 `show` 读它）。**逐行数据语句不打印**——攒批 INSERT/REPLACE 只在失败时经脱敏错误路径出现，因此默认日志不会因为导入百万行而膨胀。并行导出的每条记录都带 `worker=N` 与 `shard=N`：分片查询、以及每个分片连接自己开的快照都在其上；分片查询失败的文案也以 `(worker N, SQL: ...)` 开头。
 
@@ -1332,7 +1332,7 @@ imex/
 │   │   ├── util.go              # 工具函数（定界符解析、文件大小）；DSN 构建在 internal/backend/dsn_mysql.go
 │   │   ├── colkind.go           # `ColumnKind` 输出词汇（writer/reader 共用，词表在 internal/backend/types.go）
 │   │   ├── sessionvars.go       # 会话变量解析与 SQL 字面量处理（--session-var；保留名由引擎以谓词交出）
-│   │   ├── sqlpreview.go        # 失败 SQL 脱敏回显（--echo-sql-values）
+│   │   ├── sqlpreview.go        # 失败 SQL 与 db interaction 的 SQL 回显/脱敏（--echo-sql-values）
 │   │   ├── sqltag.go            # 运行时 SQL 归因注释 /* imex:<commit> */（--no-sql-tag）
 │   │   ├── dberr.go             # 瞬态错误判定的中性链（网络错误/文本兜底）+ 判据注入口；MySQL 码表在 internal/backend/dberr_mysql.go
 │   │   ├── retry.go             # 重试策略（次数、指数退避、抖动、ctx 取消）

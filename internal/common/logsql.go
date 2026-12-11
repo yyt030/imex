@@ -47,17 +47,17 @@ func InfoEnabled() bool {
 // keep those out. Callers handle data-path diagnostics through FailingSQL on
 // error instead.
 //
-// The statement is rendered through SQLInteractionPreview: identifiers and the
-// statement text are echoed as written, but any bound boundary/arg values stay
-// redacted to type/length tags, and the text is clipped to
-// MaxSQLInteractionPreview so a caller-supplied multi-kilobyte query repeated
-// across shard SELECTs cannot turn the default log into the biggest file of the
-// run. That is the same disclosure rule that governs failing-SQL echoes, and the
-// reason the trace is safe to carry at the level that is on by default and safe
-// to write to a --messages file.
+// The statement is rendered through InteractionSQLPreview: by default bound
+// values stay redacted to type/length tags, and --echo-sql-values opts into
+// inlining them (same switch as the failing-SQL echo). Either way the text is
+// clipped to MaxSQLInteractionPreview so a caller-supplied multi-kilobyte query
+// repeated across shard SELECTs cannot turn the log into the biggest file of the
+// run. The default redaction is why the trace is safe to carry at the level that
+// is on by default and safe to write to a --messages file; with the switch on,
+// real values DO reach those sinks by explicit opt-in.
 func LogInteractionSQL(query string, args ...interface{}) {
 	if !Logger.Enabled(context.Background(), slog.LevelInfo) {
 		return
 	}
-	Logger.Info("db interaction", "sql", SQLInteractionPreview(query, args))
+	Logger.Info("db interaction", "sql", InteractionSQLPreview(query, args))
 }

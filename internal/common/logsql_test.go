@@ -143,3 +143,60 @@ func TestLogInteractionSQLClipsLongerThanTheErrorPreview(t *testing.T) {
 		t.Errorf("error preview is %d bytes, above its own cap", len(errPreview))
 	}
 }
+
+// TestLogInteractionSQLHonorsEchoSwitch pins the --echo-sql-values contract on
+// the interaction trace: default keeps the redacted type/length tag, opt-in
+// inlines the real value (the same switch as the failing-SQL echo), and the
+// opt-in path still obeys the shorter interaction cap so a multi-shard export
+// cannot flood the log with inlined values.
+func TestLogInteractionSQLHonorsEchoSwitch(t *testing.T) {
+	defer func() { EchoSQLValues = false; InitLogger(config.LogLevelInfo) }()
+	InitLogger(config.LogLevelInfo)
+
+	const secret = "hunter2secret"
+	query := "SELECT k FROM `t` WHERE k = ?"
+
+	EchoSQLValues = false
+	off := captureStderr(t, func() { LogInteractionSQL(query, secret) })
+	if strings.Contains(off, secret) {
+		t.Errorf("default must redact, got: %q", off)
+	}
+	if !strings.Contains(off, "str("+strconv.Itoa(len(secret))+")") {
+		t.Errorf("default must carry the type/length tag, got: %q", off)
+	}
+
+	EchoSQLValues = true
+	on := captureStderr(t, func() { LogInteractionSQL(query, secret) })
+	if !strings.Contains(on, "'"+secret+"'") {
+		t.Errorf("opt-in must inline the bound value, got: %q", on)
+	}
+}
+
+// With values echoed, a long statement must still clip at MaxSQLInteractionPreview
+// (not the larger error cap) so the per-statement trace stays bounded.
+func TestLogInteractionSQLValuesStillClipAtInteractionCap(t *testing.T) {
+	defer func() { EchoSQLValues = false; InitLogger(config.LogLevelInfo) }()
+	InitLogger(config.LogLevelInfo)
+	EchoSQLValues = true
+
+	query := "SELECT * FROM big WHERE id IN ("
+	for i := 1; i <= 900; i++ {
+		if i > 1 {
+			query += ", "
+		}
+		query += strconv.Itoa(i)
+	}
+	query += ") AND note = ?"
+	out := captureStderr(t, func() { LogInteractionSQL(query, strings.Repeat("x", 600)) })
+	mark := strings.Index(out, "sql=\"")
+	if mark < 0 {
+		t.Fatalf("no sql attribute in %q", out)
+	}
+	got := out[mark+len("sql=\"") : strings.LastIndex(out, "\"")]
+	if len(got) > MaxSQLInteractionPreview+len(" /* ... truncated */") {
+		t.Errorf("echoed-values trace is %d bytes, above the %d-byte cap: %q", len(got), MaxSQLInteractionPreview, got)
+	}
+	if !strings.HasSuffix(got, "/* ... truncated */") {
+		t.Errorf("long statement with values must carry the truncation marker, got len=%d tail=%q", len(got), got[len(got)-30:])
+	}
+}
