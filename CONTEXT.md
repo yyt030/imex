@@ -1266,3 +1266,16 @@ done
 - **验收**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿。
 - **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.63.0`）待 push 后回填、随下一轮带上；上版 v0.62.0 真值 `573d72f`（全 `573d72f3fa04f1f8a5d89d86bef4a8dd17699ae9`）随本轮带上。
 - **边界**：探测次数仍为 range 数-1，但大部分 RTT 与导出重叠被掩盖；非唯一 `--shard-key` 的相同值连续段由 `sameBoundTuple` 跳过（批式/流式一致）；首边界探测失败在产物写入前降级、尾片始终开放不丢行；`--threads` 仍只控 worker 并发、不决定 range 数。
+
+## 六十三、239 轮发版快照（2026-12-11，「现在并发导出有哪些相关参数？参数名是否合理？」→「动手 1 3 4」→「提交」→「发版」；Y 档 minor 进位 0.63.0 → 0.64.0 — 并发导出参数正名与分片上限可配）
+
+- **背景**：v0.63.0 完成探测与导出流水线并行后，用户追问当前并发导出有哪些参数、命名是否合理。核对代码发现 `--min-parallel-rows` 名不副实（旧名是 v0.61「最小估行阈值」语义，v0.62 改为「每片目标行数/步长」后 min/parallel 都过时，代码注释自承 "shard step, not a minimum"）；64 分片上限硬编码不可调且上一轮 500w 实测 deep-offset 探测链成瓶颈；`--threads` 文案易被误解为决定分片数。用户裁定「动手 1 3 4」。
+- **改动（`refactor(export)` 提交 `9b77c7c`）**：
+  ① **参数正名**：`--min-parallel-rows` → `--shard-rows`。新名写入 Help；旧名用 Cobra `MarkDeprecated` 隐藏 + 打印 `use --shard-rows instead` 警告，二者 `Int64Var` 绑同一字段 `ShardRows`；`validateShardRowsAliasConflict` 在两者同时 `Changed` 时报用法错误退 2，避免"后者覆盖前者"的静默歧义。内部字段/常量/校验函数/configlog/测试同步改名：`MinParallelRows`→`ShardRows`、`DefaultMinParallelRows`→`DefaultShardRows`、`validateMinParallelRows`→`validateShardRows`、`min_parallel_rows` 日志键→`shard_rows`。Go 字段层直接改名不留双字段（默认非 0 会让旧字段永不生效）。
+  ② **上限可配**：新增 `--max-shard-ranges`（默认 64、范围 1~256，`validateMaxShardRanges`），贯穿 `ExportConfig.MaxShardRanges → exportParallel → planProbe(..., maxRanges)`，替代硬编码常量；`planProbe` 在 `maxRanges<1` 时回落包常量 64；命中上限时 `step=ceil(total/maxRanges)` 重算不变，日志 `max_ranges` 打印生效值。用户可调小以减少探测 RTT（代价并发度下降）。
+  ③ **文案澄清**：`--threads` help 改为 "Number of parallel export workers ...; range count is decided by data volume and --shard-rows, not by this value"；README 参数表两行同步（shard-rows 标 deprecated 别名、max-shard-ranges 新行）。
+  ④ **测试**：新增 `cmd/shard_rows_flag_test.go` 的 `TestShardRowsAliasContract`（别名隐藏/写入透传/两者冲突 3 子用例，用 flag 定义检查而非执行 help 避免 cobra 状态污染）；`cmd/validate_boundary_test.go` 加 `TestMaxShardRangesBoundary`；`internal/export/shard_probe_test.go` 加 `TestPlanProbeMaxRangesIsConfigurable`（上限 5→5 片、步长重算 200、offset 199）。
+- **契约面**：面①帮助面变（新 flag + 旧 flag 隐藏 + threads 文案 + usage error）、面③退出码枚举不变（复用既有退 2）、面②产物字节不变（MySQL 500w 四配置 SHA256 全同 `7c76449f…`）、面④ `IMEX_*` 不变、面⑤服务端语句不变 ⇒ 按纪律 1「任一面变即 ≥Y」用户裁定 **Y 档 minor `0.63.0 → 0.64.0`**。
+- **验收**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿。MySQL 8.0 容器（休眠后重启、500w 行表保留）端到端：默认 5 片、`--max-shard-ranges 3`→3 片（步长重算 1620854）、`--shard-rows 500000`→10 片、旧别名→10 片+废弃警告，四份产物逐字节相同。
+- **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.64.0`）待 push 后回填、随下一轮带上；上版 v0.63.0 真值 `4b2c98b`（全 `4b2c98b62bfacad7c47f1be4045428763a59bd14`）随本轮带上。
+- **边界**：旧名 `--min-parallel-rows` 保留一个版本后移除（写入 Help 时隐藏、使用时警告）；`--max-shard-ranges` 调小减少探测 RTT 但降低并发度，是上一轮实测 deep-offset 探测链瓶颈的用户可调缓解手段而非根治（根治需并行探测，会破坏按序 emit 的字节一致性契约）；`--threads` 仍只控 worker 并发、不决定 range 数。
