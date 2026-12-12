@@ -9,28 +9,37 @@ import (
 )
 
 func TestResolveCompress(t *testing.T) {
-	t.Setenv("IMEX_COMPRESS", "")
 	cases := []struct {
 		name     string
 		flag     string
-		env      string
 		fallback string
 		want     string
 	}{
-		{"flag beats env and fallback", "zstd", "none", "none", "zstd"},
-		{"env beats fallback", "", "zstd", "none", "zstd"},
-		{"fallback when neither given", "", "", "none", "none"},
-		{"auto fallback for import", "", "", "", ""},
-		{"explicit none beats env zstd", "none", "zstd", "none", "none"},
-		{"flag trimmed", "  zstd  ", "", "none", "zstd"},
+		{"explicit flag beats fallback", "zstd", "none", "zstd"},
+		{"fallback when flag absent", "", "none", "none"},
+		{"auto fallback for import", "", "", ""},
+		{"explicit none kept", "none", "none", "none"},
+		{"flag trimmed", "  zstd  ", "none", "zstd"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("IMEX_COMPRESS", tc.env)
 			if got := resolveCompress(tc.flag, tc.fallback); got != tc.want {
-				t.Errorf("resolveCompress(%q,%q,%q) = %q, want %q", tc.flag, tc.env, tc.fallback, got, tc.want)
+				t.Errorf("resolveCompress(%q,%q) = %q, want %q", tc.flag, tc.fallback, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestResolveCompressIgnoresEnvironment pins the project rule that an IMEX_*
+// variable exists only when explicitly sanctioned. IMEX_COMPRESS is not one of
+// them: even if it is present in the environment it must not change resolution.
+func TestResolveCompressIgnoresEnvironment(t *testing.T) {
+	t.Setenv("IMEX_COMPRESS", "zstd")
+	if got := resolveCompress("", "none"); got != "none" {
+		t.Errorf("export fallback with IMEX_COMPRESS=zstd = %q, want none", got)
+	}
+	if got := resolveCompress("", ""); got != "" {
+		t.Errorf("import fallback with IMEX_COMPRESS=zstd = %q, want auto (empty)", got)
 	}
 }
 
@@ -92,21 +101,6 @@ func TestCompressionCLIContract(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s: unexpected error: %v", tc.name, err)
 		}
-	}
-}
-
-func TestCompressionEnvViaValidate(t *testing.T) {
-	// IMEX_COMPRESS must reach validation exactly like a typed flag: a bad env
-	// value is a usage error, and a good one on parquet is refused by scope.
-	base := []string{"-h", "127.0.0.1", "-u", "root", "-p", "pass", "-D", "mydb", "-o", "/tmp/out.del", "-q", "SELECT 1", "-f", "del"}
-	t.Setenv("IMEX_COMPRESS", "zstd")
-	if err := validateOnly(t, "export", base); err != nil {
-		t.Errorf("valid env IMEX_COMPRESS rejected: %v", err)
-	}
-	t.Setenv("IMEX_COMPRESS", "bogus")
-	err := validateOnly(t, "export", base)
-	if err == nil || !common.IsUsageError(err) || !strings.Contains(err.Error(), "--compress") {
-		t.Errorf("bad IMEX_COMPRESS = %v, want usage error naming --compress", err)
 	}
 }
 

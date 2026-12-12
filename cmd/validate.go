@@ -283,7 +283,7 @@ func validateFormat(format string) error {
 	return nil
 }
 
-// validateCompression checks --compress / IMEX_COMPRESS. An empty value is the
+// validateCompression checks --compress. An empty value is the
 // import side's "auto" signal (infer from a .zst suffix) and is accepted; export
 // always resolves to a concrete "none"/"zstd" before this runs.
 func validateCompression(v string) error {
