@@ -351,7 +351,7 @@ func (e *Exporter) exportSingle(ctx context.Context, startTime time.Time) (err e
 		sqlWriter.SetBooleanFlags(e.backend().BooleanFlags(colTypes))
 		writer = sqlWriter
 	case "parquet":
-		parquetWriter, err := NewParquetWriter(outputFile, columns, binaryFlags, e.config.ParquetCompression)
+		parquetWriter, err := NewParquetWriter(outputFile, columns, binaryFlags, e.config.Compress)
 		if err != nil {
 			return errors.Wrap(err, "failed to create parquet writer")
 		}

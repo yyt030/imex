@@ -44,7 +44,7 @@ func registerImportFlags(cmd *cobra.Command) {
 	f.StringVarP(&importCfg.Format, "format", "f", "del",
 		"Input file format ("+enumNames(config.Formats())+")")
 	f.StringVar(&importCompress, "compress", "",
-		"Decompress DEL/SQL input ("+enumNames(config.Compressions())+"; default auto from .zst suffix; not with parquet)")
+		"Compression ("+enumNames(config.Compressions())+"; default auto from .zst/.snz suffix): decompress a DEL/SQL file frame; ignored for Parquet")
 	f.StringVarP((*string)(&importCfg.Mode), "mode", "M", "insert",
 		strings.Join(config.ImportModes(), ", ")+" (clears the table)")
 	f.StringVarP(&importCfg.Table, "table", "t", "", "Target table name")

@@ -82,20 +82,21 @@ func NewParquetWriter(w io.Writer, columns []string, binaryFlags []bool, compres
 	}, nil
 }
 
-// parquetCodec resolves a --parquet-compression value to the writer's codec. A
-// nil codec is how parquet-go spells "uncompressed", which is the default: the
-// codec name is part of the file's footer metadata, so switching it changes the
-// product bytes and nothing else.
+// parquetCodec resolves a --compress value to the writer's page codec. A nil
+// codec is how parquet-go spells "uncompressed", which is the default: the codec
+// name is part of the file's footer metadata, so switching it changes the
+// product bytes and nothing else. The value comes from the same none/snappy/zstd
+// list as the DEL/SQL file frame; here it is applied as an in-container codec.
 func parquetCodec(name string) (compress.Codec, error) {
 	switch name {
-	case "", config.ParquetCompressionNone:
+	case "", config.CompressionNone:
 		return nil, nil
-	case config.ParquetCompressionSnappy:
+	case config.CompressionSnappy:
 		// parquet-go's snappy codec is block compression: cheap enough that a
 		// text-heavy export measured +4% wall time for ~1/10 the bytes, and it
 		// keeps the writer's memory flat.
 		return &snappy.Codec{}, nil
-	case config.ParquetCompressionZstd:
+	case config.CompressionZstd:
 		// Default level and one encoder goroutine: the measured cost is +15%
 		// export time and a large encoder buffer, which is why this stays opt-in.
 		return &zstd.Codec{}, nil

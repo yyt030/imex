@@ -184,10 +184,10 @@ func (imp *Importer) Import(ctx context.Context) error {
 	defer file.Close()
 
 	// File-level decompression for DEL/SQL. Explicit --compress wins; otherwise
-	// a .zst suffix is the hint. Parquet never decompresses here (see
-	// wantDecompress). The decoder is closed after ReadHeader's stage, but its
-	// lifetime must span the whole import, so it is deferred until the method
-	// returns — after the file close defer registered above.
+	// a .zst/.snz suffix is the hint. Parquet is accepted but never decompressed
+	// here (see wantDecompress): its page codec is decoded by the Parquet reader.
+	// The decoder's lifetime must span the whole import, so its close is deferred
+	// until the method returns — after the file close defer registered above.
 	decompress, err := wantDecompress(imp.cfg.Compress, imp.cfg.Format, imp.cfg.Input)
 	if err != nil {
 		return err

@@ -443,42 +443,27 @@ func TestCLIHeaderReplacesNoColNames(t *testing.T) {
 	}
 }
 
-// TestCLIParquetCompression pins the codec option's three scopes: the three
-// values are accepted for --format parquet, the option is rejected for the two
-// textual formats (where it would change nothing), and an unknown codec is a
-// usage error rather than a silently uncompressed file.
-func TestCLIParquetCompression(t *testing.T) {
+// TestCLICompressAllFormats pins the single --compress option's contract: the
+// same three values are legal for every --format (a file-level frame for DEL/SQL,
+// a page codec for Parquet), and an unknown value is a usage error rather than a
+// silently uncompressed file. There is no longer a separate parquet-only option.
+func TestCLICompressAllFormats(t *testing.T) {
 	base := []string{"-h", "127.0.0.1", "-u", "root", "-p", "pass", "-D", "mydb", "-o", "/tmp/out.dat", "-q", "SELECT 1"}
 
-	for _, value := range []string{"none", "snappy", "zstd"} {
-		args := append(append([]string{}, base...), "-f", "parquet", "--parquet-compression", value)
-		t.Run("parquet accepts "+value, func(t *testing.T) {
-			if err := validateOnly(t, "export", args); err != nil {
-				t.Fatalf("--parquet-compression %s rejected: %v", value, err)
-			}
-		})
+	for _, format := range []string{"del", "sql", "parquet"} {
+		for _, value := range []string{"none", "snappy", "zstd"} {
+			args := append(append([]string{}, base...), "-f", format, "--compress", value)
+			t.Run("export "+format+" accepts "+value, func(t *testing.T) {
+				if err := validateOnly(t, "export", args); err != nil {
+					t.Fatalf("--compress %s with -f %s rejected: %v", value, format, err)
+				}
+			})
+		}
 	}
 
-	for _, format := range []string{"del", "sql"} {
-		args := append(append([]string{}, base...), "-f", format, "--parquet-compression", "snappy")
-		t.Run("rejected with --format "+format, func(t *testing.T) {
-			err := validateOnly(t, "export", args)
-			want := "--parquet-compression can only be used with --format parquet"
-			if err == nil {
-				t.Fatalf("expected usage error %q, got nil", want)
-			}
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("expected error containing %q, got %q", want, err.Error())
-			}
-			if !common.IsUsageError(err) {
-				t.Errorf("error %q must be a usage error (exit code 2)", err)
-			}
-		})
-	}
-
-	args := append(append([]string{}, base...), "-f", "parquet", "--parquet-compression", "gzip")
+	args := append(append([]string{}, base...), "-f", "parquet", "--compress", "gzip")
 	err := validateOnly(t, "export", args)
-	want := `invalid --parquet-compression "gzip": must be one of none/snappy/zstd`
+	want := `invalid --compress "gzip": must be one of none/snappy/zstd`
 	if err == nil {
 		t.Fatalf("expected usage error %q, got nil", want)
 	}
@@ -487,6 +472,20 @@ func TestCLIParquetCompression(t *testing.T) {
 	}
 	if !common.IsUsageError(err) {
 		t.Errorf("error %q must be a usage error (exit code 2)", err)
+	}
+}
+
+// TestCLIParquetCompressionFlagRemoved ensures the old parquet-only option is
+// gone: passing it is an unknown-flag usage error, not a silent no-op.
+func TestCLIParquetCompressionFlagRemoved(t *testing.T) {
+	base := []string{"-h", "127.0.0.1", "-u", "root", "-p", "pass", "-D", "mydb",
+		"-o", "/tmp/out.dat", "-q", "SELECT 1", "-f", "parquet", "--parquet-compression", "zstd"}
+	err := validateOnly(t, "export", base)
+	if err == nil {
+		t.Fatal("--parquet-compression must be an unknown flag after the merge")
+	}
+	if !strings.Contains(err.Error(), "unknown flag") {
+		t.Errorf("expected unknown-flag error, got %q", err.Error())
 	}
 }
 

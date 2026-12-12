@@ -26,7 +26,7 @@ func TestParquetWriter_RowGroupCapWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w, err := NewParquetWriter(f, []string{"id", "name"}, nil, config.ParquetCompressionNone)
+	w, err := NewParquetWriter(f, []string{"id", "name"}, nil, config.CompressionNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestParquetDefaultRowGroupCapIsBounded(t *testing.T) {
 	}
 }
 
-// TestParquetWriterAppliesTheRequestedCodec pins what --parquet-compression
+// TestParquetWriterAppliesTheRequestedCodec pins what the --compress page codec
 // actually writes: the codec is part of each column chunk's footer metadata, so
 // this reads it back with parquet-go instead of trusting the constructor. The
 // default must stay UNCOMPRESSED — switching it would change the bytes of every
@@ -77,9 +77,9 @@ func TestParquetWriterAppliesTheRequestedCodec(t *testing.T) {
 		codec string
 		want  format.CompressionCodec
 	}{
-		{"none is the default and means uncompressed", config.ParquetCompressionNone, format.Uncompressed},
-		{"snappy", config.ParquetCompressionSnappy, format.Snappy},
-		{"zstd", config.ParquetCompressionZstd, format.Zstd},
+		{"none is the default and means uncompressed", config.CompressionNone, format.Uncompressed},
+		{"snappy", config.CompressionSnappy, format.Snappy},
+		{"zstd", config.CompressionZstd, format.Zstd},
 		{"empty behaves like none", "", format.Uncompressed},
 	}
 	for _, c := range cases {

@@ -37,12 +37,11 @@ var (
 		"timestamp_fmt", "date_fmt", "no_col_names",
 	}
 	sqlLayoutKeys = []string{"statement_size", "extended_insert"}
-	// parquetLayoutKeys mirrors the parquet-only scope entry: the codec name is
-	// the only layout question the Parquet writer answers.
-	parquetLayoutKeys = []string{"parquet_compression"}
-	commonKeys        = []string{
+	commonKeys    = []string{
 		"host", "port", "user", "database",
-		"output", "format", "query", "no_overwrite",
+		// --compress is one option for every format: a file-level frame for
+		// DEL/SQL, a page codec for Parquet, so the record always carries it.
+		"output", "format", "compress", "query", "no_overwrite",
 		"threads", "shard_key", "shard_buffer_mb", "shard_rows", "max_shard_ranges", "batch_size", "pipeline_buffer", "snapshot_consistency",
 		"default_charset",
 		"log_level", "progress_interval",
@@ -79,13 +78,6 @@ func TestExportConfigRecordIsFilteredByFormat(t *testing.T) {
 				t.Errorf("--format %s record carries SQL field %q: present=%v", format, field, present)
 			}
 		}
-		for _, field := range parquetLayoutKeys {
-			_, present := keys[field]
-			if want := format == config.FormatParquet; present != want {
-				t.Errorf("--format %s record carries Parquet field %q: present=%v", format, field, present)
-			}
-		}
-
 		// Binary encoding is a layout question the parquet writer cannot answer,
 		// so the record drops it there as well.
 		_, hex := keys["hex_blob"]

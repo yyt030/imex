@@ -35,19 +35,13 @@ func SQLDialects() []string {
 	}
 }
 
-// ParquetCompressions returns the --parquet-compression values, in order.
-func ParquetCompressions() []string {
-	return []string{
-		ParquetCompressionNone,
-		ParquetCompressionSnappy,
-		ParquetCompressionZstd,
-	}
-}
-
 // Compressions returns the --compress values, in order. none is first because
-// it is the default and keeps existing dumps byte-for-byte unchanged.
+// it is the default and keeps existing dumps byte-for-byte unchanged. The one
+// option is interpreted per --format: a file-level frame for DEL/SQL, a page
+// codec for Parquet. The value list is therefore the union of what either layer
+// can do, and every format understands every value.
 func Compressions() []string {
-	return []string{CompressionNone, CompressionZstd}
+	return []string{CompressionNone, CompressionSnappy, CompressionZstd}
 }
 
 // LogLevels returns the --log-level values, in order.

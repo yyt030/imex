@@ -44,12 +44,12 @@ func TestResolveCompressIgnoresEnvironment(t *testing.T) {
 }
 
 func TestValidateCompressionValue(t *testing.T) {
-	for _, v := range []string{"", "none", "zstd"} {
+	for _, v := range []string{"", "none", "snappy", "zstd"} {
 		if err := validateCompression(v); err != nil {
 			t.Errorf("validateCompression(%q) unexpected error: %v", v, err)
 		}
 	}
-	for _, v := range []string{"gzip", "snappy", "ZSTD", "bogus"} {
+	for _, v := range []string{"gzip", "ZSTD", "SNAPPY", "bogus"} {
 		if err := validateCompression(v); err == nil || !common.IsUsageError(err) {
 			t.Errorf("validateCompression(%q) = %v, want usage error", v, err)
 		}
@@ -70,15 +70,21 @@ func TestCompressionCLIContract(t *testing.T) {
 		contains string
 	}{
 		{"export zstd on del", "export", "del", []string{"--compress", "zstd"}, false, ""},
+		{"export snappy on del", "export", "del", []string{"--compress", "snappy"}, false, ""},
 		{"export zstd on sql", "export", "sql", []string{"--compress", "zstd"}, false, ""},
 		{"export none on del", "export", "del", []string{"--compress", "none"}, false, ""},
 		{"export bad value", "export", "del", []string{"--compress", "gzip"}, true, "--compress"},
-		{"export zstd with parquet", "export", "parquet", []string{"--compress", "zstd", "--parquet-compression", "zstd"}, true, "--compress"},
+		// One --compress option now serves every format: on parquet it is the page
+		// codec, so all three values are accepted on export.
+		{"export zstd on parquet", "export", "parquet", []string{"--compress", "zstd"}, false, ""},
+		{"export snappy on parquet", "export", "parquet", []string{"--compress", "snappy"}, false, ""},
 		{"import zstd on del", "import", "del", []string{"--compress", "zstd"}, false, ""},
+		{"import snappy on del", "import", "del", []string{"--compress", "snappy"}, false, ""},
 		{"import bad value", "import", "del", []string{"--compress", "bogus"}, true, "--compress"},
-		{"import zstd with parquet", "import", "parquet", []string{"--compress", "zstd"}, true, "--compress"},
-		// Auto (no --compress) with parquet must stay legal: the suffix hint is
-		// resolved at read time, not by the flag-scope validator.
+		// Parquet import accepts --compress but ignores it at the file boundary:
+		// the page codec is read from the footer. Explicit and auto both stay legal.
+		{"import zstd with parquet", "import", "parquet", []string{"--compress", "zstd"}, false, ""},
+		{"import snappy with parquet", "import", "parquet", []string{"--compress", "snappy"}, false, ""},
 		{"import parquet without compress", "import", "parquet", nil, false, ""},
 	}
 	for _, tc := range cases {
@@ -106,7 +112,7 @@ func TestCompressionCLIContract(t *testing.T) {
 
 func TestCompressionsEnum(t *testing.T) {
 	got := strings.Join(config.Compressions(), ",")
-	if got != "none,zstd" {
-		t.Errorf("Compressions() = %q, want \"none,zstd\"", got)
+	if got != "none,snappy,zstd" {
+		t.Errorf("Compressions() = %q, want \"none,snappy,zstd\"", got)
 	}
 }

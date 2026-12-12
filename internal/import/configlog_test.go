@@ -38,7 +38,9 @@ var (
 	}
 	alwaysKeys = []string{
 		"host", "port", "user", "database",
-		"input", "bytes", "format", "table", "columns", "mode",
+		// --compress is one option for every format. For DEL/SQL it is the file
+		// decoder; for Parquet it is accepted but noted as footer-decoded.
+		"input", "bytes", "format", "compress", "table", "columns", "mode",
 		"skip_count", "row_count", "commit_count",
 		"threads", "batch_size", "pipeline_buffer", "statement_size",
 		"default_charset",
@@ -66,6 +68,28 @@ func TestImportConfigRecordIsFilteredByFormat(t *testing.T) {
 			if want := format == config.FormatDel; present != want {
 				t.Errorf("--format %s record carries DEL field %q: present=%v", format, field, present)
 			}
+		}
+	}
+}
+
+// TestCompressLogValue pins how the single --compress option is reported. On a
+// DEL/SQL import an explicit codec prints verbatim and an empty value prints
+// "auto"; on a Parquet import the value is accepted at the CLI but ignored at the
+// file boundary, so the record says the codec comes from the footer.
+func TestCompressLogValue(t *testing.T) {
+	cases := []struct {
+		value, format, want string
+	}{
+		{"", config.FormatDel, "auto"},
+		{config.CompressionSnappy, config.FormatSQL, config.CompressionSnappy},
+		{config.CompressionZstd, config.FormatDel, config.CompressionZstd},
+		{"", config.FormatParquet, "auto (Parquet codec from footer)"},
+		{config.CompressionNone, config.FormatParquet, "auto (Parquet codec from footer)"},
+		{config.CompressionSnappy, config.FormatParquet, "snappy (ignored: Parquet codec from footer)"},
+	}
+	for _, tc := range cases {
+		if got := compressLogValue(tc.value, tc.format); got != tc.want {
+			t.Errorf("compressLogValue(%q,%q) = %q, want %q", tc.value, tc.format, got, tc.want)
 		}
 	}
 }

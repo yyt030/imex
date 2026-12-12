@@ -172,16 +172,6 @@ func applyHeader(mode string, noColNames *bool) error {
 	return nil
 }
 
-// validateParquetCompression checks the codec name before the writer sees it, so
-// a typo is a usage error (exit 2) rather than an error raised after the file has
-// been created.
-func validateParquetCompression(codec string) error {
-	if !config.ValidParquetCompression(codec) {
-		return common.Usagef("invalid --parquet-compression %q: must be one of %s", codec, enumNames(config.ParquetCompressions()))
-	}
-	return nil
-}
-
 // validateSQLDialect checks the --sql-dialect name before the writer sees it, so
 // a typo is a usage error (exit 2) rather than a file written in a grammar nobody
 // chose. The scope check (validateOptionScopes) already refuses the option with a
@@ -283,9 +273,11 @@ func validateFormat(format string) error {
 	return nil
 }
 
-// validateCompression checks --compress. An empty value is the
-// import side's "auto" signal (infer from a .zst suffix) and is accepted; export
-// always resolves to a concrete "none"/"zstd" before this runs.
+// validateCompression checks --compress. An empty value is the import side's
+// "auto" signal (infer from a .zst/.snz suffix) and is accepted; export always
+// resolves to a concrete none/snappy/zstd before this runs. The value list is
+// shared by both format layers: a file-level frame for DEL/SQL, a page codec for
+// Parquet.
 func validateCompression(v string) error {
 	if v == "" || config.ValidCompression(v) {
 		return nil
@@ -471,9 +463,6 @@ func validateExportConfig(cmd *cobra.Command, cfg *config.ExportConfig) error {
 		return err
 	}
 	if err := validateCompression(cfg.Compress); err != nil {
-		return err
-	}
-	if err := validateParquetCompression(cfg.ParquetCompression); err != nil {
 		return err
 	}
 	if err := validateSQLDialect(cfg.SQLDialect); err != nil {

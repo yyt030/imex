@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"strings"
-
 	"github.com/spf13/cobra"
 
 	"github.com/imex/internal/config"
@@ -48,7 +46,7 @@ func registerExportFlags(cmd *cobra.Command) {
 	f.StringVarP(&exportCfg.Format, "format", "f", "del",
 		"Output file format ("+enumNames(config.Formats())+")")
 	f.StringVar(&exportCompress, "compress", "",
-		"Compress DEL/SQL output ("+enumNames(config.Compressions())+", default none; not with parquet)")
+		"Compression ("+enumNames(config.Compressions())+", default none): a file-level frame for DEL/SQL, a page codec for Parquet")
 	f.StringVarP(&exportCfg.Query, "query", "q", "", "SQL SELECT statement, or @file to read it from a file")
 
 	// DEL format modifiers
@@ -68,10 +66,6 @@ func registerExportFlags(cmd *cobra.Command) {
 	f.BoolVar(&exportCfg.ExtendedInsert, "extended-insert", false, "Merge rows into multi-row INSERTs")
 	f.StringVar(&exportCfg.SQLDialect, "sql-dialect", string(config.SQLDialectAuto),
 		"SQL dump grammar ("+enumNames(config.SQLDialects())+")")
-
-	// Parquet format modifiers
-	f.StringVar(&exportCfg.ParquetCompression, "parquet-compression", config.ParquetCompressionNone,
-		"Compression: "+strings.Join(config.ParquetCompressions(), ", "))
 
 	// Binary column encoding: one three-way choice replaces the old mutually
 	// exclusive --hex-blob / --no-hex-blob boolean pair. The value list comes

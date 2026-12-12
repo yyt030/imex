@@ -149,56 +149,63 @@ const (
 // per-statement materialisation spike.
 const DefaultStatementSize = 8 << 20
 
-// Parquet page-compression codecs accepted by --parquet-compression. The default
-// is "none": the option only describes how the Parquet pages are compressed, and
-// leaving it alone keeps the product bytes of a Parquet export unchanged.
+// Compression codecs accepted by the single --compress option. One value list
+// serves both layers, and --format decides where it is applied:
+//
+//   - DEL/SQL: a file-level frame wraps the whole byte stream at the file
+//     boundary, so parallel and single-threaded exports stay byte-identical;
+//   - Parquet: the value names the in-container page codec written to the
+//     footer, which the reader decodes on its own.
+//
+// "none" is the default and keeps every existing dump byte-for-byte. Both zstd
+// and snappy are offered: zstd for its ratio (4.13x on a 254 MB DEL file),
+// snappy for its speed, and users may prefer either at either layer.
 const (
-	ParquetCompressionNone   = "none"
-	ParquetCompressionSnappy = "snappy"
-	ParquetCompressionZstd   = "zstd"
+	CompressionNone   = "none"
+	CompressionSnappy = "snappy"
+	CompressionZstd   = "zstd"
 )
 
-// ValidParquetCompression reports whether the codec name is one the Parquet
-// writer can apply. cmd/validate.go turns a false into a usage error, and the
-// writer turns it into an error instead of silently writing an uncompressed file
-// under a name that promised otherwise.
-func ValidParquetCompression(s string) bool {
+// ValidCompression reports whether s is a --compress value. An empty string is
+// accepted here as the import side's auto/suffix signal; the writer layers
+// resolve it to "none" before reaching this check.
+func ValidCompression(s string) bool {
 	switch s {
-	case ParquetCompressionNone, ParquetCompressionSnappy, ParquetCompressionZstd:
+	case CompressionNone, CompressionSnappy, CompressionZstd:
 		return true
 	}
 	return false
 }
 
-// File-level compression for the row-oriented DEL/SQL formats, selected by
-// --compress. This is deliberately separate from --parquet-compression: the
-// latter is a page codec inside the Parquet container, while this wraps the
-// whole DEL/SQL byte stream in one compression frame at the file boundary so
-// that parallel and single-threaded exports stay byte-identical.
-//
-// Only zstd is offered: on a 254 MB DEL file it measured both the best ratio
-// (4.13x) and the fastest encode (0.60s) of every codec benchmarked, so a second
-// algorithm would widen the CLI surface without buying the user a choice worth
-// making. "none" is the default and keeps every existing dump byte-for-byte.
-const (
-	CompressionNone = "none"
-	CompressionZstd = "zstd"
-)
-
-// ValidCompression reports whether s is a --compress value.
-func ValidCompression(s string) bool {
-	return s == CompressionNone || s == CompressionZstd
-}
-
-// CompressFile reports whether a --compress value asks for a file-level codec.
-// An empty value (a caller building a config by hand) behaves as "none".
+// CompressFile reports whether a --compress value asks for a file-level codec
+// on a DEL/SQL stream. An empty value (a caller building a config by hand)
+// behaves as "none". Parquet never reaches this helper: its codec lives inside
+// the container, so a file-level frame would append bytes after the footer and
+// break Stat/Seek.
 func CompressFile(s string) bool {
-	return s == CompressionZstd
+	return s == CompressionZstd || s == CompressionSnappy
 }
 
-// CompressionExt is the conventional file suffix for a compressed dump; the
-// import side falls back to it when --compress is not given explicitly.
-const CompressionExt = ".zst"
+// CompressionExt maps a --compress codec to the conventional suffix for a
+// compressed dump; the import side falls back to these when --compress is not
+// given explicitly. An unrecognised codec has no suffix.
+func CompressionExt(codec string) string {
+	switch codec {
+	case CompressionZstd:
+		return ".zst"
+	case CompressionSnappy:
+		return ".snz"
+	}
+	return ""
+}
+
+// CompressedExts are the suffixes the import auto path recognises, paired with
+// the codec each implies. Kept as one list so the suffix rule and the error text
+// cannot drift apart.
+var CompressedExts = []struct{ Ext, Codec string }{
+	{".zst", CompressionZstd},
+	{".snz", CompressionSnappy},
+}
 
 // DefaultCharset is used for both the connection and the text file formats when
 // --default-charset is not given.
@@ -297,9 +304,10 @@ type ExportConfig struct {
 
 	Output string
 	Format string // "del", "sql" or "parquet"
-	// Compress is --compress for DEL/SQL output: "none" (default) or "zstd".
-	// It wraps the final output file in one compression frame; Parquet has its
-	// own page codec (ParquetCompression) and refuses this flag.
+	// Compress is the single --compress option: "none" (default), "snappy" or
+	// "zstd". Its meaning follows Format — for DEL/SQL it wraps the final output
+	// file in one compression frame; for Parquet it names the page codec written
+	// into the footer. Both layers share this one field.
 	Compress string
 	Query    string
 	// QueryFile is the path named by a "-q @file" value whose contents become
@@ -332,11 +340,6 @@ type ExportConfig struct {
 	// skips a CREATE TABLE line a foreign dump carries, but it no longer replays
 	// DDL: imex moves rows into an existing table, and creating the schema is the
 	// job of the engine's own dump tool or your migrations.
-
-	// ParquetCompression is the page-compression codec for --format parquet
-	// (none, snappy or zstd). Only the Parquet writer reads it; the DEL and SQL
-	// writers ignore the value, and cmd/validate.go rejects it for them.
-	ParquetCompression string
 
 	// BlobEncoding is --blob-encoding, the single three-way choice (auto/hex/raw)
 	// for binary columns in DEL/SQL. It replaced the mutually exclusive
@@ -378,9 +381,10 @@ type ImportConfig struct {
 
 	Input  string
 	Format string // "del", "sql" or "parquet"
-	// Compress is --compress for DEL/SQL input: "none", "zstd", or "" (auto —
-	// infer from a .zst suffix). Explicit values win over the suffix. Parquet
-	// refuses this flag (its compression lives inside the container).
+	// Compress is the single --compress option: "none", "snappy", "zstd", or ""
+	// (auto — infer from a .zst/.snz suffix). Explicit values win over the
+	// suffix. For Parquet the value is accepted but ignored at the file boundary:
+	// the page codec is recorded in the footer and decoded by the reader itself.
 	Compress string
 	Mode     ImportMode
 	Table    string
@@ -452,20 +456,19 @@ func (c *Config) EffectiveProgressInterval() time.Duration {
 // NewExportConfig returns an ExportConfig with default values.
 func NewExportConfig() *ExportConfig {
 	return &ExportConfig{
-		Config:             defaultConfig(),
-		Format:             "del",
-		Compress:           CompressionNone,
-		DelModifier:        defaultDelModifier(),
-		StatementSize:      DefaultStatementSize,
-		ParquetCompression: ParquetCompressionNone,
-		SQLDialect:         string(SQLDialectAuto),
-		BlobEncoding:       string(BlobEncodingAuto),
-		Threads:            1,
-		BatchSize:          DefaultBatchSize,
-		PipelineBuffer:     DefaultPipelineBuffer,
-		ShardBufferMB:      DefaultShardBufferMB,
-		ShardRows:          DefaultShardRows,
-		MaxShardRanges:     DefaultMaxShardRanges,
+		Config:         defaultConfig(),
+		Format:         "del",
+		Compress:       CompressionNone,
+		DelModifier:    defaultDelModifier(),
+		StatementSize:  DefaultStatementSize,
+		SQLDialect:     string(SQLDialectAuto),
+		BlobEncoding:   string(BlobEncodingAuto),
+		Threads:        1,
+		BatchSize:      DefaultBatchSize,
+		PipelineBuffer: DefaultPipelineBuffer,
+		ShardBufferMB:  DefaultShardBufferMB,
+		ShardRows:      DefaultShardRows,
+		MaxShardRanges: DefaultMaxShardRanges,
 	}
 }
 

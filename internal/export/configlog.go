@@ -117,9 +117,9 @@ func exportConfigFields(cfg *config.ExportConfig) []interface{} {
 		// Input and output
 		{"output", "output", cfg.Output},
 		{"format", "format", cfg.Format},
-		// File-level compression on the DEL/SQL stream. none means the dump is
-		// written verbatim; the scope registry hides this field for parquet,
-		// whose codec is reported by parquet_compression below instead.
+		// The single --compress value: a file-level frame for DEL/SQL (none means
+		// written verbatim), a page codec for Parquet. Shared by every format, so
+		// it is reported unconditionally.
 		{"compress", "compress", cfg.Compress},
 		// -q may span lines. Fold layout whitespace so the one-per-run config
 		// record stays on one readable line; the statement the exporter sends is
@@ -153,10 +153,6 @@ func exportConfigFields(cfg *config.ExportConfig) []interface{} {
 		// is not this command's business (`imex show tab` produces it).
 		{"statement-size", "statement_size", cfg.StatementSize},
 		{"extended-insert", "extended_insert", cfg.ExtendedInsert},
-
-		// Parquet layout: the codec name is what the footer records, so the record
-		// reports it verbatim (none means the pages are written uncompressed).
-		{"parquet-compression", "parquet_compression", cfg.ParquetCompression},
 
 		// DEL layout
 		{"char-del", "char_del", cfg.DelModifier.CharDel},

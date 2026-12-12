@@ -21,8 +21,16 @@ func logImportConfig(cfg *config.ImportConfig) {
 
 // compressLogValue renders the import --compress field. An empty cfg.Compress
 // is the auto/suffix signal; print it as "auto" so the record says what the run
-// does rather than showing a blank value.
-func compressLogValue(v string) string {
+// does rather than showing a blank value. For Parquet the value is accepted but
+// ignored at the file boundary (the page codec lives in the footer), so the
+// record says so instead of implying a decoder was applied.
+func compressLogValue(v, format string) string {
+	if format == config.FormatParquet {
+		if v == "" || v == config.CompressionNone {
+			return "auto (Parquet codec from footer)"
+		}
+		return v + " (ignored: Parquet codec from footer)"
+	}
 	if v == "" {
 		return "auto"
 	}
@@ -50,10 +58,10 @@ func importConfigFields(cfg *config.ImportConfig) []interface{} {
 		{"input", "input", cfg.Input},
 		{"input", "bytes", common.FileSize(cfg.Input)},
 		{"format", "format", cfg.Format},
-		// File-level decompression. "auto" means no --compress was given and the
-		// reader infers from a .zst suffix; the scope registry hides this field
-		// for parquet, which never decompresses at the file boundary.
-		{"compress", "compress", compressLogValue(cfg.Compress)},
+		// File-level decompression for DEL/SQL. "auto" means no --compress was
+		// given and the reader infers from a .zst/.snz suffix. Parquet is accepted
+		// but ignored here; its page codec is decoded from the footer.
+		{"compress", "compress", compressLogValue(cfg.Compress, cfg.Format)},
 		{"table", "table", cfg.Table},
 		{"columns", "columns", cfg.Columns},
 		{"mode", "mode", cfg.Mode},
