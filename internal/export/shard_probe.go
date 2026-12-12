@@ -198,7 +198,16 @@ func explainRowCount(db *sql.DB, be backend.Backend, query string) (int64, bool)
 	if be != nil && be.Engine() == backend.EnginePG {
 		return explainRowCountJSON(db, query)
 	}
-	return explainRowCountColumns(db, query)
+	// EngineMySQL covers MySQL, MariaDB and OceanBase (all speak the MySQL wire
+	// protocol). The tabular EXPLAIN reader is the stable, verified path for
+	// MySQL/MariaDB, so try it first — those engines never pay for the fallback.
+	// OceanBase answers tabular EXPLAIN with one opaque text column ("Query
+	// Plan") that the column reader cannot use; only then fall back to
+	// FORMAT=JSON and read the structured estimate out of the plan document.
+	if n, ok := explainRowCountColumns(db, query); ok {
+		return n, true
+	}
+	return explainRowCountMySQLJSON(db, query)
 }
 
 // explainRowCountColumns reads MySQL's tabular EXPLAIN. For a single-table
@@ -350,6 +359,73 @@ func explainRowCountJSON(db *sql.DB, query string) (int64, bool) {
 	}
 	n := plans[0].Plan.PlanRows
 	return n, n > 0
+}
+
+// explainRowCountMySQLJSON is the fallback used when a MySQL-wire engine's
+// tabular EXPLAIN yields no usable estimate — OceanBase MySQL mode is the
+// reason it exists: its tabular EXPLAIN returns a single opaque `Query Plan`
+// text column, so no `rows`/`EST. ROWS` column can be matched. FORMAT=JSON
+// returns the same plan as a structured document; for OceanBase (measured on
+// CE 4.4.2.1 via go-sql-driver) the wire shape is still one `Query Plan` column,
+// but the JSON is emitted as one line per result row, with the root operator's
+// estimate under the "EST.ROWS" key (already an output-row count).
+//
+// This path is deliberately narrow: it only answers the tabular reader's
+// failure, parses one known key, and degrades to (0,false) on any ambiguity. A
+// stock MySQL/MariaDB never reaches it because the tabular path succeeds first,
+// so their EXPLAIN (FORMAT=JSON) schema — which uses a different key set — is
+// neither consulted nor broken.
+func explainRowCountMySQLJSON(db *sql.DB, query string) (int64, bool) {
+	sqlText := "EXPLAIN FORMAT=JSON " + query
+	common.LogInteractionSQL(sqlText)
+	rows, err := db.Query(common.TagSQL(sqlText))
+	if err != nil {
+		common.Logger.Debug("explain format=json failed for shard estimate", "error", err.Error())
+		return 0, false
+	}
+	defer rows.Close()
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return 0, false
+	}
+
+	// OceanBase streams the JSON document as one text cell per row. Join every
+	// cell across every row so the parser sees one complete JSON document,
+	// regardless of whether the engine returned one row or many.
+	var buf strings.Builder
+	for rows.Next() {
+		cells := make([]interface{}, len(cols))
+		dest := make([]interface{}, len(cols))
+		for i := range cells {
+			dest[i] = &cells[i]
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return 0, false
+		}
+		for _, c := range cells {
+			switch v := c.(type) {
+			case []byte:
+				buf.Write(v)
+				buf.WriteByte('\n')
+			case string:
+				buf.WriteString(v)
+				buf.WriteByte('\n')
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, false
+	}
+
+	var plan struct {
+		EstRows int64 `json:"EST.ROWS"`
+	}
+	if err := json.Unmarshal([]byte(buf.String()), &plan); err != nil {
+		common.Logger.Debug("explain format=json plan unparseable for shard estimate", "error", err.Error())
+		return 0, false
+	}
+	return plan.EstRows, plan.EstRows > 0
 }
 
 // explainRowsValue converts the driver's representation of an EXPLAIN `rows`

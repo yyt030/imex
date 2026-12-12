@@ -22,6 +22,7 @@ type probeFake struct {
 	explainFiltered float64  // EXPLAIN `filtered` percentage; 0 means column absent
 	explainCols     []string // when set, override EXPLAIN column labels (e.g. OceanBase EST. ROWS)
 	explainErr      error
+	explainJSON     []string // when set, FORMAT=JSON EXPLAIN returns these lines in one "Query Plan" column (OceanBase wire shape)
 	probeVals       []interface{}
 	probeTuples     [][]interface{} // when set, each probe returns a full key tuple
 	queries         []string
@@ -85,6 +86,16 @@ func (s *probeStmt) Query([]driver.Value) (driver.Rows, error) {
 		if s.f.explainErr != nil {
 			return nil, s.f.explainErr
 		}
+		// FORMAT=JSON: OceanBase returns one "Query Plan" column whose JSON
+		// document is streamed one line per row. Return each configured line as
+		// its own row so the fallback reader must join them before parsing.
+		if strings.Contains(trimmed, "FORMAT=JSON") && len(s.f.explainJSON) > 0 {
+			rows := &probeRowsMulti{cols: []string{"Query Plan"}}
+			for _, line := range s.f.explainJSON {
+				rows.lines = append(rows.lines, []driver.Value{[]byte(line)})
+			}
+			return rows, nil
+		}
 		if len(s.f.explainCols) > 0 {
 			cols := s.f.explainCols
 			row := make([]driver.Value, len(cols))
@@ -138,6 +149,25 @@ func (r *probeRows) Next(dest []driver.Value) error {
 	}
 	r.done = true
 	copy(dest, r.row)
+	return nil
+}
+
+// probeRowsMulti yields one row per entry in lines; used to emulate OceanBase
+// streaming a FORMAT=JSON document one line at a time through one text column.
+type probeRowsMulti struct {
+	cols  []string
+	lines [][]driver.Value
+	idx   int
+}
+
+func (r *probeRowsMulti) Columns() []string { return r.cols }
+func (r *probeRowsMulti) Close() error      { return nil }
+func (r *probeRowsMulti) Next(dest []driver.Value) error {
+	if r.idx >= len(r.lines) {
+		return io.EOF
+	}
+	copy(dest, r.lines[r.idx])
+	r.idx++
 	return nil
 }
 
@@ -702,6 +732,120 @@ func TestPlanProbeRangesOceanBaseESTRows(t *testing.T) {
 	}
 	if !probeSeen {
 		t.Errorf("keyset probe did not run; queries: %v", f.queries)
+	}
+}
+
+func TestExplainRowCountFallbackToJSON(t *testing.T) {
+	// OceanBase tabular EXPLAIN returns one opaque `Query Plan` column that the
+	// column reader cannot use; the FORMAT=JSON fallback must then join the
+	// streamed document lines and read the root EST.ROWS.
+	t.Run("tabular unreadable, JSON has EST.ROWS", func(t *testing.T) {
+		f := &probeFake{
+			explainCols: []string{"Query Plan"}, // single opaque column -> no rows/estrows match
+			explainJSON: []string{
+				`{`,
+				`  "ID":0,`,
+				`  "OPERATOR":"TABLE RANGE SCAN",`,
+				`  "EST.ROWS":500000,`,
+				`  "EST.TIME(us)":13`,
+				`}`,
+			},
+		}
+		db := newProbeDB(t, f)
+		got, ok := explainRowCount(db, backend.Must(backend.EngineMySQL), "SELECT * FROM t WHERE x>1")
+		if !ok {
+			t.Fatal("explainRowCount returned false; expected JSON fallback to succeed")
+		}
+		if got != 500000 {
+			t.Errorf("explainRowCount = %d, want 500000", got)
+		}
+		// Both a tabular EXPLAIN and a FORMAT=JSON EXPLAIN must have been issued.
+		var sawTabular, sawJSON bool
+		for _, q := range f.queries {
+			u := strings.ToUpper(q)
+			if strings.Contains(u, "FORMAT=JSON") {
+				sawJSON = true
+			} else if strings.Contains(u, "EXPLAIN") {
+				sawTabular = true
+			}
+		}
+		if !sawTabular || !sawJSON {
+			t.Errorf("expected tabular then JSON attempt; tabular=%v json=%v queries=%v", sawTabular, sawJSON, f.queries)
+		}
+	})
+
+	t.Run("JSON without EST.ROWS degrades", func(t *testing.T) {
+		f := &probeFake{
+			explainCols: []string{"Query Plan"},
+			explainJSON: []string{
+				`{`,
+				`  "ID":0,`,
+				`  "OPERATOR":"TABLE SCAN"`,
+				`}`,
+			},
+		}
+		db := newProbeDB(t, f)
+		got, ok := explainRowCount(db, backend.Must(backend.EngineMySQL), "SELECT * FROM t")
+		if ok || got != 0 {
+			t.Errorf("explainRowCount = (%d,%v), want (0,false) when JSON has no EST.ROWS", got, ok)
+		}
+	})
+
+	t.Run("malformed JSON degrades", func(t *testing.T) {
+		f := &probeFake{
+			explainCols: []string{"Query Plan"},
+			explainJSON: []string{`{`, `"EST.ROWS":`, `not-json`},
+		}
+		db := newProbeDB(t, f)
+		if got, ok := explainRowCount(db, backend.Must(backend.EngineMySQL), "SELECT * FROM t"); ok || got != 0 {
+			t.Errorf("explainRowCount = (%d,%v), want (0,false) on malformed JSON", got, ok)
+		}
+	})
+
+	t.Run("EST.ROWS zero degrades", func(t *testing.T) {
+		f := &probeFake{
+			explainCols: []string{"Query Plan"},
+			explainJSON: []string{`{`, `"EST.ROWS":0`, `}`},
+		}
+		db := newProbeDB(t, f)
+		if got, ok := explainRowCount(db, backend.Must(backend.EngineMySQL), "SELECT * FROM t"); ok || got != 0 {
+			t.Errorf("explainRowCount = (%d,%v), want (0,false) when EST.ROWS is 0", got, ok)
+		}
+	})
+}
+
+func TestExplainRowCountPrefersTabularOnMySQL(t *testing.T) {
+	// A stock MySQL/MariaDB must stay on the tabular path: no FORMAT=JSON
+	// statement is ever issued, so their different JSON schema is untouched.
+	f := &probeFake{explainRows: 900, explainJSON: []string{`{"EST.ROWS":1}`}}
+	db := newProbeDB(t, f)
+	got, ok := explainRowCount(db, backend.Must(backend.EngineMySQL), "SELECT * FROM t")
+	if !ok || got != 900 {
+		t.Fatalf("explainRowCount = (%d,%v), want (900,true) from tabular path", got, ok)
+	}
+	for _, q := range f.queries {
+		if strings.Contains(strings.ToUpper(q), "FORMAT=JSON") {
+			t.Errorf("FORMAT=JSON issued for a readable tabular EXPLAIN: %v", f.queries)
+		}
+	}
+}
+
+func TestPlanProbeRangesOceanBaseJSONFallback(t *testing.T) {
+	// End-to-end: OceanBase's unreadable tabular EXPLAIN + FORMAT=JSON plan must
+	// drive the keyset probe into shards instead of degrading to single-threaded.
+	f := &probeFake{
+		explainCols: []string{"Query Plan"},
+		explainJSON: []string{`{`, `"EST.ROWS":1000`, `}`},
+		probeVals:   []interface{}{int64(250), int64(500), int64(750)},
+	}
+	db := newProbeDB(t, f)
+	be := backend.Must(backend.EngineMySQL)
+	info := keyInfo("bigint", true, int64(1), int64(1000))
+	target := shardTarget{schema: "", table: "t", be: be}
+
+	ranges := planShardRangesWithQuery(db, be, target, info, "SELECT * FROM t", NewSQLParser(), 250, maxShardRanges)
+	if len(ranges) != 4 {
+		t.Fatalf("got %d ranges, want 4 via JSON fallback", len(ranges))
 	}
 }
 
