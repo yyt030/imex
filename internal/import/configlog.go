@@ -19,6 +19,16 @@ func logImportConfig(cfg *config.ImportConfig) {
 	common.Logger.Info("import config", importConfigFields(cfg)...)
 }
 
+// compressLogValue renders the import --compress field. An empty cfg.Compress
+// is the auto/suffix signal; print it as "auto" so the record says what the run
+// does rather than showing a blank value.
+func compressLogValue(v string) string {
+	if v == "" {
+		return "auto"
+	}
+	return v
+}
+
 // importConfigFields resolves the record's key/value pairs, in reading order:
 // connection, input and target, the row-stream controls, parallelism and
 // hand-off, charset, the format's own layout, logging. Splitting it out of the
@@ -40,6 +50,10 @@ func importConfigFields(cfg *config.ImportConfig) []interface{} {
 		{"input", "input", cfg.Input},
 		{"input", "bytes", common.FileSize(cfg.Input)},
 		{"format", "format", cfg.Format},
+		// File-level decompression. "auto" means no --compress was given and the
+		// reader infers from a .zst suffix; the scope registry hides this field
+		// for parquet, which never decompresses at the file boundary.
+		{"compress", "compress", compressLogValue(cfg.Compress)},
 		{"table", "table", cfg.Table},
 		{"columns", "columns", cfg.Columns},
 		{"mode", "mode", cfg.Mode},

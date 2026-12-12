@@ -283,6 +283,16 @@ func validateFormat(format string) error {
 	return nil
 }
 
+// validateCompression checks --compress / IMEX_COMPRESS. An empty value is the
+// import side's "auto" signal (infer from a .zst suffix) and is accepted; export
+// always resolves to a concrete "none"/"zstd" before this runs.
+func validateCompression(v string) error {
+	if v == "" || config.ValidCompression(v) {
+		return nil
+	}
+	return common.Usagef("invalid --compress %q: must be one of %s", v, enumNames(config.Compressions()))
+}
+
 // validateMode checks that the import mode is valid.
 func validateMode(mode string, format string) error {
 	if !config.ValidImportMode(mode) {
@@ -460,6 +470,9 @@ func validateExportConfig(cmd *cobra.Command, cfg *config.ExportConfig) error {
 	if err := validateFormat(cfg.Format); err != nil {
 		return err
 	}
+	if err := validateCompression(cfg.Compress); err != nil {
+		return err
+	}
 	if err := validateParquetCompression(cfg.ParquetCompression); err != nil {
 		return err
 	}
@@ -536,6 +549,9 @@ func validateImportConfig(cmd *cobra.Command, cfg *config.ImportConfig) error {
 		return err
 	}
 	if err := validateFormat(cfg.Format); err != nil {
+		return err
+	}
+	if err := validateCompression(cfg.Compress); err != nil {
 		return err
 	}
 	if err := validateCharset(cfg.DefaultCharset, cfg.Format, backend.Must(e)); err != nil {

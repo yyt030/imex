@@ -183,13 +183,25 @@ func (imp *Importer) Import(ctx context.Context) error {
 	}
 	defer file.Close()
 
+	// File-level decompression for DEL/SQL. Explicit --compress wins; otherwise
+	// a .zst suffix is the hint. Parquet never decompresses here (see
+	// wantDecompress). The decoder is closed after ReadHeader's stage, but its
+	// lifetime must span the whole import, so it is deferred until the method
+	// returns — after the file close defer registered above.
+	decompress, err := wantDecompress(imp.cfg.Compress, imp.cfg.Format, imp.cfg.Input)
+	if err != nil {
+		return err
+	}
+	inputReader, closeDecompressor := newDecompressor(file, decompress)
+	defer closeDecompressor()
+
 	// Create appropriate reader based on format
 	var reader Reader
 	switch imp.cfg.Format {
 	case "del":
-		reader = NewDelReader(bufio.NewReader(file), &imp.cfg.DelModifier, !imp.cfg.DelModifier.NoColNames)
+		reader = NewDelReader(bufio.NewReader(inputReader), &imp.cfg.DelModifier, !imp.cfg.DelModifier.NoColNames)
 	case "sql":
-		reader = NewSQLReader(bufio.NewReader(file), imp.sqlDialect())
+		reader = NewSQLReader(bufio.NewReader(inputReader), imp.sqlDialect())
 	case "parquet":
 		parquetReader, err := NewParquetReader(file)
 		if err != nil {

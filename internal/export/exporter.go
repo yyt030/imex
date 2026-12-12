@@ -316,11 +316,19 @@ func (e *Exporter) exportSingle(ctx context.Context, startTime time.Time) (err e
 
 	defer outputFile.Close()
 
+	// File-level compression wraps the whole DEL/SQL byte stream in one frame.
+	// Every writer below (and the footer) goes through out; the closer flushes
+	// the codec epilogue and is deferred as a backstop for early returns, then
+	// called explicitly after the footer on the success path. With --compress
+	// none both are no-ops and bytes are unchanged.
+	out, closeCompressor := newCompressor(outputFile, e.config)
+	defer func() { _ = closeCompressor() }()
+
 	// Create appropriate writer based on format
 	var writer Writer
 	switch e.config.Format {
 	case "del":
-		delWriter := NewDelWriter(outputFile, &e.config.DelModifier, !e.config.DelModifier.NoColNames, e.backend().ColumnKinds(colTypes))
+		delWriter := NewDelWriter(out, &e.config.DelModifier, !e.config.DelModifier.NoColNames, e.backend().ColumnKinds(colTypes))
 		delWriter.SetBinaryFormat(binaryFlags, hex)
 		writer = delWriter
 	case "sql":
@@ -328,7 +336,7 @@ func (e *Exporter) exportSingle(ctx context.Context, startTime time.Time) (err e
 		if err != nil {
 			return errors.Wrap(err, "failed to extract table name")
 		}
-		sqlWriter := NewSQLWriter(outputFile, tableName, columns, e.config.StatementSize)
+		sqlWriter := NewSQLWriter(out, tableName, columns, e.config.StatementSize)
 		sqlHex := sqlBinaryHex(e.config, string(e.backend().Engine()), hex)
 		if sqlHex && !hex {
 			// The dialect, not the source engine, is what forced hex here; say so,
@@ -562,6 +570,11 @@ func (e *Exporter) exportSingle(ctx context.Context, startTime time.Time) (err e
 	finishStart := time.Now()
 	if err := writer.WriteFooter(); err != nil {
 		return errors.Wrap(err, "failed to write footer")
+	}
+	// Flush the compression frame epilogue BEFORE closing the file: the footer
+	// bytes went into the compressor and must be drained to the file first.
+	if err := closeCompressor(); err != nil {
+		return err
 	}
 	if cerr := outputFile.Close(); cerr != nil {
 		return errors.Wrap(cerr, "failed to close output file")
@@ -1112,12 +1125,18 @@ func (e *Exporter) writeShardStream(pipes []*shardPipe, columns []string) error 
 	}
 	defer outputFile.Close()
 
+	// The header, every shard block and the footer all go through ONE file-level
+	// compression frame, so a compressed parallel dump is byte-identical to a
+	// compressed single-threaded dump (same bytes into the same encoder).
+	out, closeCompressor := newCompressor(outputFile, e.config)
+	defer func() { _ = closeCompressor() }()
+
 	// Write header for DEL format or CREATE TABLE for SQL format
 	var sqlWriter *SQLWriter
 	switch e.config.Format {
 	case "del":
 		if !e.config.DelModifier.NoColNames {
-			writer := NewDelWriter(outputFile, &e.config.DelModifier, true, nil)
+			writer := NewDelWriter(out, &e.config.DelModifier, true, nil)
 			if err := writer.WriteHeader(columns); err != nil {
 				return errors.Wrap(err, "failed to write header")
 			}
@@ -1135,7 +1154,7 @@ func (e *Exporter) writeShardStream(pipes []*shardPipe, columns []string) error 
 		if err != nil {
 			return errors.Wrap(err, "failed to extract table name")
 		}
-		sqlWriter = NewSQLWriter(outputFile, tableName, columns, e.config.StatementSize)
+		sqlWriter = NewSQLWriter(out, tableName, columns, e.config.StatementSize)
 		if err := sqlWriter.WriteHeader(columns); err != nil {
 			return errors.Wrap(err, "failed to write header")
 		}
@@ -1149,7 +1168,7 @@ func (e *Exporter) writeShardStream(pipes []*shardPipe, columns []string) error 
 	// Append each shard, in shard order, as its blocks arrive.
 	for i, pipe := range pipes {
 		for block := range pipe.ch {
-			if _, err := outputFile.Write(block); err != nil {
+			if _, err := out.Write(block); err != nil {
 				return errors.Wrapf(err, "failed to write shard %d output", i)
 			}
 			// The block has reached the file, so nothing refers to it any more and
@@ -1165,6 +1184,11 @@ func (e *Exporter) writeShardStream(pipes []*shardPipe, columns []string) error 
 		}
 	}
 
+	// Flush the compression epilogue after the footer, before the deferred file
+	// Close. Idempotent with the deferred backstop above.
+	if err := closeCompressor(); err != nil {
+		return err
+	}
 	return nil
 }
 

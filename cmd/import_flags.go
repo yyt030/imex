@@ -12,6 +12,10 @@ import (
 // See exportDefaultCharset for rationale.
 var importDefaultCharset string
 
+// importCompress is the temp variable for --compress. "" means "auto": infer
+// from a .zst suffix; an explicit value wins over both the suffix and env.
+var importCompress string
+
 // registerImportFlags registers all flags for the import subcommand.
 // Descriptions and defaults follow docs/cli-oracle.txt apart from the
 // deltas registered in that file's header.
@@ -39,6 +43,8 @@ func registerImportFlags(cmd *cobra.Command) {
 	f.StringVarP(&importCfg.Input, "input", "i", "", "Input file path (required)")
 	f.StringVarP(&importCfg.Format, "format", "f", "del",
 		"Input file format ("+enumNames(config.Formats())+")")
+	f.StringVar(&importCompress, "compress", "",
+		"Decompress DEL/SQL input ("+enumNames(config.Compressions())+"; default auto from .zst suffix; also IMEX_COMPRESS; not with parquet)")
 	f.StringVarP((*string)(&importCfg.Mode), "mode", "M", "insert",
 		strings.Join(config.ImportModes(), ", ")+" (clears the table)")
 	f.StringVarP(&importCfg.Table, "table", "t", "", "Target table name")

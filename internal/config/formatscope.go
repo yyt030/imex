@@ -89,6 +89,13 @@ func parquetOnly(flag string) OptionScope {
 // binaryEncodingReason is the single --blob-encoding option's parquet refusal.
 const binaryEncodingReason = "binary columns are already stored as binary"
 
+// CompressParquetReason is the --compress option's parquet refusal. Parquet has
+// its own in-container page codec (--parquet-compression); a file-level frame
+// around a Parquet file would break Stat/Seek on the footer, so the two are kept
+// apart. Exported so the importer's auto (suffix) path can report the same text
+// the format-scope validator uses when --compress is explicit.
+const CompressParquetReason = "Parquet has its own page compression (--parquet-compression)"
+
 // ExportOptionScopes lists the export flags that are not format-independent.
 // The order is the order mismatches are reported in, and it is what the shipped
 // CLI has always produced: SQL layout first, then DEL modifiers, then the binary
@@ -100,6 +107,7 @@ func ExportOptionScopes() OptionScopes {
 		sqlOnly("extended-insert"),
 		sqlOnly("sql-dialect"),
 		parquetOnly("parquet-compression"),
+		notWith("compress", delAndSQL, FormatParquet, CompressParquetReason),
 		delOnly("char-del"),
 		delOnly("col-del"),
 		delOnly("row-del"),
@@ -117,6 +125,7 @@ func ExportOptionScopes() OptionScopes {
 // its own value-level check in validateMode.
 func ImportOptionScopes() OptionScopes {
 	return OptionScopes{
+		notWith("compress", []string{FormatDel, FormatSQL}, FormatParquet, CompressParquetReason),
 		delOnly("char-del"),
 		delOnly("col-del"),
 		delOnly("row-del"),

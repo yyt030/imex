@@ -117,6 +117,10 @@ func exportConfigFields(cfg *config.ExportConfig) []interface{} {
 		// Input and output
 		{"output", "output", cfg.Output},
 		{"format", "format", cfg.Format},
+		// File-level compression on the DEL/SQL stream. none means the dump is
+		// written verbatim; the scope registry hides this field for parquet,
+		// whose codec is reported by parquet_compression below instead.
+		{"compress", "compress", cfg.Compress},
 		// -q may span lines. Fold layout whitespace so the one-per-run config
 		// record stays on one readable line; the statement the exporter sends is
 		// the untouched cfg.Query, this is display only.

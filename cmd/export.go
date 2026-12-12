@@ -56,6 +56,8 @@ Examples:
 		if exportDefaultCharset != "" {
 			exportCfg.DefaultCharset = exportDefaultCharset
 		}
+		// Resolve --compress: explicit flag > IMEX_COMPRESS > "none".
+		exportCfg.Compress = resolveCompress(exportCompress, config.CompressionNone)
 
 		// Fill the connection fields the run left unset from the environment
 		// (IMEX_ENGINE, IMEX_HOST, IMEX_PORT, IMEX_USER, IMEX_PASSWORD, IMEX_DATABASE).

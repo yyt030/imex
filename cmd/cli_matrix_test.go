@@ -227,8 +227,12 @@ func validateOnly(t *testing.T, sub string, args []string) error {
 	*importCfg = *newImportConfigForTest()
 	// Both RunE bodies start by applying the --default-charset temp variable, so
 	// a harness that skips it would validate a charset the command never uses.
+	// The --compress temp variable is the same story: RunE resolves flag > env >
+	// default into cfg.Compress before validating, so the harness must too.
 	exportDefaultCharset = ""
 	importDefaultCharset = ""
+	exportCompress = ""
+	importCompress = ""
 	logFormat = "console"
 	resetChangedFlags(exportCmd, importCmd, rootCmd)
 
@@ -239,6 +243,7 @@ func validateOnly(t *testing.T, sub string, args []string) error {
 		if exportDefaultCharset != "" {
 			exportCfg.DefaultCharset = exportDefaultCharset
 		}
+		exportCfg.Compress = resolveCompress(exportCompress, config.CompressionNone)
 		return validateExportConfig(exportCmd, exportCfg)
 	}
 	if err := importCmd.Flags().Parse(args); err != nil {
@@ -247,6 +252,7 @@ func validateOnly(t *testing.T, sub string, args []string) error {
 	if importDefaultCharset != "" {
 		importCfg.DefaultCharset = importDefaultCharset
 	}
+	importCfg.Compress = resolveCompress(importCompress, "")
 	return validateImportConfig(importCmd, importCfg)
 }
 

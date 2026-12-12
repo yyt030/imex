@@ -14,6 +14,11 @@ import (
 // In RunE, if this is non-empty, we override the struct field.
 var exportDefaultCharset string
 
+// exportCompress is the temp variable for --compress. "" means the flag was not
+// given, so RunE may fall back to IMEX_COMPRESS and finally to "none"; this
+// mirrors exportDefaultCharset and keeps "explicit flag wins" true.
+var exportCompress string
+
 // registerExportFlags registers all flags for the export subcommand.
 // Descriptions and defaults follow docs/cli-oracle.txt apart from the
 // deltas registered in that file's header.
@@ -43,6 +48,8 @@ func registerExportFlags(cmd *cobra.Command) {
 	// Export-specific options
 	f.StringVarP(&exportCfg.Format, "format", "f", "del",
 		"Output file format ("+enumNames(config.Formats())+")")
+	f.StringVar(&exportCompress, "compress", "",
+		"Compress DEL/SQL output ("+enumNames(config.Compressions())+", default none; also IMEX_COMPRESS; not with parquet)")
 	f.StringVarP(&exportCfg.Query, "query", "q", "", "SQL SELECT statement, or @file to read it from a file")
 
 	// DEL format modifiers

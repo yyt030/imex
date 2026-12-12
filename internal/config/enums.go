@@ -44,6 +44,12 @@ func ParquetCompressions() []string {
 	}
 }
 
+// Compressions returns the --compress values, in order. none is first because
+// it is the default and keeps existing dumps byte-for-byte unchanged.
+func Compressions() []string {
+	return []string{CompressionNone, CompressionZstd}
+}
+
 // LogLevels returns the --log-level values, in order.
 func LogLevels() []string {
 	return []string{

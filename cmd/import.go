@@ -43,6 +43,8 @@ Examples:
 		if importDefaultCharset != "" {
 			importCfg.DefaultCharset = importDefaultCharset
 		}
+		// Resolve --compress: explicit flag > IMEX_COMPRESS > "" (auto/suffix).
+		importCfg.Compress = resolveCompress(importCompress, "")
 
 		// Fill the connection fields the run left unset from the environment
 		// (IMEX_ENGINE, IMEX_HOST, IMEX_PORT, IMEX_USER, IMEX_PASSWORD, IMEX_DATABASE),
