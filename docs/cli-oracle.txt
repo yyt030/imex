@@ -154,6 +154,14 @@
 # import still sixteen delta lines, root still two -- because the same line changed on both
 # sides. The internal handler was renamed javaHandler -> consoleHandler and the constant
 # LogFormatJava -> LogFormatConsole; neither name was exported beyond the package's own tests.
+# Pending note (2026-12-12, not yet re-baselined): --compress and
+# --parquet-compression were merged into a single --compress (none/snappy/zstd).
+# The bodies below are the pre-merge snapshot and still show the old
+# --parquet-compression line in `## export`; the current binary instead prints
+# "--compress string  Compression (none/snappy/zstd, default none): a file-level
+# frame for DEL/SQL, a page codec for Parquet" on both export and import, and
+# --parquet-compression is now an unknown flag. This note is intentionally left
+# pending: the help surface is re-baselined verbatim at release time.
 # Re-baselined note 12 (2026-10-28): export gained --parquet-compression
 # (none/snappy/zstd, default none), so the `## export` body was regenerated and
 # now has 88 lines; the diff against the working tree is empty again. The new
