@@ -1334,3 +1334,12 @@ done
 - **端到端真机**（MySQL 8.0 `imex-mysql-test`，4 行样本表 + 5000 行并行表）：DEL/SQL/Parquet × `none/snappy/zstd` 九种导出全成功——DEL/SQL `none` 为明文、snappy 魔数 `ff060000 sNaPpY`、zstd `28b52ffd`，parquet 三种均以 `PAR1` 开头（footer codec `UNCOMPRESSED/SNAPPY/ZSTD`）；snappy/zstd 文件解压后与 `none` **逐字节相同**；DEL/SQL/Parquet 三档导入均回 4 行，`.zst`/`.snz` 自动后缀推断与显式覆盖生效，parquet 带 `--compress snappy` 正常回 4 行且日志标注忽略；DEL 的 snappy/zstd 并行（4 worker）与单线程压缩产物 SHA256 全同。旧 flag `--parquet-compression` 已变为 unknown flag。
 - **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.69.0`）待 push 后回填、随下一轮带上；上版 v0.68.0 真值 `753abfe`（全 `753abfe4d38b4c316972ace3cff3405358ed5a53`）随本轮带上。第六十七节对 `--compress` 值域的描述是 v0.68.0 当时的记录，当前以本节为准。
 - **边界**：parquet 导入接受但忽略 `--compress` 是有意的对称设计（值域与导出一致），真实 codec 永远从 footer 自读、不施加文件级解压；用户先前的评估顾虑（多态开关、静默 no-op、帮助模糊）在本轮通过「按 format 显式分派 + configlog 标注 ignored」化解；zstd/snappy 都是整流单帧包全部分片，禁止按分片压缩否则破坏并行字节一致契约。
+
+## 六十九、245 轮发版快照（2026-12-12，「发版」→ Z 档 patch 进位 0.69.0 → 0.69.1 — 纯文档，回填 v0.69.0 收口真值）
+
+- **背景**：上一轮 v0.69.0 已完整发版（代码提交 `e85113f`＋release 提交 `a4bbe75`＋轻量 tag `v0.69.0`），本地/远端四值逐项相等；本轮工作区产品代码零改动、干净，用户仅给「发版」指令。完全对应历史先例第六十节（v0.61.1→v0.61.2，触发词同为「发版」）：按纪律无代码面变不另造功能版本，只兑现 v0.69.0 发版时按惯例留下的「收口真值随下一轮带上」动作。
+- **动作**：把 v0.69.0 的 `release:` 提交 `a4bbe75`（全 `a4bbe75ae834b53053151c50c8f2a4bf09b76581`）＋轻量 tag `v0.69.0` 回填 README 版本头（新增当前版本 v0.69.1 横幅、v0.69.0 降为上版并标注收口真值）、第六十八节状态行与 requirements 变更记录 245，标注本地/远端四值逐项相等。
+- **定级**：Z 档 patch `0.69.0 → 0.69.1`——纯文档，五面契约（产物字节、帮助面、退出码、`IMEX_*` 环境变量、服务端语句）全不变，二进制产物逐字节相同。
+- **验证**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿。
+- **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.69.1`）待 push 后回填、随下一轮带上；上版 v0.69.0 真值 `a4bbe75`（全 `a4bbe75ae834b53053151c50c8f2a4bf09b76581`）随本轮带上。
+- **边界**：本轮不动任何 Go 源码与产物，仅文档回填；第六十八节状态行的「待回填」是 v0.69.0 当时记录，当前以本节为准。
