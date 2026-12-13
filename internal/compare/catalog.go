@@ -43,6 +43,11 @@ func ReadTable(ctx context.Context, db *sql.DB, engine, schema, table string) (T
 		idxSQL = questionToDollar(idxSQL)
 	}
 
+	attrSQL, attrArgs, err := tableAttrQuery(e, schema, table)
+	if err != nil {
+		return t, err
+	}
+
 	cols, err := readColumns(ctx, db, colsSQL, colsArgs, scanCol)
 	if err != nil {
 		return t, errors.Wrap(err, "failed to read columns")
@@ -54,6 +59,19 @@ func ReadTable(ctx context.Context, db *sql.DB, engine, schema, table string) (T
 		return t, errors.Wrap(err, "failed to read indexes")
 	}
 	t.Idx = idx
+
+	// Table-level attributes come from a third catalogue statement. PG/Gauss
+	// need the same ? -> $n rewrite as the other two queries. A missing row is
+	// not an error (some engines hide the attribute from this catalog): the
+	// empty value lets the comparison grade it as a vocabulary gap.
+	if e == string(backend.EnginePG) || e == string(backend.EngineGauss) {
+		attrSQL = questionToDollar(attrSQL)
+	}
+	attr, err := readTableAttrs(ctx, db, attrSQL, attrArgs, scanTableAttrs)
+	if err != nil {
+		return t, errors.Wrap(err, "failed to read table attributes")
+	}
+	t.Charset, t.Collation, t.Comment = attr.Charset, attr.Collation, attr.Comment
 	// No database has a zero-column table. An empty column set therefore means
 	// the reference named no table (or the catalogue hides it from this user),
 	// which must be reported as an error, not silently compared as an empty
@@ -87,6 +105,35 @@ type row = []sql.NullString
 
 type colScanner func(row) (Column, error)
 type idxScanner func(row) (Index, error)
+
+// tableAttrs carries the three table-level attributes in the same normalised
+// vocabulary across engines: charset, collation and comment. Every engine's
+// query projects these three columns; an attribute the engine does not expose
+// is an empty string, which the comparison grades as a vocabulary gap.
+type tableAttrs struct {
+	Charset   string
+	Collation string
+	Comment   string
+}
+
+// scanTableAttrs reads the uniform (charset, collation, comment) projection.
+func scanTableAttrs(r row) tableAttrs {
+	return tableAttrs{Charset: text(r, 0), Collation: text(r, 1), Comment: text(r, 2)}
+}
+
+// readTableAttrs runs the table-attribute query, which returns at most one
+// row. An absent row is normal (the catalog hides the attribute) and yields a
+// zero value rather than an error.
+func readTableAttrs(ctx context.Context, db *sql.DB, q string, args []any, scan func(row) tableAttrs) (tableAttrs, error) {
+	rows, err := queryRows(ctx, db, q, args)
+	if err != nil {
+		return tableAttrs{}, err
+	}
+	if len(rows) == 0 {
+		return tableAttrs{}, nil
+	}
+	return scan(rows[0]), nil
+}
 
 func readColumns(ctx context.Context, db *sql.DB, q string, args []any, s colScanner) ([]Column, error) {
 	rows, err := queryRows(ctx, db, q, args)
@@ -379,6 +426,90 @@ func mssqlIndexQuery(schema, table string) (string, []any, idxScanner) {
 		" WHERE DB_NAME() = ? AND o.name = ?" +
 		" ORDER BY i.name, ic.key_ordinal"
 	return q, []any{schema, table}, indexGroupScanner(0, 1, 2, 3)
+}
+
+// --- table-level attributes -------------------------------------------------
+
+// The three table-level attributes are read in one statement per engine. Each
+// projects the same (charset, collation, comment) triple; where an engine has
+// no table-level notion of one attribute it projects an empty string. This
+// keeps the comparison vocabulary uniform while staying faithful to what the
+// catalog actually exposes.
+//
+// MySQL: TABLE_COLLATION is the table's charset+collation and TABLE_COMMENT
+//   its comment. MySQL has no separate table charset column, so the charset is
+//   derived from the leading component of the collation (utf8mb4 in
+//   utf8mb4_bin), which folds against PG's UTF8 via charsetAliases.
+// PG/Gauss: charset is the database encoding (a database-level property, as
+//   `list columns` reports); the comment comes from shobj_description (as
+//   `list tables` reports). PG has no table-level collation, so collation is
+//   empty. Scoped to current_schema.
+// DM: DBA_TAB_COMMENTS holds the table comment; charset/collation are not
+//   exposed at table level, so both are empty.
+// MSSQL: sys.extended_properties (MS_Description, class=1, minor_id=0) holds
+//   the table comment; charset/collation are database-level, so empty.
+
+func mysqlTableAttrQuery(schema, table string) (string, []any) {
+	// SUBSTRING_INDEX(collation, '_', 1) yields the charset: utf8mb4_bin ->
+	// utf8mb4, latin1_swedish_ci -> latin1. A NULL collation (no default) is
+	// coalesced to empty so both columns degrade to a Word, not a panic.
+	q := "SELECT COALESCE(SUBSTRING_INDEX(TABLE_COLLATION, '_', 1), ''), COALESCE(TABLE_COLLATION, '')," +
+		" COALESCE(TABLE_COMMENT, '')" +
+		" FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?"
+	return q, []any{schema, table}
+}
+
+func pgTableAttrQuery(_ string, table string) (string, []any) {
+	q := "SELECT (SELECT pg_catalog.pg_encoding_to_char(encoding)" +
+		" FROM pg_catalog.pg_database WHERE datname = current_database()), ''," +
+		" COALESCE(pg_catalog.shobj_description(c.oid, 'pg_class'), '')" +
+		" FROM pg_catalog.pg_class c" +
+		" JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace" +
+		" WHERE n.nspname = current_schema() AND c.relname = ? AND c.relkind IN ('r', 'p')"
+	return q, []any{table}
+}
+
+func dmTableAttrQuery(schema, table string) (string, []any) {
+	// Same scoping as dmColumnQuery: UPPER(OWNER) folds the caller's schema
+	// case against DM's upper-case owner. TABLE_TYPE narrows to base tables.
+	q := "SELECT '', '', COALESCE(COMMENTS, '')" +
+		" FROM SYS.DBA_TAB_COMMENTS WHERE UPPER(OWNER) = UPPER(?) AND TABLE_NAME = ? AND TABLE_TYPE = 'TABLE'"
+	return q, []any{schema, table}
+}
+
+func mssqlTableAttrQuery(schema, table string) (string, []any) {
+	// SQL Server stores a table's MS_Description as an extended property with
+	// class = 1 (object) and minor_id = 0 (the object itself, not a column).
+	// Scoping mirrors mssqlColumnQuery: the caller's "schema" arg is really the
+	// database name (t.name on sys.databases); do not filter sys.schemas by it.
+	q := "SELECT '', '', CAST(COALESCE(ep.value, '') AS NVARCHAR(4000))" +
+		" FROM sys.tables t" +
+		" JOIN sys.databases d ON d.name = DB_NAME()" +
+		" LEFT JOIN sys.extended_properties ep" +
+		"  ON ep.major_id = t.object_id AND ep.class = 1 AND ep.minor_id = 0 AND ep.name = 'MS_Description'" +
+		" WHERE d.name = ? AND t.name = ?"
+	return q, []any{schema, table}
+}
+
+// tableAttrQuery dispatches the table-attribute statement by engine. The
+// scanner is uniform (scanTableAttrs), so only the SQL and args vary.
+func tableAttrQuery(e, schema, table string) (string, []any, error) {
+	switch e {
+	case string(backend.EngineMySQL):
+		q, a := mysqlTableAttrQuery(schema, table)
+		return q, a, nil
+	case string(backend.EnginePG), string(backend.EngineGauss):
+		q, a := pgTableAttrQuery(schema, table)
+		return q, a, nil
+	case string(backend.EngineDM):
+		q, a := dmTableAttrQuery(schema, table)
+		return q, a, nil
+	case string(backend.EngineMSSQL):
+		q, a := mssqlTableAttrQuery(schema, table)
+		return q, a, nil
+	default:
+		return "", nil, errors.Errorf("unsupported engine %q for compare", e)
+	}
 }
 
 // --- query dispatch ---------------------------------------------------------

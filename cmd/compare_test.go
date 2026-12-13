@@ -281,6 +281,81 @@ func TestFailOnDiffFlag(t *testing.T) {
 	}
 }
 
+// TestShowSameFlag pins --show-same as a view-only switch: registered on
+// compare (and its cmp alias), default off for backward compatibility, and
+// deliberately not wired to any IMEX_* variable.
+func TestShowSameFlag(t *testing.T) {
+	t.Run("default off", func(t *testing.T) {
+		_, cfg := compareEnvFlags(t)
+		if cfg.ShowSame {
+			t.Error("ShowSame = true by default, want false (backward compatible)")
+		}
+	})
+	t.Run("explicit on", func(t *testing.T) {
+		_, cfg := compareEnvFlags(t, "--show-same")
+		if !cfg.ShowSame {
+			t.Error("--show-same did not set ShowSame")
+		}
+		if cfg.FailOnDiff {
+			t.Error("--show-same must not touch FailOnDiff")
+		}
+	})
+	leaf, _, err := rootCmd.Find([]string{"cmp", "--show-same"})
+	if err != nil {
+		t.Fatalf("Find(cmp --show-same): %v", err)
+	}
+	if leaf.Flags().Lookup("show-same") == nil {
+		t.Error("cmp has no --show-same flag")
+	}
+}
+
+// TestIgnoreFlags pins both ignore lists: StringSlice parsing accepts comma
+// separated and repeated forms, an unknown attribute is a usage error rather
+// than a silent no-op, and the cmp alias carries both flags.
+func TestIgnoreFlags(t *testing.T) {
+	t.Run("parse comma and repeated", func(t *testing.T) {
+		_, cfg := compareEnvFlags(t,
+			"--ignore-columns", "ID,name", "--ignore-columns", " email ",
+			"--ignore-attrs", "comment,Charset")
+		wantCols := []string{"ID", "name", " email "}
+		if len(cfg.IgnoreColumns) != len(wantCols) {
+			t.Fatalf("IgnoreColumns = %v, want %v", cfg.IgnoreColumns, wantCols)
+		}
+		for i := range wantCols {
+			if cfg.IgnoreColumns[i] != wantCols[i] {
+				t.Errorf("IgnoreColumns[%d] = %q, want %q", i, cfg.IgnoreColumns[i], wantCols[i])
+			}
+		}
+		if len(cfg.IgnoreAttrs) != 2 || cfg.IgnoreAttrs[0] != "comment" || cfg.IgnoreAttrs[1] != "Charset" {
+			t.Errorf("IgnoreAttrs = %v, want [comment Charset]", cfg.IgnoreAttrs)
+		}
+	})
+	t.Run("unknown attr is a usage error", func(t *testing.T) {
+		cfg := config.NewCompareConfig()
+		cmd := &cobra.Command{Use: "compare"}
+		registerCompareFlags(cmd, cfg)
+		if err := cmd.Flags().Parse([]string{"--ignore-attrs", "comments"}); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		err := validateCompareConfig(cfg)
+		if err == nil || !strings.Contains(err.Error(), "invalid --ignore-attrs") {
+			t.Errorf("validateCompareConfig with unknown attr = %v, want usage error", err)
+		}
+	})
+	t.Run("alias accepts both flags", func(t *testing.T) {
+		leaf, _, err := rootCmd.Find([]string{"cmp", "--ignore-columns", "id", "--ignore-attrs", "comment"})
+		if err != nil {
+			t.Fatalf("Find(cmp --ignore-*): %v", err)
+		}
+		for _, name := range []string{"ignore-columns", "ignore-attrs"} {
+			if leaf.Flags().Lookup(name) == nil {
+				t.Errorf("cmp has no --%s flag", name)
+			}
+		}
+	})
+	// No IMEX_* variable backs either list: an env name is deliberately absent.
+}
+
 // TestDifferencesErrorSignal pins the exit-code-3 signal: it is recognised
 // through wrapping, is not a usage error, and reports the diff count.
 func TestDifferencesErrorSignal(t *testing.T) {

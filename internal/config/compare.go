@@ -23,6 +23,20 @@ type CompareConfig struct {
 	// (see common.DifferencesError), so CI can gate on it. Word-level spelling
 	// differences never trigger it. Off by default for backward compatibility.
 	FailOnDiff bool
+
+	// ShowSame adds the matching fields to the report, which by default lists
+	// differences only. It changes the view alone: counts, Same and --fail-on-diff
+	// semantics are identical either way. Off by default for backward
+	// compatibility. There is deliberately no IMEX_SHOW_SAME variable.
+	ShowSame bool
+
+	// IgnoreColumns drops a named column's every field, ignoring case;
+	// IgnoreAttrs drops a named attribute across all objects (table and column).
+	// Ignored fields leave the counts and the --fail-on-diff decision too. An
+	// unknown attribute name is a usage error, not a silent no-op. Neither list
+	// has an environment variable.
+	IgnoreColumns []string
+	IgnoreAttrs   []string
 }
 
 // NewCompareConfig seeds both sides with the same defaults every connection

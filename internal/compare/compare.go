@@ -16,6 +16,19 @@ import (
 func Compare(left, right Table) Report {
 	rep := Report{Left: left, Right: right, Same: true}
 
+	// Table-level attributes (charset, collation, comment) are compared
+	// alongside columns and indexes. Render sorts fields by level then kind, so
+	// these appear in the same table as everything else.
+	rep.add(Field{Kind: "table", Ref: left.Name, Attr: "charset",
+		Left: show(left.Charset), Right: show(right.Charset),
+		Level: tableAttrLevel(left.Charset, right.Charset, left.Engine, right.Engine)})
+	rep.add(Field{Kind: "table", Ref: left.Name, Attr: "collation",
+		Left: show(left.Collation), Right: show(right.Collation),
+		Level: tableAttrLevel(left.Collation, right.Collation, left.Engine, right.Engine)})
+	rep.add(Field{Kind: "table", Ref: left.Name, Attr: "comment",
+		Left: show(left.Comment), Right: show(right.Comment),
+		Level: commentLevel(left.Comment, right.Comment)})
+
 	// Column name -> column, lower-cased for pairing.
 	lCols := map[string]Column{}
 	rCols := map[string]Column{}
@@ -148,20 +161,20 @@ func indexSignature(ix Index) string {
 func (rep *Report) add(f Field) {
 	if f.Level == Same {
 		rep.Counts.Same++
-	} else {
-		rep.Same = false
-		switch f.Level {
-		case Word:
-			rep.Counts.Word++
-		case Diff:
-			rep.Counts.Diff++
-		}
+		// Keep matching fields in their own slice: the default view renders
+		// Fields (differences only), while --show-same merges SameFields in.
+		// Readers that rely on Fields being diff-only are unaffected.
+		rep.SameFields = append(rep.SameFields, f)
+		return
 	}
-	// Same fields are not kept in the report: the default view lists differences
-	// only. A future --show-same can flip this without touching the readers.
-	if f.Level != Same {
-		rep.Fields = append(rep.Fields, f)
+	rep.Same = false
+	switch f.Level {
+	case Word:
+		rep.Counts.Word++
+	case Diff:
+		rep.Counts.Diff++
 	}
+	rep.Fields = append(rep.Fields, f)
 }
 
 func show(s string) string {
@@ -194,4 +207,94 @@ func uniqueWord(s string) string {
 	default:
 		return "non-unique"
 	}
+}
+
+// IgnoreSpec is the set of columns and attributes a compare run should skip.
+// Column names are matched case-insensitively (catalogues disagree on case);
+// attribute names are matched against Field.Attr across every object, so
+// ignoring "comment" drops both table and column comments.
+type IgnoreSpec struct {
+	Columns []string
+	Attrs   []string
+}
+
+// ValidAttrs is the closed vocabulary --ignore-attrs accepts. Rejecting
+// unknown names at the CLI keeps a typo from silently widening the comparison.
+// "name" is the engine-chosen index name; the rest are column/table attributes.
+// Existence markers ("in right table"/"in left table") are deliberately absent:
+// a missing object is dropped by --ignore-columns only.
+var ValidAttrs = []string{
+	"charset", "collation", "comment", "default", "extra", "key",
+	"name", "nullable", "type",
+}
+
+// IsValidAttr reports whether s is a supported --ignore-attrs value.
+func IsValidAttr(s string) bool {
+	n := strings.ToLower(strings.TrimSpace(s))
+	for _, a := range ValidAttrs {
+		if n == a {
+			return true
+		}
+	}
+	return false
+}
+
+// WithIgnore returns a copy of rep with the ignored fields removed and the
+// counts recomputed from what remains. It is deliberately pure: the unfiltered
+// report stays intact for callers that want the full picture, and
+// --fail-on-diff reads the recomputed Diff count, so a deliberately ignored
+// drift cannot trip CI.
+func (rep Report) WithIgnore(spec IgnoreSpec) Report {
+	out := rep
+	out.Fields = nil
+	out.SameFields = nil
+	out.Counts.Same, out.Counts.Word, out.Counts.Diff = 0, 0, 0
+	out.Same = true
+
+	cols, attrs := foldNames(spec.Columns), foldNames(spec.Attrs)
+	add := func(f Field) {
+		if ignoredField(f, cols, attrs) {
+			return
+		}
+		switch f.Level {
+		case Same:
+			out.Counts.Same++
+			out.SameFields = append(out.SameFields, f)
+		case Word:
+			out.Counts.Word++
+			out.Same = false
+			out.Fields = append(out.Fields, f)
+		case Diff:
+			out.Counts.Diff++
+			out.Same = false
+			out.Fields = append(out.Fields, f)
+		}
+	}
+	for _, f := range rep.Fields {
+		add(f)
+	}
+	for _, f := range rep.SameFields {
+		add(f)
+	}
+	return out
+}
+
+func foldNames(names []string) map[string]bool {
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		if n = strings.ToLower(strings.TrimSpace(n)); n != "" {
+			m[n] = true
+		}
+	}
+	return m
+}
+
+func ignoredField(f Field, cols, attrs map[string]bool) bool {
+	if attrs[strings.ToLower(f.Attr)] {
+		return true
+	}
+	if f.Kind == "column" || f.Kind == "missing column" {
+		return cols[strings.ToLower(f.Ref)]
+	}
+	return false
 }

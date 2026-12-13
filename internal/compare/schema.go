@@ -76,12 +76,23 @@ type Index struct {
 // Table is one table's structure: its columns in ordinal order and its indexes
 // in catalogue order. Primary and unique keys are derived from Index plus the
 // column Key flags; they are not a separate query.
+//
+// Charset/Collation/Comment are the table-level attributes read from the
+// catalogue. They are compared alongside columns and indexes. Each engine
+// reports a different subset: MySQL carries all three, PG/Gauss report the
+// database encoding as Charset but no table-level collation, DM/MSSQL may
+// report only a comment. An attribute an engine does not report is left empty
+// so the comparison can grade it as a vocabulary gap (Word) rather than a real
+// structural difference.
 type Table struct {
-	Engine string
-	Schema string
-	Name   string
-	Cols   []Column
-	Idx    []Index
+	Engine    string
+	Schema    string
+	Name      string
+	Charset   string // table-level character set; empty when the engine reports none
+	Collation string // table-level collation; empty when the engine reports none
+	Comment   string // table comment; empty when the engine reports none or none is set
+	Cols      []Column
+	Idx       []Index
 }
 
 // Field is one reported difference. Ref names the object (a column, or an
@@ -98,12 +109,18 @@ type Field struct {
 
 // Report is the outcome of one comparison. Same is true only when no field is
 // Word or Diff. Summary counts each level for the report footer.
+//
+// Fields holds only the differences (Word/Diff) and is what the default view
+// renders. SameFields holds the matching fields separately, so --show-same can
+// add them to the view without changing Fields' meaning or the readers that
+// rely on it. Every compared attribute lands in exactly one of the two slices.
 type Report struct {
-	Left   Table
-	Right  Table
-	Fields []Field
-	Same   bool
-	Counts struct {
+	Left       Table
+	Right      Table
+	Fields     []Field
+	SameFields []Field
+	Same       bool
+	Counts     struct {
 		Same int
 		Word int
 		Diff int

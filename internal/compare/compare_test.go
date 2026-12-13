@@ -300,13 +300,113 @@ func TestBuildType(t *testing.T) {
 	}
 }
 
+func TestTableAttrLevel(t *testing.T) {
+	cases := []struct {
+		a, b, ea, eb string
+		want         Level
+	}{
+		// equal after alias folding -> Same
+		{"utf8mb4", "UTF8", "mysql", "pg", Same},
+		{"utf8mb4", "utf8mb4", "mysql", "mysql", Same},
+		{"", "", "mysql", "pg", Same},
+		// one side blank -> Word (vocabulary gap), regardless of engine
+		{"utf8mb4", "", "mysql", "pg", Word},
+		{"", "utf8mb4_general_ci", "dm", "mysql", Word},
+		{"utf8mb4_general_ci", "utf8mb4_bin", "mysql", "mysql", Diff}, // collations never alias
+		// two non-empty different values: same engine is a real diff, cross engine is word
+		{"utf8mb4", "latin1", "mysql", "mysql", Diff},
+		{"utf8mb4", "latin1", "mysql", "pg", Word},
+		{"utf8mb4_bin", "utf8mb4_general_ci", "mysql", "mysql", Diff},
+		{"utf8mb4_bin", "utf8mb4_general_ci", "mysql", "pg", Word},
+	}
+	for _, tc := range cases {
+		got := tableAttrLevel(tc.a, tc.b, tc.ea, tc.eb)
+		if got != tc.want {
+			t.Errorf("tableAttrLevel(%q,%q,%q,%q) = %s, want %s", tc.a, tc.b, tc.ea, tc.eb, got, tc.want)
+		}
+	}
+}
+
+func TestCommentLevel(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want Level
+	}{
+		{"", "", Same},
+		{"  hello  ", "hello", Same},
+		{"", "hello", Word},
+		{"hello", "", Word},
+		{"hello", "world", Diff}, // comments are portable: real text drift is a diff
+		{"hello", "HELLO", Diff},
+	}
+	for _, tc := range cases {
+		if got := commentLevel(tc.a, tc.b); got != tc.want {
+			t.Errorf("commentLevel(%q,%q) = %s, want %s", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+// TestCompareTableAttrsSameEngine pins that a real table-level drift on the
+// same engine is a Diff and feeds --fail-on-diff.
+func TestCompareTableAttrsSameEngine(t *testing.T) {
+	left := Table{Engine: "mysql", Name: "t",
+		Charset: "utf8mb4", Collation: "utf8mb4_bin", Comment: "users"}
+	right := Table{Engine: "mysql", Name: "t",
+		Charset: "utf8mb4", Collation: "utf8mb4_general_ci", Comment: "users"}
+	rep := Compare(left, right)
+	if rep.Same || rep.Counts.Diff != 1 {
+		t.Fatalf("want one collation diff, got same=%v counts=%+v fields=%+v", rep.Same, rep.Counts, rep.Fields)
+	}
+	f := rep.Fields[0]
+	if f.Kind != "table" || f.Attr != "collation" || f.Level != Diff {
+		t.Errorf("unexpected field: %+v", f)
+	}
+}
+
+// TestCompareTableAttrsCrossEngineWord pins the cross-engine softening: a
+// charset/comment that differs only because the two engines scope or store it
+// differently must be Word, never Diff, so --fail-on-diff stays clean.
+func TestCompareTableAttrsCrossEngineWord(t *testing.T) {
+	left := Table{Engine: "mysql", Name: "t",
+		Charset: "utf8mb4", Collation: "utf8mb4_bin", Comment: "users"}
+	right := Table{Engine: "pg", Name: "t",
+		Charset: "UTF8", Collation: "", Comment: ""}
+	rep := Compare(left, right)
+	if rep.Same {
+		t.Fatal("expected table-level word differences")
+	}
+	if rep.Counts.Diff != 0 {
+		t.Errorf("cross-engine table attrs must not produce a Diff, got %+v", rep.Fields)
+	}
+	if rep.Counts.Word < 2 {
+		t.Errorf("want collation + comment Word fields, got %+v", rep.Fields)
+	}
+	for _, f := range rep.Fields {
+		if f.Kind != "table" {
+			t.Errorf("unexpected non-table field: %+v", f)
+		}
+	}
+}
+
+func TestCompareTableCommentDiff(t *testing.T) {
+	left := Table{Engine: "mysql", Name: "t", Comment: "old"}
+	right := Table{Engine: "mysql", Name: "t", Comment: "new"}
+	rep := Compare(left, right)
+	if rep.Same || rep.Counts.Diff != 1 {
+		t.Fatalf("want one comment diff, got same=%v counts=%+v", rep.Same, rep.Counts)
+	}
+	if f := rep.Fields[0]; f.Attr != "comment" || f.Left != "old" || f.Right != "new" {
+		t.Errorf("unexpected comment field: %+v", f)
+	}
+}
+
 func TestRender(t *testing.T) {
 	rep := Compare(
 		Table{Engine: "mysql", Schema: "db", Name: "t", Cols: []Column{{Name: "id", Type: "int(11)"}}},
 		Table{Engine: "pg", Schema: "db", Name: "t", Cols: []Column{{Name: "id", Type: "integer"}}},
 	)
 	var buf bytes.Buffer
-	if err := Render(&buf, rep); err != nil {
+	if err := Render(&buf, rep, false); err != nil {
 		t.Fatal(err)
 	}
 	out := buf.String()
@@ -314,5 +414,203 @@ func TestRender(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("render output missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// TestCompareSameFields pins the split the --show-same view relies on:
+// every compared attribute lands in exactly one of Fields (differences) and
+// SameFields (matches), and neither slice's level contract leaks into the
+// other. Readers that expect Fields to be diff-only must keep working.
+func TestCompareSameFields(t *testing.T) {
+	rep := Compare(
+		Table{Engine: "mysql", Name: "t", Cols: []Column{
+			{Name: "id", Type: "int(11)"}, {Name: "name", Type: "varchar(32)"},
+		}},
+		Table{Engine: "mysql", Name: "t", Cols: []Column{
+			{Name: "id", Type: "bigint"}, {Name: "name", Type: "varchar(32)"},
+		}},
+	)
+	if rep.Same || rep.Counts.Diff == 0 || rep.Counts.Same == 0 {
+		t.Fatalf("want a mixed report, got same=%v counts=%+v", rep.Same, rep.Counts)
+	}
+	if len(rep.Fields) != rep.Counts.Word+rep.Counts.Diff {
+		t.Errorf("Fields len = %d, want word+diff = %d", len(rep.Fields), rep.Counts.Word+rep.Counts.Diff)
+	}
+	if len(rep.SameFields) != rep.Counts.Same {
+		t.Errorf("SameFields len = %d, want same = %d", len(rep.SameFields), rep.Counts.Same)
+	}
+	for _, f := range rep.Fields {
+		if f.Level == Same {
+			t.Errorf("difference-only Fields contains a Same field: %+v", f)
+		}
+	}
+	for _, f := range rep.SameFields {
+		if f.Level != Same {
+			t.Errorf("SameFields contains a non-Same field: %+v", f)
+		}
+	}
+}
+
+// TestRenderShowSame pins the view switch. With no differences the default
+// view stays a one-line "No differences.", while --show-same prints every
+// matching field as a SAME row and keeps the identical summary. With real
+// differences present, SAME rows are appended after DIFF/WORD rows.
+func TestRenderShowSame(t *testing.T) {
+	identical := Compare(
+		Table{Engine: "mysql", Schema: "db", Name: "t", Cols: []Column{{Name: "id", Type: "int(11)"}}},
+		Table{Engine: "mysql", Schema: "db", Name: "t", Cols: []Column{{Name: "id", Type: "int(11)"}}},
+	)
+	if !identical.Same || len(identical.SameFields) == 0 {
+		t.Fatalf("identical tables: same=%v sameFields=%d", identical.Same, len(identical.SameFields))
+	}
+	var def, all bytes.Buffer
+	if err := Render(&def, identical, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Render(&all, identical, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := def.String(); !strings.Contains(got, "No differences.") || strings.Contains(got, "SAME") {
+		t.Errorf("default view of identical tables = %q, want No differences. and no SAME rows", got)
+	}
+	if got := all.String(); strings.Contains(got, "No differences.") ||
+		!strings.Contains(got, "SAME") || !strings.Contains(got, "Tables are structurally identical (strict).") ||
+		!strings.Contains(got, "Summary:") {
+		t.Errorf("--show-same view of identical tables = %q", got)
+	}
+
+	mixed := Compare(
+		Table{Engine: "mysql", Name: "t", Comment: "old", Cols: []Column{{Name: "id", Type: "int(11)"}}},
+		Table{Engine: "mysql", Name: "t", Comment: "new", Cols: []Column{{Name: "id", Type: "bigint"}}},
+	)
+	var mixedBuf bytes.Buffer
+	if err := Render(&mixedBuf, mixed, true); err != nil {
+		t.Fatal(err)
+	}
+	got := mixedBuf.String()
+	if !strings.Contains(got, "DIFF") || !strings.Contains(got, "SAME") {
+		t.Errorf("--show-same mixed view missing a level:\n%s", got)
+	}
+	if strings.Index(got, "DIFF") > strings.Index(got, "SAME") {
+		t.Errorf("DIFF rows must render before SAME rows:\n%s", got)
+	}
+}
+
+// TestWithIgnoreColumns pins that --ignore-columns drops every field of a
+// named column (including a column missing on one side), case-insensitively,
+// and leaves the original report untouched.
+func TestWithIgnoreColumns(t *testing.T) {
+	left := Table{Engine: "mysql", Name: "t", Cols: []Column{
+		{Name: "id", Type: "int(11)"},
+		{Name: "Name", Type: "varchar(32)"},
+	}}
+	right := Table{Engine: "mysql", Name: "t", Cols: []Column{
+		{Name: "id", Type: "bigint"},
+		{Name: "name", Type: "varchar(64)"},
+		{Name: "extra", Type: "int(11)"},
+	}}
+	rep := Compare(left, right)
+	if rep.Counts.Diff != 3 {
+		t.Fatalf("fixture diff count = %d, want 3 (id type, Name type, extra missing)", rep.Counts.Diff)
+	}
+	got := rep.WithIgnore(IgnoreSpec{Columns: []string{" NAME ", "extra"}})
+	if got.Counts.Diff != 1 || len(got.Fields) != 1 {
+		t.Fatalf("after ignore: diff=%d fields=%d, want 1/1: %+v", got.Counts.Diff, len(got.Fields), got.Fields)
+	}
+	for _, slice := range [][]Field{got.Fields, got.SameFields} {
+		for _, f := range slice {
+			if strings.EqualFold(f.Ref, "name") || strings.EqualFold(f.Ref, "extra") {
+				t.Errorf("ignored column still present: %+v", f)
+			}
+		}
+	}
+	if rep.Counts.Diff != 3 || len(rep.Fields) != 3 {
+		t.Error("WithIgnore mutated the original report")
+	}
+}
+
+// TestWithIgnoreAttrs pins that --ignore-attrs drops the named attribute on
+// every object (table-level comment and column-level comment alike), folds
+// case/whitespace, and rejects names outside the closed vocabulary.
+func TestWithIgnoreAttrs(t *testing.T) {
+	left := Table{Engine: "mysql", Name: "t", Comment: "old",
+		Cols: []Column{{Name: "id", Type: "int(11)", Comment: "c1"}}}
+	right := Table{Engine: "mysql", Name: "t", Comment: "new",
+		Cols: []Column{{Name: "id", Type: "bigint", Comment: "c2"}}}
+	rep := Compare(left, right)
+	if rep.Counts.Diff != 3 {
+		t.Fatalf("fixture diff count = %d, want 3 (table comment, type, column comment)", rep.Counts.Diff)
+	}
+	got := rep.WithIgnore(IgnoreSpec{Attrs: []string{"COMMENT"}})
+	if got.Counts.Diff != 1 || got.Same || len(got.Fields) != 1 {
+		t.Fatalf("after ignore: diff=%d same=%v fields=%+v", got.Counts.Diff, got.Same, got.Fields)
+	}
+	if f := got.Fields[0]; f.Kind != "column" || f.Attr != "type" {
+		t.Errorf("remaining field = %+v, want the column type diff", f)
+	}
+	for _, f := range got.SameFields {
+		if strings.EqualFold(f.Attr, "comment") {
+			t.Errorf("ignored comment attribute still present: %+v", f)
+		}
+	}
+	for _, a := range []string{"comment", " COMMENT ", "type", "charset", "collation",
+		"default", "key", "extra", "name", "nullable"} {
+		if !IsValidAttr(a) {
+			t.Errorf("IsValidAttr(%q) = false, want true", a)
+		}
+	}
+	for _, a := range []string{"comments", "in right table", "", "character_set"} {
+		if IsValidAttr(a) {
+			t.Errorf("IsValidAttr(%q) = true, want false", a)
+		}
+	}
+}
+
+// TestWithIgnoreCounts pins the CI-relevant rule: dropping the only real
+// difference recomputes Same and Diff from what remains, so --fail-on-diff
+// reads zero diffs. The unfiltered report keeps its original verdict.
+func TestWithIgnoreCounts(t *testing.T) {
+	left := Table{Engine: "mysql", Name: "t", Comment: "x",
+		Cols: []Column{{Name: "id", Type: "int(11)"}}}
+	right := Table{Engine: "mysql", Name: "t", Comment: "y",
+		Cols: []Column{{Name: "id", Type: "int(11)"}}}
+	rep := Compare(left, right)
+	if rep.Same || rep.Counts.Diff != 1 {
+		t.Fatalf("fixture: same=%v diff=%d, want false/1", rep.Same, rep.Counts.Diff)
+	}
+	got := rep.WithIgnore(IgnoreSpec{Attrs: []string{"comment"}})
+	if !got.Same || got.Counts.Diff != 0 || got.Counts.Word != 0 || len(got.Fields) != 0 {
+		t.Errorf("after ignore: same=%v counts=%+v fields=%+v", got.Same, got.Counts, got.Fields)
+	}
+	if got.Counts.Same != len(got.SameFields) {
+		t.Errorf("same count %d != SameFields len %d", got.Counts.Same, len(got.SameFields))
+	}
+	if !rep.Same && rep.Counts.Diff != 1 {
+		t.Error("original report verdict changed")
+	}
+}
+
+// TestWithIgnoreCombined pins that column and attribute rules compose as a
+// union: a field is dropped if either rule matches.
+func TestWithIgnoreCombined(t *testing.T) {
+	left := Table{Engine: "mysql", Name: "t", Comment: "x", Cols: []Column{
+		{Name: "id", Type: "int(11)"}, {Name: "skipme", Type: "varchar(32)", Comment: "a"},
+	}}
+	right := Table{Engine: "mysql", Name: "t", Comment: "y", Cols: []Column{
+		{Name: "id", Type: "bigint"}, {Name: "skipme", Type: "varchar(64)", Comment: "b"},
+	}}
+	rep := Compare(left, right) // table comment, id type, skipme type, skipme comment
+	if rep.Counts.Diff != 4 {
+		t.Fatalf("fixture diff = %d, want 4", rep.Counts.Diff)
+	}
+	got := rep.WithIgnore(IgnoreSpec{
+		Columns: []string{"skipme"},
+		Attrs:   []string{"comment"},
+	})
+	if got.Counts.Diff != 1 || got.Same || len(got.Fields) != 1 {
+		t.Fatalf("combined ignore: diff=%d same=%v fields=%+v", got.Counts.Diff, got.Same, got.Fields)
+	}
+	if f := got.Fields[0]; f.Ref != "id" || f.Attr != "type" {
+		t.Errorf("remaining field = %+v, want id/type", f)
 	}
 }

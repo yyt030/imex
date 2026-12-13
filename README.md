@@ -2,13 +2,13 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.69.1`**（2026-12-12，**Z 档 patch：纯文档，回填 `v0.69.0` 收口真值**）。本轮产品代码零改动、工作区干净；按惯例兑现 v0.69.0 发版时留下的「收口真值随下一轮带上」动作——把 `release:` 提交 `a4bbe75`（全 `a4bbe75ae834b53053151c50c8f2a4bf09b76581`）＋轻量 tag `v0.69.0` 回填 README 版本头、CONTEXT 六十九节与 requirements 变更记录 245，标注本地/远端四值逐项相等。**五面契约全不变**（产物字节、帮助面、退出码、`IMEX_*`、服务端语句）、二进制产物逐字节相同 ⇒ Z 档 patch `0.69.0 → 0.69.1`。验证：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 13 包全绿。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.69.1`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.69.0 真值 `a4bbe75`（全 `a4bbe75ae834b53053151c50c8f2a4bf09b76581`）随本轮带上。功能与定级见下方上版横幅。
+> **当前版本 `v0.70.0`**（2026-12-14，**Y 档 minor：一次性兑现三轮 `compare` 能力扩充——表级属性比较、`--show-same`、忽略列表**）。承接功能扩充评估，用户依次点名「比表级属性」「支持--show-same」「忽略列表要支持」，三轮均为代码轮实现＋记账挂账（变更记录 246/247/248），本轮统一发版。① **表级属性**：`compare`（`cmp`）在列与索引之外新增表级 `charset`/`collation`/`comment` 三项比较——五引擎各加一条目录查询（`tableAttrQuery`），无行返回零值不报错；分级为「相同 Same／一侧空 Word／同引擎值不同 Diff／跨引擎值不同 Word」，注释按可移植文本严格比（非空不同为 Diff），跨引擎属性差异一律不触发 `--fail-on-diff`。② **`--show-same`**：`Render` 新增开关，默认只列差异，加开关后匹配项以 `SAME` 行并入（Diff→Word→Same 排序），同构表由单行 `No differences.` 展开为完整表格；`Report` 新增 `SameFields` 承载匹配项，`Fields` 只含差异的既有契约不变；纯展示开关，摘要与退出码不变。③ **忽略列表**：`--ignore-columns`（按列名大小写不敏感整列跳过，含仅单侧存在的列）与 `--ignore-attrs`（九项白名单属性跨对象跳过），`StringSliceVar` 支持逗号分隔与重复；被忽略项连同计数一起移出报告，`--fail-on-diff` 读过滤后的 Diff 不会误报；未知属性名用法错误退出 2，生效清单以 WARN 记日志；三者均无环境变量（沿用「环境变量仅明确支持才提供」规矩）。**五面契约（相对 v0.69.1）**：面①帮助面变（Short/Long、root 摘要、三个新 flag）、面②报告内容变（表级属性行／SAME 行／忽略裁剪，报告走 stdout 非产物文件）、面③退出码枚举形态变（三个新 flag 的用法错误 exit 2）、面⑤服务端语句变（compare 新增第三次目录查询）；面④ `IMEX_*` 枚举不变（三个新 flag 都无环境变量）⇒ 按纪律 1「任一面变即 ≥Y」Y 档 minor `0.69.1 → 0.70.0`。验证：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 13 包全绿；真机 MySQL 8.0 逐场景——同构表 19 same、同引擎 collation+comment 变更恰 2 条 `DIFF table` 且 `--fail-on-diff` 退 3、`--show-same` 展开 19 条 SAME 且摘要不变、忽略 comment+collation 使 `17 same/2 diff` 变 `13 same/0 diff` 且 `--fail-on-diff` 退 0、忽略 name 列使 `18 same/1 diff` 变 `11 same/0 diff`、未知属性退 2、生效清单 WARN 记录；oracle Long/Flags 段与二进制逐字节一致。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.70.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.69.1 真值 `25b644e`（全 `25b644eb3c329637d50cfab3a9714d288276e52b`）随本轮带上。完整理由见 `docs/requirements.md` 十四节「变更记录」246/247/248 与本轮回填 249。
+> **上版 `v0.69.1`**（2026-12-12，**Z 档 patch：纯文档，回填 `v0.69.0` 收口真值**）。本轮产品代码零改动、工作区干净；按惯例兑现 v0.69.0 发版时留下的「收口真值随下一轮带上」动作——把 `release:` 提交 `a4bbe75`（全 `a4bbe75ae834b53053151c50c8f2a4bf09b76581`）＋轻量 tag `v0.69.0` 回填 README 版本头、CONTEXT 六十九节与 requirements 变更记录 245，标注本地/远端四值逐项相等。**五面契约全不变**（产物字节、帮助面、退出码、`IMEX_*`、服务端语句）、二进制产物逐字节相同 ⇒ Z 档 patch `0.69.0 → 0.69.1`。验证：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 13 包全绿。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.69.1`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.69.0 真值 `a4bbe75`（全 `a4bbe75ae834b53053151c50c8f2a4bf09b76581`）随本轮带上。功能与定级见下方上版横幅。 **收口真值（v0.70 轮回填）**：`release:` 提交 `25b644e`（全 `25b644eb3c329637d50cfab3a9714d288276e52b`）＋轻量 tag `v0.69.1`，本地/远端四值逐项相等。
 
 > **上版 `v0.69.0`**（2026-12-12，**Y 档 minor：把 `--compress` 与 `--parquet-compression` 合并为单一 `--compress`，按 `--format` 分派压缩机制**）。用户裁定「选项统一成一个，根据不同的 format 做对应的压缩」，并明确三项：值域取并集 `none/snappy/zstd`；DEL/SQL 文件级压缩**同时支持 zstd 与 snappy**；parquet 导入**接受但忽略** `--compress`（codec 从 footer 自读）；旧 `--parquet-compression` **移除**（不留别名）。实现（`feat(compress)` 提交 `e85113f`）：`internal/config` 统一 `Compressions()/ValidCompression()/CompressFile()` 与后缀 `.zst`/`.snz`，删 `ParquetCompression*` 常量/字段与作用域拒绝项，compress 成为全格式通用选项；`export/compress.go` 支持 zstd/snappy 两种单帧且对 parquet 跳过文件级包装（否则帧尾会破坏 footer）；`export/parquet_writer.go` 与 `import/compress.go` 共用同一值，import 侧按 codec 分派解码器、parquet 走 accept-but-ignore；cmd 删旧 flag 与 `validateParquetCompression`，校验收敛为单一 `validateCompression`。**五面契约（相对 v0.68.0）**：面①帮助面变（flag 集合与文案、值域）、面③退出码枚举形态变（旧 `--parquet-compression` 变 unknown flag、snappy 进入 `--compress` 值域）、面②默认产物字节不变（`none` 逐字节不变，新增 snappy 文件帧/页 codec）、面④ `IMEX_*` 枚举不变（未新增环境变量）、面⑤服务端语句不变 ⇒ 按纪律 1「任一面变即 ≥Y」Y 档 minor `0.68.0 → 0.69.0`。**验证**：真机 MySQL 8.0，DEL/SQL/Parquet × 三档导出成功，snappy 魔数 `ff060000 sNaPpY`、zstd `28b52ffd`、parquet 仍 `PAR1` 开头，snappy/zstd 文件解压后与 `none` **逐字节相同**，parquet footer codec 为 `UNCOMPRESSED/SNAPPY/ZSTD`，三格式三档导入均回 4 行，`.zst`/`.snz` 自动后缀推断与显式覆盖生效，并行与单线程压缩产物 SHA256 全同；gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 13 包全绿。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.69.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.68.0 真值 `753abfe`（全 `753abfe4d38b4c316972ace3cff3405358ed5a53`）随本轮带上。完整理由见 `docs/requirements.md` 十四节「变更记录」244（本轮落地）。**收口真值（v0.70 轮回填）**：`release:` 提交 `a4bbe75`（全 `a4bbe75ae834b53053151c50c8f2a4bf09b76581`）＋轻量 tag `v0.69.0`，本地/远端四值逐项相等。
 
 > **上版 `v0.68.0`**（2026-12-12，**Y 档 minor：移除 `--compress` 的 `IMEX_COMPRESS` 环境变量覆盖**）。本轮一笔代码改动（`fix(cmd)` 提交 `8805900`），用户明确「不需要 imex compress 环境变量。特别注意环境变量只有我明确支持才需要支持」——撤销 v0.67.0 中擅自加入的 `IMEX_COMPRESS`，确立**环境变量仅在用户明确支持时才提供**的项目规矩。`--compress` 恢复为只有显式 flag 一种来源：导出 `显式 --compress > none`、导入 `显式 --compress > 按 .zst 后缀推断`，flag 名/默认值/产物字节/校验行为全部不变；`cmd/compress.go` 的 `resolveCompress(flag, fallback)` 简化为两源，新增 `TestResolveCompressIgnoresEnvironment` 固化「即使环境存在 `IMEX_COMPRESS` 也必须被忽略」。**五面契约（相对 v0.67.0）**：面①帮助面变（两个 flag 文案去掉 `also IMEX_COMPRESS`）、面④ `IMEX_*` 枚举变（移除 `IMEX_COMPRESS`）、面②产物字节不变、面③退出码枚举不变（非法值仍用法错误退出 2）、面⑤服务端语句不变 ⇒ 按纪律 1「任一面变即 ≥Y」Y 档 minor `0.67.0 → 0.68.0`。验证：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 13 包全绿；v0.67.0 的 zstd 往返/字节一致/导入回库等端到端结论不受影响（本轮只删环境变量入口、不碰读写链）。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.68.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.67.0 真值 `57ae5ba`（全 `57ae5ba5d7981bb052c4f78db9884087e28b8f50`）随本轮带上。完整理由见 `docs/requirements.md` 十四节「变更记录」243（本轮落地）。
 
-> **上版 `v0.66.0`**（2026-12-12，**Y 档 minor：OceanBase 表格估行读不到时降级 `EXPLAIN FORMAT=JSON` 解析 `EST.ROWS`**）。本轮一笔代码改动（`fix(export)` 提交 `f97c8a1`），承接上一轮「修复1(OceanBase FORMAT=JSON)是否支持 MySQL 开源」的评估结论——裁定采用「方案A：表格优先、失败降级 JSON」。根因：OceanBase MySQL 模式的表格版 EXPLAIN 返回单列 `Query Plan` 文本，`explainRowCountColumns` 匹配不到 `rows`/`estrows`/`filtered` 列→估行失败→keyset probe 弃权→退化单线程，与 `--threads`/`--shard-rows` 无关。改动：`explainRowCount` 对 `EngineMySQL` 先用已验证的表格路径（MySQL/MariaDB 永远停在这里、零降级开销），仅当它拿不到估行才发 `EXPLAIN FORMAT=JSON`，把 OceanBase 逐行流出的 JSON 文本拼接后解析根节点 `EST.ROWS`（真机 CE 4.4.2.1 wire 形状为单列 `Query Plan`、JSON 一行一行流出）；解析歧义（缺键/0/格式错）一律返回 `(0,false)` 降单线程，绝不臆造估行；PG 路径不变。**关键设计**：按「表格读法成败」而非按 Engine 分派——只有表格读失败才降级，MySQL 开源版的 `query_block` JSON schema 从不被读取，从根上不误伤开源 MySQL。**五面契约**：面⑤服务端语句变（OceanBase 场景新增 `EXPLAIN FORMAT=JSON`）、面①帮助面不变、面②产物字节不变（MySQL/OB 端到端 SHA256 全同）、面③退出码枚举不变、面④ `IMEX_*` 环境变量不变 ⇒ Y 档 minor `0.65.0 → 0.66.0`。验证：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test ./...` 13 包全绿；新增 6 组测试（JSON 降级成功/缺键/格式错/0 值、MySQL 表格优先不发 JSON、端到端分片驱动）。端到端 OceanBase CE 4.4.2.1（`t_probe` 5 行、`grp>2` 3 行）：`--threads 4 --shard-rows 1` 不再退化，切 3 片并行、产物与单线程 SHA256 全同 `7099bc47…`；MySQL 8.0 回归只发表格版 EXPLAIN、FORMAT=JSON 出现 0 次、全表 2000 行 20 片并行字节一致。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.66.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.65.0 真值 `d50211d`（全 `d50211dc75c0922dcdd6c9f0b7fbd8002370fa73`）随本轮带上。完整理由见 `docs/requirements.md` 十四节「变更记录」241（本轮落地）。
 
 ## 目录
 
@@ -432,7 +432,7 @@ imex import [连接选项] [导入选项] [修饰选项]
 imex list <object|缩写> [连接选项] [查询选项]
 ```
 
-`list` 读取 `information_schema`。结果、日志、错误各走自己该走的通道（见下表与「输出通道」段），因此可以直接接管道。连接选项与 export 相同（含必输的 `--engine` 与六个 `IMEX_*` 连接变量，见「连接信息来自环境变量」，`--engine` 由 `-E` 或 `IMEX_ENGINE` 给出），但 `--database` 对大多数对象**不是必填**；`--password` 始终必填（缺失时提示 `--password is required (or set IMEX_PASSWORD)` 并退出码 `2`），`--host` 与 `--user` 同样走内置默认值。`--engine pg` 时九个对象里八个可用，`evt`（事件）退出 `2`；`-D` 是连接的库，对象范围取 `current_schema()`，系统 schema（`pg_catalog`、`information_schema`、`pg_toast`）默认排除，`--all` 取消排除。`--engine dm` 时八个对象可用（除 `events` 外全部：`databases`、`schemas`、`tables`、`views`、`columns`、`indexes`、`triggers`、`routines`），`events` 退出 `2`；`-D` 对 tables/views/triggers/routines/columns/indexes 是模式名（进 DSN 并过滤 `OWNER`），对 `databases` 过滤库名、对 `schemas` 过滤模式名且都不进 DSN；五个系统模式在 `schemas`、`tables`、`views`、`triggers`、`routines` 上默认排除，`--all` 取消排除（见「达梦引擎」）。子命令以三字母短名为主名、英文全名为等价别名（`imex list tab` 与 `imex list tab` 解析到同一子命令，与 `show` 同形；下表用全名列举对象）：
+`list` 读取 `information_schema`。结果、日志、错误各走自己该走的通道（见下表与「输出通道」段），因此可以直接接管道。连接选项与 export 相同（含必输的 `--engine` 与六个 `IMEX_*` 连接变量，见「连接信息来自环境变量」，`--engine` 由 `-E` 或 `IMEX_ENGINE` 给出），但 `--database` 对大多数对象**不是必填**；`--password` 始终必填（缺失时提示 `--password is required (or set IMEX_PASSWORD)` 并退出码 `2`），`--host` 与 `--user` 同样走内置默认值。`--engine pg` 时九个对象里八个可用，`evt`（事件）退出 `2`；`-D` 是连接的库，对象范围取 `current_schema()`，系统 schema（`pg_catalog`、`information_schema`、`pg_toast`）默认排除，`--all` 取消排除。`--engine dm` 时八个对象可用（除 `events` 外全部：`databases`、`schemas`、`tables`、`views`、`columns`、`indexes`、`triggers`、`routines`），`events` 退出 `2`；`-D` 对 tables/views/triggers/routines/columns/indexes 是模式名（进 DSN 并过滤 `OWNER`），对 `databases` 过滤库名、对 `schemas` 过滤模式名且都不进 DSN；五个系统模式在 `schemas`、`tables`、`views`、`triggers`、`routines` 上默认排除，`--all` 取消排除（见「达梦引擎」）。子命令以三字母短名为主名、英文全名为等价别名（`imex list tab` 与 `imex list tables` 解析到同一子命令，与 `show` 同形；下表用全名列举对象）：
 
 | 对象 | 需要的范围 | 输出列 |
 |------|------------|--------|
@@ -447,7 +447,7 @@ imex list <object|缩写> [连接选项] [查询选项]
 
 不给 `-D` 时，除 `databases` 外的对象只列非系统库（`information_schema`/`mysql`/`performance_schema`/`sys`），`--all` 把它们也纳入；显式给了 `-D mysql` 则照常只列 `mysql`。`--pattern` 对名称列做 `LIKE` 匹配，`%`、`_` 为通配符，反斜杠转义，例如 `--pattern 'tmp\_%'`。
 
-`list columns` 的末两列是 `charset` 与 `collation`，各引擎口径不同：MySQL/MariaDB 取列级 `CHARACTER_SET_NAME`/`COLLATION_NAME`；PG/GaussDB 的列没有独立字符集，`charset` 显示所在库的 encoding（库级），`collation` 取列级 `collation_name`；SQL Server 字符集隐含在排序规则中，`charset` 为空占位、`collation` 取列级 `collation_name`；达梦的目录不暴露这两项，均为空占位。非字符类型的 `collation` 为空串而非字面 `NULL`。这些是**只读展示**，不参与 `compare`（compare 只比六个列属性与索引，不比字符集/排序规则）。
+`list columns` 的末两列是 `charset` 与 `collation`，各引擎口径不同：MySQL/MariaDB 取列级 `CHARACTER_SET_NAME`/`COLLATION_NAME`；PG/GaussDB 的列没有独立字符集，`charset` 显示所在库的 encoding（库级），`collation` 取列级 `collation_name`；SQL Server 字符集隐含在排序规则中，`charset` 为空占位、`collation` 取列级 `collation_name`；达梦的目录不暴露这两项，均为空占位。非字符类型的 `collation` 为空串而非字面 `NULL`。这些是**只读展示**；其中列级字符集/排序规则与表级 `charset`/`collation` 均由 `compare` 参与比较（详见「compare - 结构比较」一节的比较口径）。
 
 对象名支持三个字母的固定简写，大小写敏感（`imex list <简写> --help` 与全名完全等价）：
 
@@ -528,7 +528,7 @@ imex show <kind> <对象名> [连接选项] [-D 库名] [-o 文件]
 
 `show` 与其它四个命令一样接受 `--header=on/off`（默认 `on`，非法值退出码 2），但它写的是单条 CREATE 定义文本而不是表格，没有表头行，因此取值只做校验、不改变产物；旧的 `--no-col-names` 已删除且不留别名。
 
-`show` 另有 **`--sql-dialect`**（`auto`/`mysql`/`pg`/`dm`，默认 `auto`，无简写，与其余四个命令同一个枚举、同一句非法值文案 `invalid --sql-dialect "oracle": must be one of auto/mysql/pg/dm` 退出 2）。七个 kind 都接受它，因为它是注册在 kind 上的同一个选项；`auto` 就是上面那一套「逐字节抄回服务器文本」。给出与所连引擎原生语法不同的取值时，目前只有 **`--engine dm` ＋ `mysql` ＋ `tab`** 这一格有实现——定义不再抄服务器，而由系统目录重建（`internal/ddl`，设计与取证见「跨语法定义输出」一节）。其余两种情形在**连库之前**退出 `2`，并且各自说明缺的是哪一格：kind 不是 `tab` → `--sql-dialect mysql prints a table definition only: show vws has no catalogue rebuild`；pair 不是 dm→mysql → `--engine dm to --sql-dialect pg is not a conversion this build makes: only dm to mysql rebuilds a table definition`。同一个选项名在这里是第三种含义：`export`/`import` 那里它选 `-f sql` 产物的语法，这里它选定义打印成的语法。
+`show` 另有 **`--sql-dialect`**（`auto`/`mysql`/`pg`/`dm`，默认 `auto`，无简写，与其余四个命令同一个枚举、同一句非法值文案 `invalid --sql-dialect "oracle": must be one of auto/mysql/pg/dm` 退出 2）。七个 kind 都接受它，因为它是注册在 kind 上的同一个选项；`auto` 就是上面那一套「逐字节抄回服务器文本」。给出与所连引擎原生语法不同的取值时，目前只有 **`--engine dm` ＋ `mysql`** 这一对有实现，且 `tab`（表，按系统目录重建）与 `vws`（视图，受控改写 SELECT 体）两种 kind 都能转换——定义不再抄服务器，而由系统目录重建（`internal/ddl`，设计与取证见「跨语法定义输出」一节）。其余两种情形在**连库之前**退出 `2`，并且各自说明缺的是哪一格：kind 不是 `tab`/`vws`（即 `trg`/`prc`/`fcn`/`sch`/`evt`）→ `--sql-dialect mysql cannot convert show <kind>: <按 kind 给出的具体原因>`（如触发器的 PL/SQL 体、例程的声明与控制流、被遮蔽的 schema 口令、达梦根本没有的事件）；pair 不是 dm→mysql → `--engine dm to --sql-dialect pg is not a conversion this build makes: only dm to mysql rebuilds a table or view definition`。同一个选项名在这里是第三种含义：`export`/`import` 那里它选 `-f sql` 产物的语法，这里它选定义打印成的语法。
 
 ```bash
 imex show tab users -D mydb                     # 打到 stdout
@@ -571,7 +571,7 @@ imex show tab users -D mydb | imex exec -D otherdb                    # 重放 s
 
 ### compare - 表结构比较
 
-自 `v0.53.0`。`compare` 读取两个表的系统目录元数据，比较**字段、键与索引**的结构差异，两侧可在同库、不同库或不同引擎（五引擎任意组合）。命令简称 **`cmp`**（与 `export`/`exp`、`import`/`imp` 同形，`imex cmp ...` 与 `imex compare ...` 完全等价）：
+自 `v0.53.0`。`compare` 读取两个表的系统目录元数据，比较**表级属性（字符集/排序规则/注释）、字段、键与索引**的结构差异，两侧可在同库、不同库或不同引擎（五引擎任意组合）。命令简称 **`cmp`**（与 `export`/`exp`、`import`/`imp` 同形，`imex cmp ...` 与 `imex compare ...` 完全等价）：
 
 ```bash
 imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
@@ -587,12 +587,16 @@ imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
 | `--to-engine/--to-host/--to-port/--to-user/--to-password/--to-database/--to-table` | `IMEX_TO_ENGINE/HOST/PORT/USER/PASSWORD/DATABASE/TABLE` | 右侧连接与表名（除 host/port/user 有默认值外均必填） |
 | `-o`/`--no-overwrite` | — | 报告写文件（默认 stdout） |
 | `-m/--messages` | — | 只接日志与错误，不接报告 |
+| `--fail-on-diff` | — | 有真实 `diff` 时退出 3（`word` 不触发），供 CI 卡结构漂移 |
+| `--show-same` | — | 报告也列出匹配项（默认只列差异）；只改展示，不影响摘要计数与 `--fail-on-diff` |
+| `--ignore-columns` | — | 按列名跳过整列（大小写不敏感，逗号分隔或可重复） |
+| `--ignore-attrs` | — | 按属性名跨对象跳过：`charset,collation,comment,default,extra,key,name,nullable,type`；未知名字报用法错误 |
 
 `--to-port` 与 `IMEX_TO_PORT` 都支持逗号分隔的多地址形式（如 `5432,5433` 配 `IMEX_TO_HOST=h1,h2`）；仅当两者都未指定时，端口才取右引擎的默认值。生效的环境变量名会记入日志（`connection values supplied by environment`），与左表同款，且只记名字不记值。
 
-**比较口径**：按列名（大小写不敏感）配对；类型按「族＋子类型＋声明宽度」严格比较，长度/精度/标度不同即 `diff`。差异分三级：`diff` 是真实结构差异，`word` 是同一概念在不同引擎的拼写/命名差异（MySQL `INT` 对 PG `integer`、`PRIMARY` 对 `<表>_pkey`），严格契约下两者都算差异。索引按「唯一性＋有序键列」的签名配对，不因引擎命名约定不同而误报。表不存在时报 exit 1（与 `show`/`list` 一致）。
+**比较口径**：先比表级的 `charset`、`collation`、`comment`，再按列名（大小写不敏感）配对比列；类型按「族＋子类型＋声明宽度」严格比较，长度/精度/标度不同即 `diff`。表级属性各引擎目录口径不一（如 MySQL 的表级 `utf8mb4` 对 PG 的库级 `UTF8`、有的引擎不暴露表注释），因此**表级属性只要有一侧为空或两侧跨引擎，就降为 `word`，不触发 `--fail-on-diff`**；只有同一引擎上两个非空值不同（如把表排序规则从 `utf8mb4_bin` 改成 `utf8mb4_general_ci`）才是真实 `diff`。差异分三级：`diff` 是真实结构差异，`word` 是同一概念在不同引擎的拼写/命名差异（MySQL `INT` 对 PG `integer`、`PRIMARY` 对 `<表>_pkey`）或上述表级口径差异，严格契约下两者都算差异。索引按「唯一性＋有序键列」的签名配对，不因引擎命名约定不同而误报。表不存在时报 exit 1（与 `show`/`list` 一致）。
 
-例：同构跨引擎表报 `N same, M word, 0 diff`，真实差异表逐项列出 `LEVEL/OBJECT/NAME/ATTRIBUTE/LEFT vs RIGHT`。完整帮助见 `imex compare --help`，逐字节契约见 `docs/cli-oracle.txt` 的 `## compare` 段。
+例：同构跨引擎表报 `N same, M word, 0 diff`，真实差异表逐项列出 `LEVEL/OBJECT/NAME/ATTRIBUTE/LEFT vs RIGHT`；加 `--show-same` 后匹配项也以 `SAME` 行列出（`DIFF`/`WORD` 在前、`SAME` 在后），便于逐字段审计——该开关只改展示，摘要计数与 `--fail-on-diff` 判定完全不变。已知无害的差异可用 `--ignore-columns` / `--ignore-attrs` 跳过：被跳过的字段从报告与计数中一并移除（因此也不会触发 `--fail-on-diff`），未知属性名报 exit 2，生效的忽略清单会以 WARN 记入日志，避免 CI 门禁被静默削弱。完整帮助见 `imex compare --help`，逐字节契约见 `docs/cli-oracle.txt` 的 `## compare` 段。
 
 ### version - 版本信息
 
@@ -686,7 +690,7 @@ imex import --engine pg -h 127.0.0.1 -u pgprobe -p pass -D pgprobe \
 imex list --engine pg -h 127.0.0.1 -u pgprobe -p pass -D pgprobe tables
 ```
 
-**能用的**：`export -f del|parquet|sql`（单线程，或 `--threads 1–256` 并行分片导出）、`import -f del|parquet` 的 `--mode insert|replace|insert_update` 与 `--threads 1–256`、`list` 的七个对象（`dbs tab vws col idx trg rtn`）。MySQL 一侧的行为与产物一字未变，`--engine` 不给就是 `mysql`。
+**能用的**：`export -f del|parquet|sql`（单线程，或 `--threads 1–256` 并行分片导出）、`import -f del|parquet` 的 `--mode insert|replace|insert_update` 与 `--threads 1–256`、`list` 的八个对象（`dbs sch tab vws col idx trg rtn`，PG 只拒 `evt` 事件）。MySQL 一侧的行为与产物一字未变，`--engine` 不给就是 `mysql`。
 
 `--mode replace` 在这一引擎上是「`DELETE FROM 表`，不带任何会话开关」：MySQL 侧那句 `SET FOREIGN_KEY_CHECKS=0` 是 MySQL 语法，pg 没有等价设置，工具不发也不编造。代价是引用完整性关不掉——被别的表引用的表在清空时报 `SQLSTATE 23503`、退出 `1`，且原有行一条不少（实测 `parent` 两行仍在）。这是两引擎的真实行为差异，不是缺陷。
 

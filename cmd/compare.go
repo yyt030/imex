@@ -23,7 +23,7 @@ func newCompareCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "compare",
 		Aliases: []string{"cmp"},
-		Short:   "Compare the structure of two tables (columns, keys, indexes)",
+		Short:   "Compare the structure of two tables (table attributes, columns, keys, indexes)",
 		Long: `Compare the structure of two tables and print their differences.
 
 The left table is named by -E/-h/-P/-u/-p/-D plus -t/--table, exactly like the
@@ -41,6 +41,11 @@ IMEX_TO_TABLE), with the same explicit-flag > env > default rule as the left
 side. The two env sets are independent: a right-side variable never falls back
 to its left-side counterpart.
 
+Table-level charset, collation and comment are compared first. Each engine
+reports a different subset, so a blank or a cross-engine difference in these
+attributes is graded "word", while two different values on the same engine
+are a real "diff".
+
 Columns are paired by name; types are compared strictly (family, sub-type and
 declared width must all agree). Each difference is graded: "diff" is a real
 structural change, "word" is the same concept spelled differently by the two
@@ -49,6 +54,17 @@ as differences. Index key columns are compared in order.
 
 The report goes to stdout, or to --output when named. --messages only takes
 the command log and the errors, never the report.
+
+The report lists differences only by default. With --show-same it also lists
+the fields that match, so the whole comparison can be audited field by field;
+the summary counts and the --fail-on-diff decision are unchanged either way.
+
+Known harmless differences can be hidden with --ignore-columns (a column name,
+case-insensitive; the whole column is skipped) or --ignore-attrs (charset,
+collation, comment, default, extra, key, name, nullable, type; skipped on
+every object). Ignored fields leave the counts and --fail-on-diff decision too,
+so a typo in an attribute name is a usage error and the active lists are
+logged at WARN.
 
 By default the command exits 0 whether or not differences are found. With
 --fail-on-diff it exits 3 when the report contains at least one real "diff"
@@ -83,6 +99,12 @@ func registerCompareFlags(cmd *cobra.Command, cfg *config.CompareConfig) {
 	f.StringVar(&cfg.Header, "header", string(config.HeaderOn), "Include the header row (on/off)")
 	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false,
 		"Exit with code 3 when real structural diffs are found (word-level spelling differences do not count)")
+	f.BoolVar(&cfg.ShowSame, "show-same", false,
+		"Also list fields that match (default: differences only)")
+	f.StringSliceVar(&cfg.IgnoreColumns, "ignore-columns", nil,
+		"Skip columns (case-insensitive, comma-separated or repeatable)")
+	f.StringSliceVar(&cfg.IgnoreAttrs, "ignore-attrs", nil,
+		"Skip attrs: "+strings.Join(compare.ValidAttrs, ","))
 
 	// --- right side: symmetric --to-* flags (no shorthands; -h/-P/-u/-p/-D/-t
 	// are already taken by the left side) ---
@@ -205,11 +227,19 @@ func runCompare(cmd *cobra.Command, cfg *config.CompareConfig) error {
 	}
 
 	report := compare.Compare(leftTable, rightTable)
+	ignore := compare.IgnoreSpec{Columns: cfg.IgnoreColumns, Attrs: cfg.IgnoreAttrs}
+	if len(ignore.Columns) > 0 || len(ignore.Attrs) > 0 {
+		// A trimmed report must be auditable: log the exact lists at WARN so a
+		// CI gate cannot be silently weakened by a stale ignore entry.
+		common.Logger.Warn("compare ignore list active; matched fields omitted from report",
+			"columns", ignore.Columns, "attrs", ignore.Attrs)
+		report = report.WithIgnore(ignore)
+	}
 	common.Logger.Info("compare completed",
 		"same", report.Same, "word", report.Counts.Word, "diff", report.Counts.Diff)
 
 	sink := newResultSink(cfg.Output, cfg.NoOverwrite, cmd.OutOrStdout())
-	if err := compare.Render(sink, report); err != nil {
+	if err := compare.Render(sink, report, cfg.ShowSame); err != nil {
 		return errors.Wrap(err, "failed to render report")
 	}
 	if err := sink.Flush(); err != nil {
@@ -226,6 +256,9 @@ func runCompare(cmd *cobra.Command, cfg *config.CompareConfig) error {
 
 func validateCompareConfig(cfg *config.CompareConfig) error {
 	if err := applyHeader(cfg.Header, &cfg.NoColNames); err != nil {
+		return err
+	}
+	if err := validateIgnoreAttrs(cfg.IgnoreAttrs); err != nil {
 		return err
 	}
 	// Left side, in the same order every other command validates.
@@ -282,6 +315,24 @@ func validateCompareConfig(cfg *config.CompareConfig) error {
 		return err
 	}
 	return validateDistinctPaths("output", cfg.Output, true)
+}
+
+// validateIgnoreAttrs rejects unknown attribute names so a typo cannot silently
+// leave a real difference in the report while the operator believes it was
+// ignored. Column names are deliberately not validated: a column may legitimately
+// exist on only one side, and dropping it is still a well-defined operation.
+func validateIgnoreAttrs(attrs []string) error {
+	for _, a := range attrs {
+		a = strings.TrimSpace(a)
+		if a == "" {
+			continue
+		}
+		if !compare.IsValidAttr(a) {
+			return common.Usagef("invalid --ignore-attrs %q: must be one of %s",
+				a, strings.Join(compare.ValidAttrs, ", "))
+		}
+	}
+	return nil
 }
 
 // sameConnection reports whether both sides dial the same server/database, in

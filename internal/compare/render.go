@@ -7,11 +7,12 @@ import (
 	"strings"
 )
 
-// Render writes a plain-text diff report. It lists only fields that differ,
-// grouped by level (Diff before Word so real problems surface first), then a
-// one-line summary. The layout follows the repository's table renderer: two
-// spaces between columns, values aligned by rune width.
-func Render(w io.Writer, rep Report) error {
+// Render writes a plain-text diff report. By default it lists only fields
+// that differ; with showSame it also lists the matching fields. Fields are
+// grouped by level (Diff, Word, then Same so real problems surface first),
+// then a one-line summary. The layout follows the repository's table renderer:
+// two spaces between columns, values aligned by rune width.
+func Render(w io.Writer, rep Report, showSame bool) error {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "compare %s/%s  vs  %s/%s\n",
@@ -19,10 +20,13 @@ func Render(w io.Writer, rep Report) error {
 		rep.Right.Engine, qualified(rep.Right.Schema, rep.Right.Name))
 	b.WriteString("\n")
 
-	if rep.Same {
+	fields := append([]Field(nil), rep.Fields...)
+	if showSame {
+		fields = append(fields, rep.SameFields...)
+	}
+	if len(fields) == 0 {
 		b.WriteString("No differences.\n")
 	} else {
-		fields := append([]Field(nil), rep.Fields...)
 		sort.SliceStable(fields, func(i, j int) bool {
 			if fields[i].Level != fields[j].Level {
 				return fields[i].Level > fields[j].Level // Diff(2) before Word(1)

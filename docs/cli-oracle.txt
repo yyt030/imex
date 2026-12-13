@@ -717,6 +717,11 @@ IMEX_TO_TABLE), with the same explicit-flag > env > default rule as the left
 side. The two env sets are independent: a right-side variable never falls back
 to its left-side counterpart.
 
+Table-level charset, collation and comment are compared first. Each engine
+reports a different subset, so a blank or a cross-engine difference in these
+attributes is graded "word", while two different values on the same engine
+are a real "diff".
+
 Columns are paired by name; types are compared strictly (family, sub-type and
 declared width must all agree). Each difference is graded: "diff" is a real
 structural change, "word" is the same concept spelled differently by the two
@@ -725,6 +730,17 @@ as differences. Index key columns are compared in order.
 
 The report goes to stdout, or to --output when named. --messages only takes
 the command log and the errors, never the report.
+
+The report lists differences only by default. With --show-same it also lists
+the fields that match, so the whole comparison can be audited field by field;
+the summary counts and the --fail-on-diff decision are unchanged either way.
+
+Known harmless differences can be hidden with --ignore-columns (a column name,
+case-insensitive; the whole column is skipped) or --ignore-attrs (charset,
+collation, comment, default, extra, key, name, nullable, type; skipped on
+every object). Ignored fields leave the counts and --fail-on-diff decision too,
+so a typo in an attribute name is a usage error and the active lists are
+logged at WARN.
 
 By default the command exits 0 whether or not differences are found. With
 --fail-on-diff it exits 3 when the report contains at least one real "diff"
@@ -746,6 +762,8 @@ Flags:
       --header string                   Include the header row (on/off) (default "on")
   -?, --help                            help for compare
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --ignore-attrs strings            Skip attrs: charset,collation,comment,default,extra,key,name,nullable,type
+      --ignore-columns strings          Skip columns (case-insensitive, comma-separated or repeatable)
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
   -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
@@ -753,6 +771,7 @@ Flags:
   -o, --output string                   Write the report to this file (default: stdout)
   -p, --password string                 Database password (also IMEX_PASSWORD)
   -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --show-same                       Also list fields that match (default: differences only)
       --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
       --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
   -t, --table string                    Left table to compare
@@ -1623,7 +1642,7 @@ Dameng DM8 in Oracle-compatible mode, and GaussDB / openGauss, selected with
 Commands:
   export, import   move table data to and from DEL, SQL or Parquet files
   list, show       inspect catalog objects and print their definitions
-  compare          compare two tables' structure (columns, keys, indexes)
+  compare          compare two tables' structure (table attributes, columns, keys, indexes)
   exec             run SQL statements and report each result
   encrypt          encrypt a password for use on the command line
   version          print version, commit, build time and Go version
@@ -1640,7 +1659,7 @@ Usage:
   imex [command]
 
 Available Commands:
-  compare     Compare the structure of two tables (columns, keys, indexes)
+  compare     Compare the structure of two tables (table attributes, columns, keys, indexes)
   encrypt     Encrypt password for secure automation
   exec        Execute SQL statements and report each result
   export      Export table data to DEL, SQL or Parquet

@@ -327,6 +327,53 @@ func extraLevel(a, b string) Level {
 	return Diff
 }
 
+// tableAttrLevel compares a table-level attribute (charset or collation) with
+// an explicit cross-engine rule. Unlike the column attributes these are
+// engine-scoped properties, so a value-vs-value difference means different
+// things depending on whether the two sides are the same engine:
+//
+//   - equal (after alias folding) is Same;
+//   - a blank on either side is a vocabulary gap (Word), the same rule the
+//     column charset/key levels use for an engine that reports nothing;
+//   - two different values on the SAME engine are a real Diff;
+//   - two different values on DIFFERENT engines are a Word: the two engines
+//     simply name or scope the property differently (MySQL's table-level
+//     utf8mb4 against PG's database-level UTF8, a heap access method against
+//     InnoDB). Grading these Diff would make every cross-engine compare report
+//     a structural failure that --fail-on-diff could not ignore.
+//
+// This is the one place where engine identity is allowed to soften a level;
+// column and index comparison stay engine-agnostic.
+func tableAttrLevel(a, b, engineA, engineB string) Level {
+	na, nb := canonCharset(a), canonCharset(b)
+	if na == nb {
+		return Same
+	}
+	if na == "" || nb == "" {
+		return Word
+	}
+	if normaliseEngine(engineA) != normaliseEngine(engineB) {
+		return Word
+	}
+	return Diff
+}
+
+// commentLevel compares table comments strictly as text: comments are
+// operator-authored and portable across engines, so two different non-empty
+// comments are a real Diff even cross-engine. Only a blank on one side is a
+// Word (the engine reports none, or no comment was set), matching the report's
+// vocabulary-gap rule for other attributes.
+func commentLevel(a, b string) Level {
+	na, nb := strings.TrimSpace(a), strings.TrimSpace(b)
+	if na == nb {
+		return Same
+	}
+	if na == "" || nb == "" {
+		return Word
+	}
+	return Diff
+}
+
 // normaliseEngine resolves an engine alias exactly as cmd does, so a config
 // carrying "PG" and one carrying "pg" are told they are on the same engine.
 func normaliseEngine(s string) string {

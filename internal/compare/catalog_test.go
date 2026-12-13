@@ -178,6 +178,54 @@ func TestQuestionToDollar(t *testing.T) {
 	}
 }
 
+// TestTableAttrQueryAllEngines pins the table-level attribute statement on all
+// five engines: it must project three columns, carry the right arg count and
+// reject an unsupported engine. The scanner must map (charset, collation,
+// comment) to the right fields.
+func TestTableAttrQueryAllEngines(t *testing.T) {
+	cases := []struct {
+		engine  string
+		wantArg int
+	}{
+		{string(backend.EngineMySQL), 2},
+		{string(backend.EnginePG), 1},
+		{string(backend.EngineGauss), 1},
+		{string(backend.EngineDM), 2},
+		{string(backend.EngineMSSQL), 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.engine, func(t *testing.T) {
+			q, args, err := tableAttrQuery(tc.engine, "db", "tbl")
+			if err != nil {
+				t.Fatalf("tableAttrQuery: %v", err)
+			}
+			if q == "" {
+				t.Fatal("empty query")
+			}
+			if strings.Contains(strings.ToUpper(q), "SELECT *") {
+				t.Errorf("query selects *: %s", q)
+			}
+			if len(args) != tc.wantArg {
+				t.Errorf("args = %d, want %d: %s", len(args), tc.wantArg, q)
+			}
+			// The uniform scanner reads exactly three columns.
+			if got := countSelectColumns(q); got != 3 {
+				t.Errorf("SELECT has %d columns, want 3: %s", got, q)
+			}
+			a := scanTableAttrs(row{textNull("utf8mb4"), textNull("utf8mb4_bin"), textNull("hello")})
+			if a.Charset != "utf8mb4" || a.Collation != "utf8mb4_bin" || a.Comment != "hello" {
+				t.Errorf("scanTableAttrs = %+v", a)
+			}
+		})
+	}
+}
+
+func TestTableAttrQueryUnsupportedEngine(t *testing.T) {
+	if _, _, err := tableAttrQuery("oracle", "db", "t"); err == nil {
+		t.Error("expected error for unsupported engine")
+	}
+}
+
 func TestUnsupportedEngine(t *testing.T) {
 	if _, _, _, err := columnQuery("oracle", "db", "t"); err == nil {
 		t.Error("expected error for unsupported engine")
