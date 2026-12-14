@@ -22,9 +22,11 @@ import (
 // picks up, so a distribution that defeats sampling still gets drained as
 // several small ranges rather than one stuck worker plus idle ones.
 //
-// The cap is a memory cap, not a speed cap: every range owns a pipe whose
-// look-ahead comes from the --shard-buffer-mb budget divided across the ranges
-// (shardStreamQueueBlocks), so the range count is what divides that budget.
+// The cap keeps the number of shards bounded: each claimed range writes one
+// temporary file that the merge step later appends, so an unbounded estimate
+// would mean an unbounded number of scratch files. Workers reuse their file
+// handle across claims (only --threads files are open at once), so the cap is
+// about merge work and scheduling granularity, not live memory.
 const (
 	shardRangeOversample = 2
 	maxShardRanges       = 64

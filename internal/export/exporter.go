@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/pkg/errors"
+	"io"
 	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/pkg/errors"
 
 	"github.com/imex/internal/backend"
 	"github.com/imex/internal/common"
@@ -707,28 +709,26 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		return e.exportSingle(ctx, startTime)
 	}
 
-	// Look-ahead comes from --shard-buffer-mb (a total byte budget divided
-	// across the shards), never from --batch-size/--pipeline-buffer. The CLI
-	// refuses the pair when --threads>1 rather than dropping the instruction on
-	// the floor (cmd.validateParallelExportOptions), so this notice is what a
-	// caller driving the library directly gets instead of a refusal.
-	bufferMB := e.config.ShardBufferMB
-	if bufferMB <= 0 {
-		bufferMB = config.DefaultShardBufferMB
-	}
-	budgetBytes := bufferMB << 20
-	queueBlocks := shardStreamQueueBlocks(plan.numRanges, budgetBytes)
+	// Parallel export writes one temporary file per shard and merges them after
+	// every worker finishes. A bounded in-memory queue used to sit between the
+	// workers and a single writer; when the final writer fell behind (a slow
+	// disk, a large earlier shard), the queue filled, the producers blocked on
+	// their next emit, rows.Next() stopped being called, and the idle sockets
+	// were either reported as a scan stall or reaped by a cloud LB/NAT — surfacing
+	// as a MySQL "invalid connection" (packets.go). A file per shard removes that
+	// coupling: each worker writes at disk speed to its own file, so no worker
+	// ever waits for another shard's writer.
 	if e.pipelineOptionsIgnoredByParallel() {
 		common.Logger.Info("parallel export ignores pipeline options",
 			"batch_size", e.config.BatchSize,
 			"pipeline_buffer", e.config.PipelineBuffer,
-			"look_ahead_per_shard", fmt.Sprintf("%.1f MiB", float64(queueBlocks*shardBlockSize)/(1<<20)),
 			"applies_to", "single-threaded export only")
 	}
-	common.Logger.Info("parallel shard buffering",
-		"shard_buffer_mb", bufferMB,
-		"shards", plan.numRanges,
-		"look_ahead_per_shard_mib", fmt.Sprintf("%.1f", float64(queueBlocks*shardBlockSize)/(1<<20)))
+	// Every run gets a unique tag from its PID and start second, so two
+	// processes exporting to the same destination never share scratch names.
+	runTag := fmt.Sprintf("%d.%d", os.Getpid(), startTime.Unix())
+	common.Logger.Info("parallel export uses one temporary file per shard",
+		"shards", plan.numRanges, "run_tag", runTag)
 
 	// Get columns from a sample query with attribution tag
 	sampleQuery := e.config.Query + " LIMIT 0"
@@ -741,16 +741,6 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	sampleRows.Close()
 	if err != nil {
 		return errors.Wrap(err, "failed to get columns")
-	}
-
-	// One pipe per PLANNED range. The actual count may be smaller — probing can
-	// stop early when the result set is under the estimate — so the producer
-	// closes every unused pipe, letting the stream writer reach EOF instead of
-	// waiting forever. Pipes are indexed by range number, which is what keeps
-	// the writer's in-order consumption byte-identical to the batch path.
-	pipes := make([]*shardPipe, plan.numRanges)
-	for i := range pipes {
-		pipes[i] = newShardPipe(ctx, queueBlocks, shardBlockSize)
 	}
 
 	type shardResult struct {
@@ -776,29 +766,35 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		workers = plan.numRanges
 	}
 
-	// Workers claim jobs off the queue as ranges become known. The stream
-	// writer consumes pipes in range order, so a worker may export a later
-	// range before an earlier one finishes — that is fine, its bytes simply
-	// wait in pipes[idx] until the writer reaches that index.
+	// Workers claim jobs off the queue as ranges become known. Each worker writes
+	// its shard to its own temporary file with no bounded queue in front of it,
+	// so a slow disk or an early shard can never stall another shard's scan.
 	var workersWg sync.WaitGroup
 	for w := 0; w < workers; w++ {
 		workersWg.Add(1)
 		go func(workerID int) {
 			defer workersWg.Done()
 			for job := range jobs {
-				// The shard's wall time runs from claiming the range to handing
-				// over its last block, so it includes waiting for the stream
-				// writer to drain an earlier shard's pipe.
 				shardStart := time.Now()
-				rowCount, err := e.exportShard(ctx, workerID, job.idx, shardInfo, job.r, columns, pipes[job.idx])
+				tempFile := shardTempFile(e.config.Output, runTag, job.idx)
+				out, err := os.Create(tempFile)
+				var rowCount int64
+				if err != nil {
+					err = errors.Wrapf(err, "failed to create shard %d temp file", job.idx)
+				} else {
+					rowCount, err = e.exportShard(ctx, workerID, job.idx, shardInfo, job.r, columns, out)
+					if cerr := out.Close(); cerr != nil && err == nil {
+						err = errors.Wrapf(cerr, "failed to close shard %d temp file", job.idx)
+					}
+				}
 				resultCh <- shardResult{workerID: workerID, shardIdx: job.idx, rowCount: rowCount, duration: time.Since(shardStart), err: err}
 			}
 		}(w)
 	}
 
-	// Probe producer: emit each range the instant its boundary is known, so
-	// its export overlaps with the next boundary's probe. When probing stops
-	// early, close the never-filled pipes so the writer sees EOF on them.
+	// Probe producer: emit each range the instant its boundary is known, so its
+	// export overlaps with the next boundary's probe. The number actually emitted
+	// may be smaller than planned; only those shards have temp files to merge.
 	var emittedShards int64
 	go func() {
 		n := streamProbeRanges(ctx, e.db, e.sqlParser, e.config.Query, e.backend(), shardInfo, plan, firstBoundary,
@@ -807,35 +803,28 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 				jobs <- shardJob{idx: idx, r: r}
 			})
 		close(jobs)
-		for i := n; i < plan.numRanges; i++ {
-			pipes[i].Close()
-		}
 		common.Logger.Info("shard ranges from streaming keyset probe",
 			"table", target.display(), "shard_key", shardInfo.Columns[0],
 			"estimated_rows", plan.total, "step", plan.step, "ranges", n, "planned", plan.numRanges)
 	}()
 
 	// Everything up to the first row of the first shard — detection, the first
-	// boundary probe, sampling, planning and pipe allocation — is setup. The
-	// remaining probes overlap with export and are not charged to setup.
+	// boundary probe, sampling and planning — is setup. The remaining probes
+	// overlap with export and are not charged to setup.
 	setupDur := time.Since(startTime)
 
-	// Consume the shards in order while they are still running.
-	streamErr := e.writeShardStream(pipes, columns)
-	if streamErr != nil {
-		common.Logger.Error("shard stream failed", "error", streamErr)
-		for _, pipe := range pipes {
-			pipe.terminate()
-		}
-	}
-
 	// All workers finish once the producer has emitted every range and closed
-	// jobs (or a stream error terminated their pipes). Only then is resultCh
-	// complete, so close it and drain every recorded shard result.
+	// jobs. Only then is resultCh complete, so close it and drain every result.
 	workersWg.Wait()
 	close(resultCh)
+	nShards := int(atomic.LoadInt64(&emittedShards))
+	tempFiles := make([]string, nShards)
+	for i := range tempFiles {
+		tempFiles[i] = shardTempFile(e.config.Output, runTag, i)
+	}
+
 	totalRows := int64(0)
-	exportErr := streamErr
+	var exportErr error
 	for result := range resultCh {
 		if result.err != nil {
 			common.Logger.Error("shard export failed", "worker", result.workerID, "shard", result.shardIdx, "error", result.err)
@@ -850,13 +839,19 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		}
 	}
 
-	// Streaming means the output file already holds whatever was written before a
-	// failure. A truncated dump is worse than no dump, because it looks complete:
-	// drop it and say so. (Temporary files used to hide this by leaving the
-	// previous output untouched.)
 	if exportErr != nil {
+		removeShardTemps(tempFiles)
 		e.removeIncompleteOutput()
 		return exportErr
+	}
+
+	// Assemble the shards in range order into ONE compression frame written to a
+	// ".sum" staging file, then rename it over the target (see mergeShardsToSum).
+	// A single frame for the whole stream is what keeps a compressed parallel
+	// dump byte-identical to a --threads 1 dump.
+	if err := e.mergeShardsToSum(tempFiles, columns, runTag); err != nil {
+		e.removeIncompleteOutput()
+		return err
 	}
 
 	duration := time.Since(startTime)
@@ -873,21 +868,15 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	return nil
 }
 
-// exportShard serializes one shard into its pipe; the stream writer owns the
-// output file and consumes the pipes in shard order.
-func (e *Exporter) exportShard(ctx context.Context, workerID int, shardIdx int, shardInfo *ShardInfo, shardRange ShardRange, columns []string, out *shardPipe) (rowCount int64, err error) {
-	// Serialize the shard into its pipe. The stream writer consumes pipes in shard
-	// order, so it must see a close on every exit path — including the setup
-	// failures below (a bad query, a refused connection, a rejected shard SQL) —
-	// or it waits for an EOF that never arrives and the whole export hangs. It is
-	// registered first so nothing can return before the shard is handed over, and
-	// because defer is LIFO it still runs after releaseDB's defer, keeping the
-	// connection the first thing given up.
-	defer func() {
-		if cerr := out.Close(); cerr != nil && err == nil {
-			err = errors.Wrapf(cerr, "failed to finish shard %d output", shardIdx)
-		}
-	}()
+// exportShard serializes one shard into its own writer. In the parallel path
+// each shard owns a temporary file (see exportParallel): writing straight to a
+// file with no bounded queue in between removes the head-of-line blocking that
+// made a slow final writer stall every producer's rows.Next() — and the idle
+// sockets that follow — on large exports. out is io.Writer so callers can hand
+// it a file (parallel) or, in tests, any buffered sink. The caller owns closing
+// out; exportShard only writes bytes and manages its database connection.
+func (e *Exporter) exportShard(ctx context.Context, workerID int, shardIdx int, shardInfo *ShardInfo, shardRange ShardRange, columns []string, out io.Writer) (rowCount int64, err error) {
+	common.Logger.Info("shard export begin", "worker", workerID, "shard", shardIdx)
 
 	// Build shard-specific query using SQL parser, rendered in the grammar of the
 	// engine that has to run it: the MySQL parser hands back backticks and
@@ -916,13 +905,12 @@ func (e *Exporter) exportShard(ctx context.Context, workerID int, shardIdx int, 
 		return 0, errors.Wrapf(err, "failed to execute shard query (worker %d, SQL: %s)", workerID, preview)
 	}
 
-	// releaseDB ends this shard's consistent snapshot. It has to happen before the
-	// shard's remaining bytes are handed over: the stream writer consumes the
-	// pipes in shard order, so a shard sitting behind a slow one can wait minutes
-	// for its tail block to be accepted. By then every row is already serialised
-	// into memory, so keeping the connection through that wait holds a read
-	// transaction and an idle socket for nothing — and on a cloud link an LB/NAT
-	// idle reaper can drop exactly that socket, turning a healthy export into a
+	// releaseDB ends this shard's consistent snapshot as soon as its last row is
+	// in its own file. It is idempotent so the explicit call after the row loop
+	// and this deferred backstop cannot double-close. Ending the snapshot here
+	// (rather than at function return) keeps a read transaction and an idle
+	// socket from being held through the footer flush; on a cloud link an LB/NAT
+	// idle reaper can drop exactly that socket and turn a healthy shard into a
 	// failed one.
 	dbReleased := false
 	releaseDB := func() {
@@ -933,10 +921,6 @@ func (e *Exporter) exportShard(ctx context.Context, workerID int, shardIdx int, 
 		rows.Close()
 		db.Close()
 	}
-
-	// The shard's pipe was already promised a close at the top of this function;
-	// only the connection release is registered here, because the resources it
-	// closes do not exist until this point. LIFO makes it run before that close.
 	defer releaseDB()
 
 	// Detect YEAR columns so "0" (the wire text for YEAR(0000)) can be
@@ -969,8 +953,9 @@ func (e *Exporter) exportShard(ctx context.Context, workerID int, shardIdx int, 
 			return 0, errors.Wrap(err, "failed to extract table name")
 		}
 		sqlWriter := NewSQLWriter(out, tableName, columns, e.config.StatementSize)
-		// Same dialect-derived rule as the single-threaded path, so a sharded dump
-		// and a threads=1 dump stay byte-identical.
+		// Same dialect-derived rule as the single-threaded path, so each shard's
+		// row bytes match the corresponding threads=1 rows (the assembled dump
+		// decompresses to the single-threaded content).
 		sqlWriter.SetBinaryFormat(binaryFlags, sqlBinaryHex(e.config, string(e.backend().Engine()), hex))
 		sqlWriter.SetColumnKinds(e.backend().ColumnKinds(colTypes))
 		sqlWriter.SetSingleRowInsert(!e.config.ExtendedInsert)
@@ -1021,8 +1006,8 @@ func (e *Exporter) exportShard(ctx context.Context, workerID int, shardIdx int, 
 		// Rewrite the driver's text into the bytes this engine's dump is defined
 		// to carry, exactly as exportSingle does above. A nil fixup leaves the
 		// value untouched (every MySQL column); a PostgreSQL BOOL becomes t/f and
-		// its DATE/TIMESTAMP/FLOAT text becomes the server's own spelling, so a
-		// --threads 4 dump is byte-identical to a --threads 1 one.
+		// its DATE/TIMESTAMP/FLOAT text becomes the server's own spelling, so the
+		// assembled --threads 4 dump decompresses to the --threads 1 content.
 		for i := range rawValues {
 			if rawValues[i] == nil {
 				continue
@@ -1044,11 +1029,10 @@ func (e *Exporter) exportShard(ctx context.Context, workerID int, shardIdx int, 
 		return 0, errors.Wrap(err, "row iteration error")
 	}
 
-	// Every row of this shard is now in the writer's hands, so the snapshot is no
-	// longer needed. Release it here rather than at return: the footer flush and
-	// the pipe close below can both block until the stream writer reaches this
-	// shard, and a SQL shard can have --statement-size bytes (8 MiB by default) of
-	// buffered INSERT left to hand over.
+	// Every row of this shard is now in its file, so the snapshot is no longer
+	// needed. Release it here rather than at return: a SQL shard can still have
+	// --statement-size bytes (8 MiB by default) of buffered INSERT to flush in
+	// the footer, and that must not hold a read transaction open.
 	releaseDB()
 
 	// Write footer
@@ -1112,26 +1096,73 @@ func (e *Exporter) createShardConnection(workerID, shardIdx int) (*sql.DB, error
 	return db, nil
 }
 
-// writeShardStream writes the final output file while the shards are still
-// running: the preamble first, then every shard pipe in shard order, then the
-// footer. Consuming the pipes one at a time is what fixes the byte order; the
-// shards stay concurrent because each of them keeps producing until its own
-// queue fills up.
-func (e *Exporter) writeShardStream(pipes []*shardPipe, columns []string) error {
-	// Create final output file
-	outputFile, err := os.Create(e.config.Output)
-	if err != nil {
-		return errors.Wrap(err, "failed to create output file")
-	}
-	defer outputFile.Close()
+// shardTempFile is the per-shard scratch file path, named
+// "<output>.<pid>.<unix-second>.<idx>". The pid+second tag makes the scratch
+// names unique to one process/run, so two concurrent exports aimed at the same
+// destination never clobber each other's shards. The trailing range index is
+// what lets the merge concatenate them in key order.
+func shardTempFile(output, runTag string, idx int) string {
+	return fmt.Sprintf("%s.%s.%d", output, runTag, idx)
+}
 
-	// The header, every shard block and the footer all go through ONE file-level
-	// compression frame, so a compressed parallel dump is byte-identical to a
-	// compressed single-threaded dump (same bytes into the same encoder).
+// removeShardTemps deletes the given scratch files, tolerating files that were
+// never created or already cleaned up.
+func removeShardTemps(files []string) {
+	for _, f := range files {
+		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+			common.Logger.Warn("failed to remove shard temp file", "file", f, "error", err)
+		}
+	}
+}
+
+// mergeSumFile is the assembly staging path: the whole dump is assembled here
+// in ONE compression frame and the finished file is renamed over the target.
+// The ".sum" suffix is the hand-off marker for a fully assembled dump and keeps
+// the staging file private to this run (via runTag) under concurrent exports.
+func mergeSumFile(output, runTag string) string {
+	return fmt.Sprintf("%s.%s.sum", output, runTag)
+}
+
+// mergeShardsToSum assembles the shard files into the final dump. The preamble,
+// every shard's bytes in range order, and the footer all pass through ONE
+// file-level compression frame — so a compressed parallel dump is byte-identical
+// to a compressed single-threaded one. Shard bytes are copied with an explicit
+// Read/Write loop rather than io.Copy: the zstd/snappy encoders implement
+// io.ReaderFrom, and io.Copy would hand them the file directly, letting the
+// encoder pick its own chunking and produce a different frame even though both
+// decompress to identical bytes. The assembled file goes to a ".sum" staging
+// path and is renamed over the target only on success, so readers never see a
+// partial dump and a failure leaves no truncated file under the final name.
+func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag string) error {
+	if len(tempFiles) == 0 {
+		// No range was emitted: a plain empty output is the only honest result.
+		return errors.Wrap(os.WriteFile(e.config.Output, nil, 0o644), "failed to write empty output")
+	}
+
+	// Scratch shards are owned by this merge — drop them on every path, success
+	// or failure, so callers (and tests) never have to clean up after us.
+	defer removeShardTemps(tempFiles)
+
+	sumFile := mergeSumFile(e.config.Output, runTag)
+	outputFile, err := os.Create(sumFile)
+	if err != nil {
+		return errors.Wrap(err, "failed to create sum file")
+	}
+	closeOutput := func() { _ = outputFile.Close() }
+	committed := false
+	defer func() {
+		closeOutput()
+		if !committed {
+			if err := os.Remove(sumFile); err != nil && !os.IsNotExist(err) {
+				common.Logger.Warn("failed to remove incomplete sum file", "file", sumFile, "error", err)
+			}
+		}
+	}()
+
+	// Header, shard bytes and footer all pass through ONE compression frame.
 	out, closeCompressor := newCompressor(outputFile, e.config)
 	defer func() { _ = closeCompressor() }()
 
-	// Write header for DEL format or CREATE TABLE for SQL format
 	var sqlWriter *SQLWriter
 	switch e.config.Format {
 	case "del":
@@ -1140,16 +1171,11 @@ func (e *Exporter) writeShardStream(pipes []*shardPipe, columns []string) error 
 			if err := writer.WriteHeader(columns); err != nil {
 				return errors.Wrap(err, "failed to write header")
 			}
-			// Flush the buffered writer: the shard blocks below are written
-			// straight to outputFile, so the header must hit disk first.
 			if err := writer.Flush(); err != nil {
 				return errors.Wrap(err, "failed to flush header")
 			}
 		}
 	case "sql":
-		// The output is opened with the same writer a serial export uses, so
-		// a parallel dump can never drift from a single-threaded one in its
-		// preamble or epilogue.
 		tableName, err := e.sqlParser.ExtractTableName(e.config.Query)
 		if err != nil {
 			return errors.Wrap(err, "failed to extract table name")
@@ -1158,39 +1184,70 @@ func (e *Exporter) writeShardStream(pipes []*shardPipe, columns []string) error 
 		if err := sqlWriter.WriteHeader(columns); err != nil {
 			return errors.Wrap(err, "failed to write header")
 		}
-		// The shard blocks are written straight to outputFile, so the buffered
-		// preamble has to hit disk first.
 		if err := sqlWriter.Flush(); err != nil {
 			return errors.Wrap(err, "failed to flush header")
 		}
 	}
 
-	// Append each shard, in shard order, as its blocks arrive.
-	for i, pipe := range pipes {
-		for block := range pipe.ch {
-			if _, err := out.Write(block); err != nil {
-				return errors.Wrapf(err, "failed to write shard %d output", i)
-			}
-			// The block has reached the file, so nothing refers to it any more and
-			// the next producer fill can have it back.
-			recycleBlock(block)
+	copyBuf := make([]byte, shardBlockSize)
+	for i, tempFile := range tempFiles {
+		common.Logger.Info("shard merge begin", "shard", i)
+		shardFile, err := os.Open(tempFile)
+		if err != nil {
+			return errors.Wrapf(err, "failed to open shard %d file", i)
 		}
+		var copied int64
+		for {
+			n, readErr := shardFile.Read(copyBuf)
+			if n > 0 {
+				written, writeErr := out.Write(copyBuf[:n])
+				copied += int64(written)
+				if writeErr != nil {
+					shardFile.Close()
+					return errors.Wrapf(writeErr, "failed to write shard %d to sum", i)
+				}
+			}
+			if readErr == io.EOF {
+				break
+			}
+			if readErr != nil {
+				shardFile.Close()
+				return errors.Wrapf(readErr, "failed to read shard %d file", i)
+			}
+		}
+		if cerr := shardFile.Close(); cerr != nil {
+			return errors.Wrapf(cerr, "failed to close shard %d file", i)
+		}
+		common.Logger.Info("shard merge done", "shard", i, "bytes", copied)
 	}
 
-	// Write footer for SQL format
 	if sqlWriter != nil {
 		if err := sqlWriter.WriteFooter(); err != nil {
 			return errors.Wrap(err, "failed to write footer")
 		}
 	}
 
-	// Flush the compression epilogue after the footer, before the deferred file
-	// Close. Idempotent with the deferred backstop above.
+	// Flush the compression epilogue and close the file BEFORE the rename: on
+	// Windows a rename over an open destination fails, and every byte (including
+	// the frame trailer) must be on disk before the file takes the final name.
 	if err := closeCompressor(); err != nil {
 		return err
 	}
+	if err := outputFile.Close(); err != nil {
+		return errors.Wrap(err, "failed to close sum file")
+	}
+	if err := os.Rename(sumFile, e.config.Output); err != nil {
+		return errors.Wrap(err, "failed to rename sum file to output")
+	}
+	committed = true
 	return nil
 }
+
+// shardBlockSize is the buffer size mergeShardsToSum uses to copy each shard
+// into the single compression frame. It matches the 256 KiB bufio the DEL/SQL
+// row writers use (both serial and parallel), which is what makes a compressed
+// parallel dump byte-identical to a single-threaded one.
+const shardBlockSize = 256 * 1024
 
 // Writer interface for different export formats
 type Writer interface {

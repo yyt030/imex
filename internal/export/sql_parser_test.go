@@ -3,6 +3,8 @@ package export
 import (
 	"strings"
 	"testing"
+
+	"github.com/imex/internal/backend"
 )
 
 func TestSplitLeadingOptimizerHint(t *testing.T) {
@@ -74,8 +76,11 @@ func TestBuildShardedQuery_PreservesLeadingHint(t *testing.T) {
 	if !strings.HasPrefix(out, "/*+ parallel(8) */") {
 		t.Errorf("leading hint dropped: %q", out)
 	}
-	if !strings.Contains(out, "t.id >= 0") || !strings.Contains(out, "t.id <= 100") {
+	if !strings.Contains(out, "id >= 0") || !strings.Contains(out, "id <= 100") {
 		t.Errorf("shard condition not injected: %q", out)
+	}
+	if strings.Contains(out, "t.id") {
+		t.Errorf("single-table query must not carry a redundant table qualifier: %q", out)
 	}
 }
 
@@ -248,10 +253,10 @@ func TestBuildShardedQuery_QualifiedTableName(t *testing.T) {
 	rng := ShardRange{Mins: []interface{}{int64(1)}, Maxs: []interface{}{int64(4)}, IsLast: true}
 
 	cases := map[string]string{
-		"SELECT * FROM imex_ign.qtest":     "qtest.id",
-		"SELECT * FROM `imex_ign`.`qtest`": "qtest.id",
+		"SELECT * FROM imex_ign.qtest":     "id",
+		"SELECT * FROM `imex_ign`.`qtest`": "id",
 		"SELECT * FROM imex_ign.qtest t":   "t.id",
-		"SELECT * FROM qtest":              "qtest.id",
+		"SELECT * FROM qtest":              "id",
 	}
 	for query, want := range cases {
 		out, err := p.BuildShardedQuery(query, shard, rng)
@@ -285,34 +290,34 @@ func TestBuildShardedQuery_OrdersByShardKey(t *testing.T) {
 		forbid []string // fragments that must not (user ORDER BY replaced)
 	}{
 		{
-			name:  "single key, plain table",
+			name:  "single key, plain table drops redundant qualifier",
 			query: "SELECT * FROM t",
 			shard: &ShardInfo{Columns: []string{"id"}},
-			want:  []string{"order by t.id asc"},
+			want:  []string{"order by id asc"},
 		},
 		{
-			name:  "single key, aliased table",
+			name:  "single key, aliased table keeps the alias",
 			query: "SELECT * FROM t AS u WHERE u.status = 1",
 			shard: &ShardInfo{Columns: []string{"id"}},
 			want:  []string{"order by u.id asc"},
 		},
 		{
-			name:  "schema-qualified table uses bare alias",
+			name:  "schema-qualified table drops redundant qualifier",
 			query: "SELECT * FROM imex_ign.qtest",
 			shard: &ShardInfo{Columns: []string{"id"}},
-			want:  []string{"order by qtest.id asc"},
+			want:  []string{"order by id asc"},
 		},
 		{
 			name:  "composite key keeps column order",
 			query: "SELECT * FROM t",
 			shard: &ShardInfo{Columns: []string{"tenant_id", "user_id"}},
-			want:  []string{"order by t.tenant_id asc, t.user_id asc"},
+			want:  []string{"order by tenant_id asc, user_id asc"},
 		},
 		{
 			name:   "user ORDER BY is replaced",
 			query:  "SELECT * FROM t ORDER BY created_at DESC",
 			shard:  &ShardInfo{Columns: []string{"id"}},
-			want:   []string{"order by t.id asc"},
+			want:   []string{"order by id asc"},
 			forbid: []string{"created_at"},
 		},
 	}
@@ -419,6 +424,66 @@ func TestHasComplexFeatures_AllFallbacks(t *testing.T) {
 			}
 			if c.wantHit && !strings.Contains(strings.ToLower(feat), strings.ToLower(c.wantFeat)) {
 				t.Errorf("HasComplexFeatures(%q) feature = %q, want it to contain %q", c.query, feat, c.wantFeat)
+			}
+		})
+	}
+}
+
+// TestShardQueryColumnQualifier pins the short-SQL contract: injected shard-key
+// columns carry a table qualifier only when the query binds them to one. A plain
+// single table resolves a bare `id` identically, so repeating a (possibly long)
+// table name in every probe's SELECT/WHERE/ORDER BY is pure bloat. An explicit
+// alias is the name the user's own WHERE already uses and must be kept.
+func TestShardQueryColumnQualifier(t *testing.T) {
+	p := NewSQLParser()
+	be := backend.Must(backend.EngineMySQL)
+	info := &ShardInfo{Columns: []string{"id"}, IsNumeric: []bool{true}}
+	rng := ShardRange{Mins: []interface{}{int64(1)}, Maxs: []interface{}{int64(9)}, IsLast: true}
+	boundary := []interface{}{int64(1)}
+
+	cases := []struct {
+		name      string
+		query     string
+		wantFrag  string // must appear in both the shard SELECT and the probe
+		forbidden string // must not appear (the redundant qualifier)
+	}{
+		{
+			name:      "long bare table name is dropped",
+			query:     "SELECT * FROM a_very_long_order_detail_table_name",
+			wantFrag:  "id",
+			forbidden: "a_very_long_order_detail_table_name.id",
+		},
+		{
+			name:      "schema-qualified bare table is dropped",
+			query:     "SELECT * FROM warehouse.a_very_long_table_name",
+			wantFrag:  "id",
+			forbidden: "a_very_long_table_name.id",
+		},
+		{
+			name:      "explicit alias is kept",
+			query:     "SELECT * FROM a_very_long_table_name AS x WHERE x.status = 1",
+			wantFrag:  "x.id",
+			forbidden: "a_very_long_table_name.id",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			shard, err := p.BuildShardedQueryFor(c.query, info, rng, be)
+			if err != nil {
+				t.Fatalf("BuildShardedQueryFor: %v", err)
+			}
+			probe, err := p.BuildProbeQuery(c.query, info, boundary, be, 0)
+			if err != nil {
+				t.Fatalf("BuildProbeQuery: %v", err)
+			}
+			for label, sql := range map[string]string{"shard": shard, "probe": probe} {
+				lower := strings.ToLower(sql)
+				if !strings.Contains(lower, strings.ToLower(c.wantFrag)) {
+					t.Errorf("%s %s missing %q: %s", c.name, label, c.wantFrag, sql)
+				}
+				if strings.Contains(lower, strings.ToLower(c.forbidden)) {
+					t.Errorf("%s %s still carries redundant qualifier %q: %s", c.name, label, c.forbidden, sql)
+				}
 			}
 		})
 	}

@@ -25,7 +25,7 @@ func TestBuildShardedQuery_CompositeTupleFormStaysOnRowValueEngines(t *testing.T
 		Mins: []interface{}{shardBoundary("15"), shardBoundary("1")},
 		Maxs: []interface{}{shardBoundary("30"), shardBoundary("100")},
 	}
-	want := "select * from t where (t.A, t.B) >= (15, 1) and (t.A, t.B) < (30, 100) order by t.A asc, t.B asc"
+	want := "select * from t where (A, B) >= (15, 1) and (A, B) < (30, 100) order by A asc, B asc"
 	for _, eng := range []backend.Engine{backend.EngineMySQL, backend.EnginePG} {
 		p := NewSQLParser()
 		got, err := p.BuildShardedQueryFor("SELECT * FROM t", compositeInfo(), rng, backend.Must(eng))
@@ -58,7 +58,7 @@ func TestBuildShardedQuery_CompositeExpandsLexicographicallyForDameng(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantMiddle := "select * from t where (t.A > 15 or t.A = 15 and t.B >= 1) and (t.A < 30 or t.A = 30 and t.B < 100) order by t.A asc, t.B asc"
+	wantMiddle := "select * from t where (A > 15 or A = 15 and B >= 1) and (A < 30 or A = 30 and B < 100) order by A asc, B asc"
 	if middle != wantMiddle {
 		t.Errorf("dm shard query = %q, want %q", middle, wantMiddle)
 	}
@@ -71,7 +71,7 @@ func TestBuildShardedQuery_CompositeExpandsLexicographicallyForDameng(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantLast := "select * from t where (t.A > 45 or t.A = 45 and t.B >= 1) and (t.A < 120 or t.A = 120 and t.B <= 100) order by t.A asc, t.B asc"
+	wantLast := "select * from t where (A > 45 or A = 45 and B >= 1) and (A < 120 or A = 120 and B <= 100) order by A asc, B asc"
 	if last != wantLast {
 		t.Errorf("dm last shard = %q, want %q", last, wantLast)
 	}
@@ -89,8 +89,8 @@ func TestBuildShardedQuery_CompositeThreeColumnExpansion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "select * from t where (t.A > 1 or t.A = 1 and t.B > 2 or t.A = 1 and t.B = 2 and t.C >= 3)" +
-		" and (t.A < 4 or t.A = 4 and t.B < 5 or t.A = 4 and t.B = 5 and t.C < 6) order by t.A asc, t.B asc, t.C asc"
+	want := "select * from t where (A > 1 or A = 1 and B > 2 or A = 1 and B = 2 and C >= 3)" +
+		" and (A < 4 or A = 4 and B < 5 or A = 4 and B = 5 and C < 6) order by A asc, B asc, C asc"
 	if got != want {
 		t.Errorf("dm three-column expansion = %q, want %q", got, want)
 	}
@@ -111,8 +111,8 @@ func TestBuildShardedQuery_CompositeTextKeyBoundaryQuoting(t *testing.T) {
 	if strings.Contains(got, `\'`) || strings.ContainsRune(got, '`') {
 		t.Errorf("dm composite render kept MySQL quoting: %q", got)
 	}
-	want := "select * from t where (t.A > '1' or t.A = '1' and t.NAME >= 'O''Brien')" +
-		" and (t.A < '9' or t.A = '9' and t.NAME < 'z') order by t.A asc, t.NAME asc"
+	want := "select * from t where (A > '1' or A = '1' and NAME >= 'O''Brien')" +
+		" and (A < '9' or A = '9' and NAME < 'z') order by A asc, NAME asc"
 	if got != want {
 		t.Errorf("dm composite text key = %q, want %q", got, want)
 	}

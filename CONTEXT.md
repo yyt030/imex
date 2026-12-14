@@ -1363,3 +1363,70 @@ done
 - **打包**：`make build-all`（CGO_ENABLED=0 静态）出 Linux/Windows amd64，按历史目录结构打包为 `imex-v0.71.0-linux-amd64.tar.gz`／`imex-v0.71.0-windows-amd64.zip`（含顶层目录＋二进制＋README）与 `imex-v0.71.0-SHA256SUMS.txt`，产物落仓库外 `/workspace`；`imex version` 报 `0.71.0`。
 - **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.71.0`）待 push 后回填、随下一轮带上；上版 v0.70.0 真值 `344d949`（全 `344d949e96fb9d2dfe0e0dab74538041839e606d`）随本轮带上。README v0.71.0 横幅已写、v0.70.0 已回填真值顺延。
 - **边界**：`--data` 沿用「环境变量仅明确支持才提供」规矩，未新增 `IMEX_*`；不做 `--sample`/`--threads`/`--max-rows`（评估列为后续 P1）；非同一快照的活跃写入表可能假 diff，README 已写明；数据摘要的流式＋模加累加设计详见上一轮评估，本轮不改动算法。
+
+## 七十二、252 轮代码快照（2026-12-14，「exp 打印 sql 时列名带上表名致文本过长」；未 commit/tag/push，Y 档 minor `0.71.0 → 0.72.0` 待发版兑现）
+
+- **背景**：v0.71.0 已发版（release 提交 `f7c87e9`＋轻量 tag `v0.71.0`，本地/远端四值相等、已打包）。用户反馈并行导出的探测/分片 SQL 里注入的分片键列带表名前缀（`users.id` 在 SELECT/WHERE/ORDER BY 重复三次，长表名使文本膨胀）。本轮为代码轮修复＋记账挂账，未提交。
+- **修复**：`internal/export/sql_parser.go` 新增 `(*SQLParser).columnQualifier(from)`，替代 `injectShardCondition`／`orderByShardKey`／`BuildProbeQuery` 三处的 `findShardKeyTable` 调用——单表无显式别名时返回空串（裸列），有别名保留别名，多表 JOIN 回落原逻辑；三处原有 `if alias != ""` 守卫天然兼容。只改注入片段渲染，不改解析/结果集/单线程路径/产物字节。
+- **测试**：5 个测试文件同步新契约（sql_parser／shard_probe／shard_render／shard_composite），新增 `TestShardQueryColumnQualifier` 覆盖长表名/schema 限定裸列与显式别名保留两条路径；13 包 race 全绿、gofmt／diff check／vet 净。
+- **状态**：变更记录 252 挂账 Y 档 minor `0.71.0 → 0.72.0`，待用户点名发版兑现；README 并行导出章节补一行说明，版本横幅仍 v0.71.0（代码轮不进位）。
+- **边界**：本轮不动 `--data`、不动探测采样算法、不动五面契约中的帮助/退出码/环境变量；面⑤服务端语句变（去掉冗余前缀）⇒ ≥Y。
+
+## 七十三、253 轮代码快照（2026-12-14，「补入日志」；未 commit/tag/push，并入 252 轮挂的 Y 档 minor `0.71.0 → 0.72.0`）
+
+- **背景**：前序答疑厘清并行导出是「多 worker 读 + 单 writer 写」——写侧 `writeShardStream` 单 goroutine 无 worker 身份，日志查不到「哪个 worker 在写入/导出」。用户点名「补入日志」，补两侧关联埋点。
+- **改动**：`shard_stream.go` 给 `shardPipe` 加 `workerID atomic.Int32`（-1=未认领）；`exportShard` 开头 Store workerID 并打 `shard export begin`；`writeShardStream` 收到首个 block 后回读 workerID（happens-before 保证已定型），打 `shard write begin`（shard/worker）与 `shard write done`（shard/worker/bytes/duration），空 pipe 不打。
+- **测试**：`exporter_stream_test.go` 新增 `TestWriteShardStreamLogsTieWriterToProducerWorker`（替换 Logger 为 buffer，断言 worker 回读与空片不记）；13 包 race 全绿无 DATA RACE；gofmt/diff check/vet 净。
+- **状态**：与 252 轮同挂 Y 档 minor 0.72.0，待用户点名发版兑现；README/requirements 已同步（requirements 253）。本轮不触碰 252 的 SQL 前缀修复内容，两者叠加在工作树待一笔 release 提交。
+
+## 七十四、254 轮代码快照（2026-12-14，「退回分片文件格式 + 合并重命名」；未 commit/tag/push，并入 252/253 挂的 Y 档 minor `0.71.0 → 0.72.0`）
+
+- **背景**：252/253 轮答疑定位并行导出的 stalled 误报与 packets.go `invalid connection` 同源于「按序消费 + 有界 pipe 队头阻塞」。用户拍板「退回到分片文件的格式，最终结束后合并、重命名」。该方案正是 97b19f1 当年为省一半落盘而废弃的旧实现，本轮按可靠性优先退回，并保留此后全部能力。
+- **实现**：`exportParallel` 去 pipe 改每片 `os.Create(<output>.shard_N.tmp)`，`exportShard` 收 `io.Writer`；新增 `mergeShardFiles`（header→逐片 Read/Write 追加→footer→压缩单帧→关文件→`os.Rename(.merge.tmp, output)`），失败删全部临时文件与未完成输出；删 `shard_stream.go`/`shard_stream_test.go`，`shardBlockSize` 移 exporter.go；日志 `shard export begin/completed`＋新增 `shard merge begin/done`。
+- **关键修复**：zstd/snappy Encoder 实现 `io.ReaderFrom`，`io.Copy` 会绕过我的分块让编码器自选分帧 → DEL+zstd 并行≠串行（实测）；改用显式 Read/Write 循环后 DEL/SQL 在 zstd 下 sha256 与单线程全同。snappy 并行≠串行经 baseline 复验为既有问题（pipe 方案同样），非本轮回归、不修。
+- **验证**：MySQL 8.0 20 万行 4 分片，单线程 vs 多线程 DEL/SQL/DEL+zstd/SQL+zstd sha256 全同、无临时残留、日志齐全、失败无残留、Parquet 仍降级单线程；13 包 race 全绿，gofmt/diff check/vet 净。
+- **状态**：与 252/253 同挂 0.72.0，三笔代码轮叠加在工作树未提交，待用户点名发版兑现；README 特性/参数表/并行导出章节已同步，requirements 254 记账，版本横幅仍 v0.71.0（代码轮不进位）。`--shard-buffer-mb` 保留 flag 兼容但标 reserved 不再生效。
+
+## 七十五、255 轮代码快照（2026-12-14，「临时文件名带 pid+unix」；未 commit/tag/push，并入 252/253/254 挂的 Y 档 minor `0.71.0 → 0.72.0`）
+
+- **背景**：用户要求并行导出的分片临时文件名形如「目标文件名.进程号.Unix秒数.分片号」，使并发指向同一目标的导出进程互不覆盖 scratch 文件。承接 254 的文件方案，本轮为代码轮，未提交。
+- **改动**：`exportParallel` 探测通过后生成一次 `runTag = fmt.Sprintf("%d.%d", os.Getpid(), startTime.Unix())`（全 run 共用、日志加 `run_tag`）；`shardTempFile(output, runTag, idx)` → `<output>.<pid>.<unix>.<idx>`，`mergeTempFile(output, runTag)` → `<output>.<pid>.<unix>.merge.tmp`，`mergeShardFiles(..., runTag)` 增参；worker/重建 tempFiles/merge 三处调用点同步。
+- **测试**：`exporter_stream_test.go` 加 `testRunTag` 常量同步全部路径调用，新增 `TestShardTempFileNameFormat` 锁定两类命名；`go build ./...`、`go vet ./internal/export/`、`go test ./internal/export/ -count=1` 全绿。
+- **状态**：与 252/253/254 同挂 0.72.0，四笔代码轮叠加在工作树未提交，待用户点名发版兑现；requirements 255 记账，README 无需改（文件名非用户文档契约），版本横幅仍 v0.71.0。
+- **边界**：仅本地 scratch 文件名 + 一条日志字段，五面契约全不变（服务端语句/帮助/退出码/环境变量/报告内容均不动）；不改合并顺序、单帧压缩字节一致性、失败清理与 Parquet 降级。
+
+## 七十六、256 轮代码快照（2026-12-14，「合并进第一个分片文件」；未 commit/tag/push，并入 252–255 挂的 Y 档 minor `0.71.0 → 0.72.0`）
+
+- **背景**：用户要求合并时把 5 个分片按顺序并进第一个分片文件、删临时分片、再 rename 成目标文件，不要独立的 `.merge.tmp`。约束：分片是无压缩纯数据，最终文件要前置列头 + 单一压缩帧，不能直接 O_APPEND——故第一片先让位成 `.src`，腾出路径重建为合并输出。
+- **实现**：新增 `mergeIntoFirstShard`（空片写空输出 → rename 首片让位 → `mergeShardFiles` → `removeShardTemps(src)` → 首片路径 rename 目标）供 exportParallel 与测试共用；`mergeShardFiles` 第三参改 `mergeFile string`，删除 `mergeTempFile`；新增包级 `removeShardTemps`。
+- **测试**：`TestMergeIntoFirstShardPath`（5 片按序、首片路径/.src/各片全清、目标就位）、`TestMergeShardFilesZstdByteIdentical`（5 片 zstd 合并 == 单帧字节），格式测试去 mergeTempFile 断言；diff check/vet/race 全绿。
+- **状态**：与 252–255 同挂 0.72.0，五笔代码轮叠加在工作树未提交，待用户点名发版兑现；requirements 256 记账，版本横幅仍 v0.71.0。
+- **边界**：仅 scratch 路径与内部合并流程，五面契约全不变；不改按 range idx 的合并顺序、单帧压缩字节一致性、失败删目标与 Parquet 降级。
+
+## 七十七、257 轮代码快照（2026-12-14，「并发写分片＋并发合并，.sum 暂存」；未 commit/tag/push，并入 252–256 挂的 Y 档 minor `0.71.0 → 0.72.0`）
+
+- **背景**：用户撤销 256 轮的首分片让位方案，改要『并发写分片，并发合并，不基于首分片 append』，并追加『合并临时文件带 sum 结尾、合并完成直接 rename』；AskUserQuestion 选定『分片各自压缩多帧』，接受放弃压缩下的逐字节一致。
+- **前提探针**：临时测试证 zstd/snappy Reader 可解码多独立 writer 拼接帧（验证导入可行），测完删除。
+- **实现**：删 `mergeIntoFirstShard`/`mergeShardFiles`；新增 `mergeShardsConcurrently`（N goroutine 并发 `compressShardToFrame`→各 `.frame`→`assembleSum` 按序拼进 `.sum`→rename），加 `mergeSumFile`/`shardFrameFile`；exportParallel 改调；失败删全部 scratch。
+- **一致性**：none 逐字节一致；zstd/snappy 字节不同但解压内容一致（导入侧多帧可读）——新测试 `TestNoneIsByteIdentical`/`TestCompressedFramesDecompressToSerialContent` 锁定；过时注释（compress.go/config.go/exporter.go/README 862）同步更正。
+- **状态**：与 252–256 同挂 0.72.0，六笔代码轮叠加在工作树未提交，待用户点名发版兑现；requirements 257 记账，版本横幅仍 v0.71.0。
+- **边界**：五面契约不变；按 range idx 拼接顺序、失败删目标、Parquet 降级均保留；改动集中在合并阶段与 scratch 命名。
+- **QA**：gofmt/diff check/vet 净，13 包 race 全绿，build 成。
+
+## 七十八、258 轮代码快照（2026-12-14，「回退到单帧字节一致」；未 commit/tag/push，并入 252–257 挂的 Y 档 minor `0.71.0 → 0.72.0`）
+
+- **背景**：用户撤销 257 轮的多帧方案（该方案下压缩产物与单线程字节不同），要求恢复字节一致性。单帧按序合并是唯一能同时满足文件级压缩与并行==串行逐字节一致的方案。
+- **实现**：删 `mergeShardsConcurrently`/`compressShardToFrame`/`assembleSum`/`shardFrameFile` 与 `.frame` 暂存；新增 `mergeShardsToSum`（建 `.sum`→单帧写 header→显式 Read/Write 按段号拷贝分片→footer→close→rename，`defer removeShardTemps(tempFiles)` 统一清理），exportParallel 改调；保留 255 分片命名与 257 `.sum` 暂存 rename。
+- **一致性**：`none`/`zstd`/`snappy` 三下并行与 `--threads 1` 逐字节一致，`TestMergeShardsIsByteIdentical` 用单帧参考流锁定；过时注释（compress.go/config.go/exporter.go/README 862）同步改回单帧表述。
+- **测试修正**：测试内 `min` 函数原写反（返回较大值）导致分块越界，本轮修正为标准语义。
+- **状态**：与 252–257 同挂 0.72.0，七笔代码轮叠加在工作树未提交，待用户点名发版兑现；requirements 258 记账，版本横幅仍 v0.71.0。
+- **边界**：五面契约不变；按 range idx 拼接顺序、失败删目标、Parquet 降级保留；改动集中在合并阶段与相关注释。
+- **QA**：gofmt/diff check/vet 净，13 包 race 全绿，build 成。
+
+## 七十九、v0.72.0 发版快照（2026-12-14，Y 档 minor；兑现 252–258 七笔代码轮）
+
+- **定级**：相对 v0.71.0 面⑤（SQL 去冗余表名前缀，252）、面②（worker/shard 与合并日志，253/254）、面①（`--shard-buffer-mb` 描述改 reserved，254，help diff 实测仅此一条）变；面③退出码、面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.71.0 → 0.72.0`。
+- **最终方案（258 定稿，覆盖 256 首分片让位／257 多帧两版）**：并发写独立分片文件（`<pid>.<unix>.<段号>`）→ 单文件级压缩帧按段号顺序合并列头＋各片＋footer 到 `.sum` 暂存 → rename 原子提交；`none`/`zstd`/`snappy` 与 `--threads 1` 逐字节一致（snappy 分块敏感，固定 256KiB 显式拷贝）。
+- **收口真值**：本轮 release 提交＋tag `v0.72.0` 待 push 后随下一轮回填；上版 v0.71.0 真值 `f7c87e93e094de2974703d4ae50b63c49b3b8b9b`＋tag 本轮回填 README。
+- **QA**：gofmt/diff check/vet 净，13 包 race 全绿，build 成，help diff 仅一条文案；交叉编译 linux/windows 打包 `/workspace/imex-v0.72.0-*`。
+- **状态**：单笔 release commit 把代码轮与记账并进同一笔（纪律 8），HEAD 打轻量 tag，先推 main 再推 tag（穿透验证四值），同轮打包（纪律 9）。

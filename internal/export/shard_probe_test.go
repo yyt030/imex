@@ -258,9 +258,9 @@ func TestBuildProbeQueryFirstProbeNoKeysetGuard(t *testing.T) {
 	}
 	lower := strings.ToLower(q)
 	for _, want := range []string{
-		"status",            // user WHERE preserved
-		"order by t.id asc", // keyset ordering drives the walk
-		"limit 0, 1",        // off=0
+		"status",          // user WHERE preserved
+		"order by id asc", // keyset ordering drives the walk, no redundant qualifier
+		"limit 0, 1",      // off=0
 	} {
 		if !strings.Contains(lower, want) {
 			t.Errorf("first probe missing %q: %s", want, q)
@@ -522,7 +522,7 @@ func TestPlanProbeRangesCompositeKey(t *testing.T) {
 	}
 	lower := strings.ToLower(q1)
 	// Middle shard: (10,100) < (A,B) <= (20,200) via row-value comparison.
-	if !strings.Contains(lower, "(t.a, t.b) > (10, 100)") || !strings.Contains(lower, "(t.a, t.b) <= (20, 200)") {
+	if !strings.Contains(lower, "(a, b) > (10, 100)") || !strings.Contains(lower, "(a, b) <= (20, 200)") {
 		t.Errorf("composite middle range SQL wrong: %s", q1)
 	}
 	// Open ends: first has only `<= (10, 100)`, last only `> (20, 200)`.
@@ -534,10 +534,10 @@ func TestPlanProbeRangesCompositeKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.ToLower(q0), "(t.a, t.b) <= (10, 100)") {
+	if !strings.Contains(strings.ToLower(q0), "(a, b) <= (10, 100)") {
 		t.Errorf("first composite range SQL wrong: %s", q0)
 	}
-	if !strings.Contains(strings.ToLower(qLast), "(t.a, t.b) > (20, 200)") {
+	if !strings.Contains(strings.ToLower(qLast), "(a, b) > (20, 200)") {
 		t.Errorf("last composite range SQL wrong: %s", qLast)
 	}
 }

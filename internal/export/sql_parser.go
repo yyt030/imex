@@ -342,8 +342,7 @@ func (p *SQLParser) injectShardCondition(stmt *sqlparser.Select, shardInfo *Shar
 		return
 	}
 
-	tableAliases := p.buildTableAliasMap(stmt.From)
-	shardTableAlias := p.findShardKeyTable(shardInfo.Columns, tableAliases)
+	shardTableAlias := p.columnQualifier(stmt.From)
 
 	if shardTableAlias != "" {
 		condition = p.qualifyCondition(condition, shardTableAlias)
@@ -379,7 +378,7 @@ func (p *SQLParser) orderByShardKey(stmt *sqlparser.Select, shardInfo *ShardInfo
 	if len(stmt.From) == 0 || len(shardInfo.Columns) == 0 {
 		return
 	}
-	alias := p.findShardKeyTable(shardInfo.Columns, p.buildTableAliasMap(stmt.From))
+	alias := p.columnQualifier(stmt.From)
 	orderBy := make(sqlparser.OrderBy, 0, len(shardInfo.Columns))
 	for _, col := range shardInfo.Columns {
 		var colExpr *sqlparser.ColName
@@ -446,6 +445,25 @@ func (p *SQLParser) findShardKeyTable(columns []string, tableAliases map[string]
 		return alias
 	}
 	return ""
+}
+
+// columnQualifier decides whether injected shard-key columns carry a table
+// qualifier. A single-table query with no explicit alias binds a bare `id` to
+// the same column as `users.id`, so the qualifier is dropped: the keyset probe
+// repeats it in SELECT, WHERE and ORDER BY on every boundary, and a long table
+// name there only bloats the logged and sent SQL. An explicit alias (FROM t AS
+// u) is kept because the user's own WHERE may already speak in that name, and
+// a multi-table FROM keeps its first qualifier so the injected column stays
+// unambiguous. Table names are still parsed exactly as before — only the
+// rendering of the injected fragments changes, never the query's result set.
+func (p *SQLParser) columnQualifier(from []sqlparser.TableExpr) string {
+	aliases := p.buildTableAliasMap(from)
+	if len(aliases) == 1 {
+		if t, ok := from[0].(*sqlparser.AliasedTableExpr); ok && t.As.IsEmpty() {
+			return ""
+		}
+	}
+	return p.findShardKeyTable(nil, aliases)
 }
 
 // qualifyCondition adds table qualifier to column references in the condition
@@ -541,7 +559,7 @@ func (p *SQLParser) BuildProbeQuery(originalQuery string, shardInfo *ShardInfo, 
 
 	// Qualify the shard columns with the table alias the user's query used, if
 	// any: `FROM t AS u WHERE u.status=1` must probe `u.id`, not bare `id`.
-	alias := p.findShardKeyTable(shardInfo.Columns, p.buildTableAliasMap(sel.From))
+	alias := p.columnQualifier(sel.From)
 	keyExprs := make([]sqlparser.Expr, len(shardInfo.Columns))
 	for i, col := range shardInfo.Columns {
 		var colExpr *sqlparser.ColName

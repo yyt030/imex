@@ -141,7 +141,7 @@ func TestBuildShardedQueryForPinsBothEngines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "select * from tbl where tbl.NAME >= 'O''Brien' and tbl.NAME <= 'z' order by tbl.NAME asc"
+	want := "select * from tbl where NAME >= 'O''Brien' and NAME <= 'z' order by NAME asc"
 	if dmQuery != want {
 		t.Errorf("dm shard query = %q, want %q", dmQuery, want)
 	}
@@ -153,7 +153,7 @@ func TestBuildShardedQueryForPinsBothEngines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(pgQuery, `tbl."OFFSET" >= 1`) {
+	if !strings.Contains(pgQuery, `"OFFSET" >= 1`) {
 		t.Errorf("pg shard query lost the quoting a reserved column needs: %q", pgQuery)
 	}
 	if strings.ContainsRune(pgQuery, '`') {

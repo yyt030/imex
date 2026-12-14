@@ -27,11 +27,11 @@ import (
 // entirely. Wrapping a Parquet file here would append a frame epilogue after the
 // footer and break Stat/Seek on the container.
 //
-// One frame for the whole stream is deliberate for DEL/SQL: parallel export
-// writes its shard blocks into this same wrapper in shard order, so compressing
-// the final stream is equivalent to compressing a single-threaded stream.
-// Compressing per shard and concatenating would produce a different byte stream
-// (and break the parallel==serial contract).
+// For DEL/SQL both the single-threaded path and the parallel merge feed the
+// whole stream — preamble, shards in range order, footer — through ONE instance
+// of this wrapper, so a compressed parallel dump is byte-identical to a
+// compressed single-threaded dump. With --compress none this wrapper is a
+// pass-through.
 func newCompressor(w io.Writer, cfg *config.ExportConfig) (io.Writer, func() error) {
 	// Parquet's codec lives inside the container; see the note above.
 	if cfg.Format == config.FormatParquet || !config.CompressFile(cfg.Compress) {

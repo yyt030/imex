@@ -1,19 +1,37 @@
 package export
 
 import (
-	"context"
+	"bytes"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/imex/internal/common"
 	"github.com/imex/internal/config"
 )
 
-// streamTestExporter builds the minimal Exporter writeShardStream needs: no
-// database, because a SQL export is data-only and the merge step supplies the
-// preamble itself.
-func streamTestExporter(t *testing.T, format string, noColNames bool) *Exporter {
+// testRunTag stands in for the pid+unix-second prefix a real export generates.
+const testRunTag = "4242.1700000000"
+
+// TestShardTempFileNameFormat pins the scratch naming contract:
+// "<output>.<pid>.<unix-second>.<idx>" for shards and "<...>.sum" for the
+// single assembly staging file.
+func TestShardTempFileNameFormat(t *testing.T) {
+	if got, want := shardTempFile("/data/orders.del", "12345.1700000000", 3), "/data/orders.del.12345.1700000000.3"; got != want {
+		t.Errorf("shardTempFile = %q, want %q", got, want)
+	}
+	if got, want := mergeSumFile("/data/orders.del", "12345.1700000000"), "/data/orders.del.12345.1700000000.sum"; got != want {
+		t.Errorf("mergeSumFile = %q, want %q", got, want)
+	}
+}
+
+// mergeTestExporter builds the minimal Exporter the merge needs: no database,
+// because a parallel dump's header/footer are supplied by the merge itself.
+func mergeTestExporter(t *testing.T, format string, noColNames bool) *Exporter {
 	t.Helper()
 
 	cfg := config.NewExportConfig()
@@ -25,21 +43,16 @@ func streamTestExporter(t *testing.T, format string, noColNames bool) *Exporter 
 	return &Exporter{config: cfg, sqlParser: NewSQLParser()}
 }
 
-// filledPipe returns a closed pipe carrying content, split into blocks of the
-// given size the way a real shard writer would deliver it.
-func filledPipe(t *testing.T, content string, blockSize int) *shardPipe {
+// filledShardFile writes one shard's bytes to the temp file a worker would have
+// produced, and returns its path.
+func filledShardFile(t *testing.T, output string, idx int, content string) string {
 	t.Helper()
 
-	p := newShardPipe(context.Background(), 64, blockSize)
-	for i := 0; i < len(content); i += blockSize {
-		end := i + blockSize
-		if end > len(content) {
-			end = len(content)
-		}
-		p.ch <- []byte(content[i:end])
+	path := shardTempFile(output, testRunTag, idx)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write shard file: %v", err)
 	}
-	close(p.ch)
-	return p
+	return path
 }
 
 func readOut(t *testing.T, path string) string {
@@ -52,20 +65,18 @@ func readOut(t *testing.T, path string) string {
 	return string(b)
 }
 
-// TestWriteShardStreamSQLHasNoTableLocks pins the shape of a parallel SQL dump:
-// the two shard bodies follow in order, with neither the LOCK TABLES/UNLOCK
-// TABLES pair that used to make the dump unreplayable into an empty schema nor
-// the `SET NAMES` preamble that used to lead it. A parallel dump now starts at
-// the first INSERT, exactly like a single-threaded one.
-func TestWriteShardStreamSQLHasNoTableLocks(t *testing.T) {
-	e := streamTestExporter(t, "sql", false)
+// TestMergeShardsSQLHasNoTableLocks pins the shape of a parallel SQL dump: the
+// two shard bodies follow in order, with no LOCK/UNLOCK pair and no SET NAMES
+// preamble. A parallel dump starts at the first INSERT, like a serial one.
+func TestMergeShardsSQLHasNoTableLocks(t *testing.T) {
+	e := mergeTestExporter(t, "sql", false)
 
-	pipes := []*shardPipe{
-		filledPipe(t, "INSERT INTO `users` (`id`) VALUES (1);\n", 1<<20),
-		filledPipe(t, "INSERT INTO `users` (`id`) VALUES (2);\n", 1<<20),
+	files := []string{
+		filledShardFile(t, e.config.Output, 0, "INSERT INTO `users` (`id`) VALUES (1);\n"),
+		filledShardFile(t, e.config.Output, 1, "INSERT INTO `users` (`id`) VALUES (2);\n"),
 	}
-	if err := e.writeShardStream(pipes, []string{"id"}); err != nil {
-		t.Fatalf("writeShardStream: %v", err)
+	if err := e.mergeShardsToSum(files, []string{"id"}, testRunTag); err != nil {
+		t.Fatalf("mergeShardsToSum: %v", err)
 	}
 
 	out := readOut(t, e.config.Output)
@@ -75,20 +86,17 @@ func TestWriteShardStreamSQLHasNoTableLocks(t *testing.T) {
 	if got := strings.Count(out, "SET NAMES"); got != 0 {
 		t.Errorf("expected no SET NAMES preamble, got %d in:\n%s", got, out)
 	}
-
-	// With no preamble, the file leads with the first shard's INSERT and the
-	// shards stay in order.
-	firstRow := strings.Index(out, "VALUES (1)")
-	secondRow := strings.Index(out, "VALUES (2)")
 	if !strings.HasPrefix(out, "INSERT INTO") {
 		t.Errorf("parallel dump must lead with an INSERT, got:\n%s", out)
 	}
+	firstRow := strings.Index(out, "VALUES (1)")
+	secondRow := strings.Index(out, "VALUES (2)")
 	if !(firstRow >= 0 && firstRow < secondRow) {
 		t.Errorf("unexpected statement order in:\n%s", out)
 	}
 }
 
-func TestWriteShardStream_DelHeaderOnlyWhenColumnNamesRequested(t *testing.T) {
+func TestMergeShards_DelHeaderOnlyWhenColumnNamesRequested(t *testing.T) {
 	cases := []struct {
 		name       string
 		noColNames bool
@@ -99,13 +107,13 @@ func TestWriteShardStream_DelHeaderOnlyWhenColumnNamesRequested(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			e := streamTestExporter(t, "del", c.noColNames)
-			pipes := []*shardPipe{
-				filledPipe(t, "1,\"a\"\n", 1<<20),
-				filledPipe(t, "2,\"b\"\n", 1<<20),
+			e := mergeTestExporter(t, "del", c.noColNames)
+			files := []string{
+				filledShardFile(t, e.config.Output, 0, "1,\"a\"\n"),
+				filledShardFile(t, e.config.Output, 1, "2,\"b\"\n"),
 			}
-			if err := e.writeShardStream(pipes, []string{"id", "name"}); err != nil {
-				t.Fatalf("writeShardStream: %v", err)
+			if err := e.mergeShardsToSum(files, []string{"id", "name"}, testRunTag); err != nil {
+				t.Fatalf("mergeShardsToSum: %v", err)
 			}
 			out := readOut(t, e.config.Output)
 			hasHeader := strings.HasPrefix(out, `"id","name"`)
@@ -119,20 +127,224 @@ func TestWriteShardStream_DelHeaderOnlyWhenColumnNamesRequested(t *testing.T) {
 	}
 }
 
-// A shard split across many blocks must land in the output contiguously and in
-// order, which is the property the concatenated temporary files used to give.
-func TestWriteShardStream_KeepsBlockBoundariesIntact(t *testing.T) {
-	e := streamTestExporter(t, "del", true)
+// Multiple shard files must land in the output contiguously and in order.
+func TestMergeShards_KeepsShardBoundariesIntact(t *testing.T) {
+	e := mergeTestExporter(t, "del", true)
 
-	// 3 blocks per shard, each shard carrying a marker per block.
-	pipeA := filledPipe(t, "AAAA1\nAAAA2\nAAAA3\n", 6)
-	pipeB := filledPipe(t, "BBBB1\nBBBB2\nBBBB3\n", 6)
-	if err := e.writeShardStream([]*shardPipe{pipeA, pipeB}, []string{"id"}); err != nil {
-		t.Fatalf("writeShardStream: %v", err)
+	files := []string{
+		filledShardFile(t, e.config.Output, 0, "AAAA1\nAAAA2\nAAAA3\n"),
+		filledShardFile(t, e.config.Output, 1, "BBBB1\nBBBB2\nBBBB3\n"),
+	}
+	if err := e.mergeShardsToSum(files, []string{"id"}, testRunTag); err != nil {
+		t.Fatalf("mergeShardsToSum: %v", err)
 	}
 
 	want := "AAAA1\nAAAA2\nAAAA3\nBBBB1\nBBBB2\nBBBB3\n"
 	if got := readOut(t, e.config.Output); got != want {
 		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
+// A missing shard must fail the merge and leave NO final output — a truncated
+// dump wearing the final name is worse than none. All scratch files (shards and
+// the sum staging file) must be cleaned up.
+func TestMergeShards_FailureLeavesNoFinalOutput(t *testing.T) {
+	e := mergeTestExporter(t, "del", true)
+
+	existing := filledShardFile(t, e.config.Output, 0, "1,a\n")
+	missing := shardTempFile(e.config.Output, testRunTag, 1) // never created
+	if err := e.mergeShardsToSum([]string{existing, missing}, []string{"id"}, testRunTag); err == nil {
+		t.Fatal("merge with a missing shard file must fail")
+	}
+	if _, err := os.Stat(e.config.Output); !os.IsNotExist(err) {
+		t.Errorf("failed merge left a final output behind: %v", err)
+	}
+	if _, err := os.Stat(mergeSumFile(e.config.Output, testRunTag)); !os.IsNotExist(err) {
+		t.Errorf("failed merge left a sum file behind: %v", err)
+	}
+}
+
+// The merge logs a begin/done pair per shard, which is what lets an operator
+// see which range was being assembled when a merge stalls or fails.
+func TestMergeShards_LogsPerShard(t *testing.T) {
+	e := mergeTestExporter(t, "del", true)
+	files := []string{
+		filledShardFile(t, e.config.Output, 0, "1,a\n"),
+		filledShardFile(t, e.config.Output, 1, "2,b\n"),
+	}
+
+	orig := common.Logger
+	t.Cleanup(func() { common.Logger = orig })
+	var buf bytes.Buffer
+	common.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	if err := e.mergeShardsToSum(files, []string{"id"}, testRunTag); err != nil {
+		t.Fatalf("mergeShardsToSum: %v", err)
+	}
+
+	logged := buf.String()
+	for _, want := range []string{"shard merge begin", "shard merge done", "shard=0", "shard=1"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("merge log missing %q:\n%s", want, logged)
+		}
+	}
+}
+
+// Output order must be shard order (the order a single-threaded dump produces),
+// not the order workers happened to finish writing.
+func TestMergeShards_OutputOrderIsShardOrderNotFinishOrder(t *testing.T) {
+	const shards = 4
+	out := t.TempDir() + "/merged.del"
+	e := mergeTestExporter(t, "del", true)
+	e.config.Output = out
+
+	files := make([]string, shards)
+	var producers sync.WaitGroup
+	for i := shards - 1; i >= 0; i-- {
+		producers.Add(1)
+		idx := i
+		go func() {
+			defer producers.Done()
+			path := shardTempFile(out, testRunTag, idx)
+			files[idx] = path
+			body := strings.Repeat(fmt.Sprintf("S%d\n", idx), 200)
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Errorf("shard %d write: %v", idx, err)
+			}
+		}()
+	}
+	producers.Wait()
+
+	if err := e.mergeShardsToSum(files, []string{"id"}, testRunTag); err != nil {
+		t.Fatalf("mergeShardsToSum: %v", err)
+	}
+
+	got := readOut(t, out)
+	var want strings.Builder
+	for i := 0; i < shards; i++ {
+		want.WriteString(strings.Repeat(fmt.Sprintf("S%d\n", i), 200))
+	}
+	if got != want.String() {
+		t.Fatalf("output is not in shard order:\n got prefix %q\nwant prefix %q", got[:min(len(got), 40)], want.String()[:40])
+	}
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// TestMergeShardsCleansScratch pins that shards and the sum staging file are all
+// gone after a successful merge; only the target remains.
+func TestMergeShardsCleansScratch(t *testing.T) {
+	e := mergeTestExporter(t, "del", true)
+	const shards = 5
+	tempFiles := make([]string, shards)
+	for i := 0; i < shards; i++ {
+		tempFiles[i] = filledShardFile(t, e.config.Output, i, fmt.Sprintf("row-%d\n", i))
+	}
+	if err := e.mergeShardsToSum(tempFiles, []string{"id"}, testRunTag); err != nil {
+		t.Fatalf("mergeShardsToSum: %v", err)
+	}
+	var want strings.Builder
+	for i := 0; i < shards; i++ {
+		fmt.Fprintf(&want, "row-%d\n", i)
+	}
+	if got := readOut(t, e.config.Output); got != want.String() {
+		t.Errorf("output = %q, want %q", got, want.String())
+	}
+	staged := append([]string{mergeSumFile(e.config.Output, testRunTag)}, tempFiles...)
+	for _, f := range staged {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("scratch file %q still present after merge: %v", f, err)
+		}
+	}
+}
+
+// serialCompressedDump builds the reference bytes a --threads 1 export would
+// produce for a DEL file: one compression frame carrying the column header
+// followed by every row, with data fed in 256 KiB chunks exactly as the merge's
+// explicit Read/Write loop does.
+func serialCompressedDump(t *testing.T, codec string, columns []string, rows []string) []byte {
+	t.Helper()
+
+	cfg := config.NewExportConfig()
+	cfg.Format = "del"
+	cfg.Compress = codec
+	var buf bytes.Buffer
+	out, closeCompressor := newCompressor(&buf, cfg)
+	writer := NewDelWriter(out, &cfg.DelModifier, true, nil)
+	if err := writer.WriteHeader(columns); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(strings.Join(rows, ""))
+	for len(data) > 0 {
+		n := min(len(data), shardBlockSize)
+		if _, err := out.Write(data[:n]); err != nil {
+			t.Fatal(err)
+		}
+		data = data[n:]
+	}
+	if err := closeCompressor(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// TestMergeShardsIsByteIdentical pins the core contract: a parallel dump —
+// with or without compression — is byte-for-byte identical to what a serial
+// --threads 1 export produces from the same rows.
+func TestMergeShardsIsByteIdentical(t *testing.T) {
+	const shards = 5
+	rows := []string{
+		"1,a\n", "2,b\n", "3,c\n", "4,d\n", "5,e\n",
+	}
+	columns := []string{"id", "name"}
+
+	for _, codec := range []string{config.CompressionNone, config.CompressionZstd, config.CompressionSnappy} {
+		t.Run(codec, func(t *testing.T) {
+			want := serialCompressedDump(t, codec, columns, rows)
+
+			e := mergeTestExporter(t, "del", false)
+			e.config.Compress = codec
+			tempFiles := make([]string, shards)
+			for i := 0; i < shards; i++ {
+				tempFiles[i] = filledShardFile(t, e.config.Output, i, rows[i])
+			}
+			if err := e.mergeShardsToSum(tempFiles, columns, testRunTag); err != nil {
+				t.Fatalf("mergeShardsToSum: %v", err)
+			}
+			got, err := os.ReadFile(e.config.Output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("%s parallel dump not byte-identical to serial:\n got %x\nwant %x", codec, got, want)
+			}
+		})
+	}
+}
+
+func TestParallelExportPipelineOptionNotice(t *testing.T) {
+	untouched := config.NewExportConfig()
+	if (&Exporter{config: untouched}).pipelineOptionsIgnoredByParallel() {
+		t.Error("a run that left --batch-size and --pipeline-buffer at their defaults must not be told they are ignored")
+	}
+
+	widened := config.NewExportConfig()
+	widened.BatchSize = 5000
+	if !(&Exporter{config: widened}).pipelineOptionsIgnoredByParallel() {
+		t.Error("--batch-size moved off its default is exactly what the notice exists for")
+	}
+
+	synced := config.NewExportConfig()
+	synced.PipelineBuffer = 0
+	if !(&Exporter{config: synced}).pipelineOptionsIgnoredByParallel() {
+		t.Error("--pipeline-buffer 0 is a deliberate move and has to be reported too")
 	}
 }

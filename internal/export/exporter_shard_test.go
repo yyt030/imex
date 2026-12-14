@@ -1,6 +1,7 @@
 package export
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -106,16 +107,14 @@ func newFakeShardExporter(t *testing.T, f *fakeShard) *Exporter {
 // because that wait is a live read transaction plus an idle socket on the
 // server, and a cloud LB/NAT idle reaper that drops the socket fails the whole
 // export.
-func TestExportShard_ReleasesConnectionBeforePipeDrain(t *testing.T) {
+func TestExportShard_WritesIndependentOfConsumerAndReleasesConnection(t *testing.T) {
 	f := &fakeShard{rows: 3, closed: make(chan struct{})}
 	e := newFakeShardExporter(t, f)
 
-	// No look-ahead, and the consumer deliberately stays away until the property
-	// has been checked: the only thing the shard can be waiting on is handing its
-	// tail block over, which is exactly the state a shard behind a slow one is
-	// stuck in.
-	p := newShardPipe(context.Background(), 0, shardBlockSize)
-
+	// With a file (io.Writer) as the sink there is no bounded queue and no
+	// consumer to wait for: the shard writes its bytes and returns on its own.
+	// This is precisely what removes the head-of-line blocking the pipe caused.
+	var out bytes.Buffer
 	type outcome struct {
 		rows int64
 		err  error
@@ -130,48 +129,20 @@ func TestExportShard_ReleasesConnectionBeforePipeDrain(t *testing.T) {
 				IsNumeric: []bool{true},
 			},
 			ShardRange{Mins: []interface{}{int64(1)}, Maxs: []interface{}{int64(2)}},
-			[]string{"note"}, p)
+			[]string{"note"}, &out)
 		done <- outcome{rows: n, err: err}
 	}()
-
-	select {
-	case <-f.closed:
-	case <-time.After(5 * time.Second):
-		p.terminate()
-		t.Fatal("exportShard still held its connection while waiting on the shard pipe")
-	}
-
-	select {
-	case o := <-done:
-		t.Fatalf("exportShard finished before its tail was handed over: rows=%d err=%v", o.rows, o.err)
-	case <-time.After(100 * time.Millisecond):
-	}
-
-	// The consumer arrives. p.terminate() on the failure paths below releases a
-	// shard that is blocked handing its tail over, so a failing assertion cannot
-	// strand the goroutine on a pipe nobody reads.
-	drained := make(chan []byte, 1)
-	go func() {
-		var out []byte
-		for block := range p.ch {
-			out = append(out, block...)
-		}
-		drained <- out
-	}()
-
-	var out []byte
-	select {
-	case out = <-drained:
-	case <-time.After(5 * time.Second):
-		p.terminate()
-		t.Fatal("shard pipe was never closed")
-	}
 
 	var o outcome
 	select {
 	case o = <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("exportShard did not return after its pipe drained")
+		t.Fatal("exportShard blocked waiting on a consumer")
+	}
+	select {
+	case <-f.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("exportShard still held its connection after finishing")
 	}
 
 	if o.err != nil {
@@ -180,24 +151,19 @@ func TestExportShard_ReleasesConnectionBeforePipeDrain(t *testing.T) {
 	if o.rows != 3 {
 		t.Fatalf("rows = %d, want 3", o.rows)
 	}
-	if n := strings.Count(string(out), "\n"); n != 3 {
-		t.Fatalf("delivered %d rows in %d bytes, want 3", n, len(out))
+	if n := strings.Count(out.String(), "\n"); n != 3 {
+		t.Fatalf("wrote %d rows in %d bytes, want 3", n, out.Len())
 	}
 }
 
-// TestExportShard_EmptyShardReleasesConnectionAndClosesPipe covers the shape a
-// skewed parallel export spends most of its time in: a range with no rows at all
-// (or no rows yet) must give its connection straight back and still close the
-// pipe, or the in-order stream writer waits for an EOF that never arrives.
-func TestExportShard_EmptyShardReleasesConnectionAndClosesPipe(t *testing.T) {
+// TestExportShard_EmptyShardReleasesConnectionAndWritesNothing covers the shape
+// a skewed parallel export spends most of its time in: a range with no rows at
+// all must give its connection straight back and contribute no bytes.
+func TestExportShard_EmptyShardReleasesConnectionAndWritesNothing(t *testing.T) {
 	f := &fakeShard{rows: 0, closed: make(chan struct{})}
 	e := newFakeShardExporter(t, f)
 
-	// Look-ahead available and nobody consuming: the shard cannot be waiting on
-	// the pipe here, so the only reason it would not return is a resource it
-	// refused to give up.
-	p := newShardPipe(context.Background(), 4, shardBlockSize)
-
+	var out bytes.Buffer
 	done := make(chan error, 1)
 	go func() {
 		_, err := e.exportShard(context.Background(), 0, 0,
@@ -208,7 +174,7 @@ func TestExportShard_EmptyShardReleasesConnectionAndClosesPipe(t *testing.T) {
 				IsNumeric: []bool{true},
 			},
 			ShardRange{Mins: []interface{}{int64(1)}, Maxs: []interface{}{int64(2)}},
-			[]string{"note"}, p)
+			[]string{"note"}, &out)
 		done <- err
 	}()
 
@@ -218,7 +184,6 @@ func TestExportShard_EmptyShardReleasesConnectionAndClosesPipe(t *testing.T) {
 			t.Fatalf("exportShard on an empty range: %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		p.terminate()
 		t.Fatal("exportShard did not return for an empty range")
 	}
 
@@ -227,35 +192,17 @@ func TestExportShard_EmptyShardReleasesConnectionAndClosesPipe(t *testing.T) {
 	default:
 		t.Fatal("an empty shard kept its connection open")
 	}
-
-	// The pipe must be closed and carry nothing: exportShard returned, so its
-	// deferred Close ran, and an empty range produced no bytes.
-	closedCh := make(chan int, 1)
-	go func() {
-		n := 0
-		for range p.ch {
-			n++
-		}
-		closedCh <- n
-	}()
-
-	select {
-	case n := <-closedCh:
-		if n != 0 {
-			t.Fatalf("empty shard delivered %d blocks it never read", n)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("empty shard never closed its pipe")
+	if out.Len() != 0 {
+		t.Fatalf("empty shard wrote %d bytes", out.Len())
 	}
 }
 
-// TestExportShard_SetupFailuresStillClosePipe covers the three ways a shard can
-// die before it reads a single row — an unparseable base query, a connection the
-// pool refuses, a shard SQL the server rejects. Every one of them used to return
-// before the pipe close was registered, so the in-order stream writer waited for
-// an EOF that never arrived and the whole parallel export hung: no exit, no
-// error, output left at the file header.
-func TestExportShard_SetupFailuresStillClosePipe(t *testing.T) {
+// TestExportShard_SetupFailuresReturnError covers the three ways a shard can die
+// before it reads a single row — an unparseable base query, a connection the
+// pool refuses, a shard SQL the server rejects. Each must return an error; the
+// caller owns (and closes/removes) the temp file, so no shard-side cleanup is
+// needed and no consumer can be left waiting for a bytes that never come.
+func TestExportShard_SetupFailuresReturnError(t *testing.T) {
 	cases := map[string]func(*Exporter, *fakeShard){
 		"unparseable base query": func(e *Exporter, _ *fakeShard) { e.config.Query = "THIS IS NOT A SELECT" },
 		"connection refused": func(e *Exporter, _ *fakeShard) {
@@ -272,7 +219,7 @@ func TestExportShard_SetupFailuresStillClosePipe(t *testing.T) {
 			e := newFakeShardExporter(t, f)
 			breakSetup(e, f)
 
-			p := newShardPipe(context.Background(), 0, shardBlockSize)
+			var out bytes.Buffer
 			done := make(chan error, 1)
 			go func() {
 				_, err := e.exportShard(context.Background(), 0, 0,
@@ -283,34 +230,17 @@ func TestExportShard_SetupFailuresStillClosePipe(t *testing.T) {
 						IsNumeric: []bool{true},
 					},
 					ShardRange{Mins: []interface{}{int64(1)}, Maxs: []interface{}{int64(4)}},
-					[]string{"note"}, p)
+					[]string{"note"}, &out)
 				done <- err
 			}()
 
-			var err error
 			select {
-			case err = <-done:
-			case <-time.After(5 * time.Second):
-				p.terminate()
-				t.Fatal("exportShard did not return after its setup failed")
-			}
-			if err == nil {
-				t.Fatal("exportShard reported success after its setup failed")
-			}
-
-			// The consumer's view: the pipe must reach EOF rather than stay open.
-			drained := make(chan int, 1)
-			go func() {
-				n := 0
-				for range p.ch {
-					n++
+			case err := <-done:
+				if err == nil {
+					t.Fatal("exportShard reported success after its setup failed")
 				}
-				drained <- n
-			}()
-			select {
-			case <-drained:
 			case <-time.After(5 * time.Second):
-				t.Fatal("a failed shard left its pipe open — the stream writer would hang")
+				t.Fatal("exportShard did not return after its setup failed")
 			}
 		})
 	}
