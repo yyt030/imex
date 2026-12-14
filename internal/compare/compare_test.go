@@ -417,6 +417,40 @@ func TestRender(t *testing.T) {
 	}
 }
 
+// TestRenderData pins the --data block: with Data set the report carries both
+// digests and a verdict, and the summary mentions the data outcome; with Data
+// nil the output stays the structural-only shape (byte-identical contract).
+func TestRenderData(t *testing.T) {
+	rep := Compare(
+		Table{Engine: "mysql", Name: "t", Cols: []Column{{Name: "id", Type: "int(11)"}}},
+		Table{Engine: "mysql", Name: "t", Cols: []Column{{Name: "id", Type: "int(11)"}}},
+	)
+	rep.Data = &DataComparison{
+		Left:  DataDigest{Rows: 10, Digest: "aaaa"},
+		Right: DataDigest{Rows: 10, Digest: "bbbb"},
+		Same:  false, Cols: []string{"id"},
+	}
+	var buf bytes.Buffer
+	if err := Render(&buf, rep, false); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{"Data digest (full table, order-independent):", "10 rows, aaaa", "10 rows, bbbb", "result: DIFFER (1 shared columns)", "Data digests differ.", "Tables are structurally identical (strict)."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("render output missing %q:\n%s", want, out)
+		}
+	}
+	// Same-data verdict and summary wording.
+	rep.Data.Same = true
+	buf.Reset()
+	if err := Render(&buf, rep, false); err != nil {
+		t.Fatal(err)
+	}
+	if out := buf.String(); !strings.Contains(out, "result: MATCH") || !strings.Contains(out, "Data digests match.") {
+		t.Errorf("matching data report wrong:\n%s", out)
+	}
+}
+
 // TestCompareSameFields pins the split the --show-same view relies on:
 // every compared attribute lands in exactly one of Fields (differences) and
 // SameFields (matches), and neither slice's level contract leaks into the

@@ -742,6 +742,15 @@ every object). Ignored fields leave the counts and --fail-on-diff decision too,
 so a typo in an attribute name is a usage error and the active lists are
 logged at WARN.
 
+With --data the command additionally scans both tables in full and compares a
+canonical, order-independent digest of every row: columns are paired by name,
+values normalised by type family (integer, decimal, float, bool, text, binary,
+temporal) so equivalent values in different engines hash alike, and NULL is
+kept distinct from empty. It needs no ORDER BY or primary key and does not
+depend on engine collation. Only columns present on both sides take part;
+--ignore-columns drops a column from the digest too. This reads rows, not just
+the catalogue, so it costs a full scan on each side.
+
 By default the command exits 0 whether or not differences are found. With
 --fail-on-diff it exits 3 when the report contains at least one real "diff"
 (row-level spelling "word" differences alone never trigger it), so a CI job
@@ -755,6 +764,7 @@ Aliases:
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
+      --data                            Also compare full-table data digests (canonical, order-independent)
   -D, --database string                 Database of the left table (also IMEX_DATABASE)
       --default-charset string          Connection charset for the left table (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE

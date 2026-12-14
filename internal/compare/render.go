@@ -69,6 +69,10 @@ func Render(w io.Writer, rep Report, showSame bool) error {
 		}
 	}
 
+	if rep.Data != nil {
+		renderData(&b, *rep.Data)
+	}
+
 	fmt.Fprintf(&b, "\nSummary: %d same, %d word, %d diff.",
 		rep.Counts.Same, rep.Counts.Word, rep.Counts.Diff)
 	if rep.Same {
@@ -76,10 +80,32 @@ func Render(w io.Writer, rep Report, showSame bool) error {
 	} else {
 		b.WriteString("  Tables differ.")
 	}
+	if rep.Data != nil {
+		if rep.Data.Same {
+			b.WriteString("  Data digests match.")
+		} else {
+			b.WriteString("  Data digests differ.")
+		}
+	}
 	b.WriteString("\n")
 
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// renderData appends the full-table digest block. The digest is
+// order-independent, so the report prints rows and fingerprint for each side
+// and lets the reader see a count-only difference at a glance. No header row:
+// the two lines are self-labelling and the block is separated by a blank line.
+func renderData(b *strings.Builder, d DataComparison) {
+	b.WriteString("\nData digest (full table, order-independent):\n")
+	fmt.Fprintf(b, "  left:   %d rows, %s\n", d.Left.Rows, d.Left.Digest)
+	fmt.Fprintf(b, "  right:  %d rows, %s\n", d.Right.Rows, d.Right.Digest)
+	verdict := "MATCH"
+	if !d.Same {
+		verdict = "DIFFER"
+	}
+	fmt.Fprintf(b, "  result: %s (%d shared columns)\n", verdict, len(d.Cols))
 }
 
 func writeRow(b *strings.Builder, width [5]int, cells [5]string) {

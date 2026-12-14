@@ -37,6 +37,11 @@ type CompareConfig struct {
 	// has an environment variable.
 	IgnoreColumns []string
 	IgnoreAttrs   []string
+
+	// Data requests a full-table digest comparison on top of the structural
+	// report: both sides are scanned and their canonical row digests compared.
+	// Default off (structural only). There is deliberately no IMEX_DATA variable.
+	Data bool
 }
 
 // NewCompareConfig seeds both sides with the same defaults every connection

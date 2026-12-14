@@ -1353,3 +1353,13 @@ done
 - **端到端真机**（MySQL 8.0 `imex-mysql-test`，`imex_cmp` 库）：同构表 t1/t2 报 19 same、`No differences.`；同引擎 collation+comment 变更（t1/t3）恰 2 条 `DIFF table`、`--fail-on-diff` 退 3；`--show-same` 展开 19 条 SAME、摘要仍 identical；忽略 comment+collation 使 `17 same/2 diff` 变 `13 same/0 diff` 且 fail-on-diff 退 0；忽略 name 列使 `18 same/1 diff` 变 `11 same/0 diff`；未知属性退 2；生效清单以 WARN 记录；组合忽略取并集。容器已清理。
 - **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.70.0`）待 push 后回填、随下一轮带上；上版 v0.69.1 真值 `25b644e`（全 `25b644eb3c329637d50cfab3a9714d288276e52b`）随本轮带上。README v0.70.0 横幅已写、v0.69.1 已回填真值顺延为上版、v0.66.0 最旧横幅删除保持最近三版；第六十九节状态行的「待回填」是 v0.69.1 当时记录，当前以本节为准。
 - **边界**：三个新 flag 沿用「环境变量仅明确支持才提供」规矩，未新增任何 `IMEX_*`；compare 仍是离线结构比较命令，忽略列表只裁字段不改分级契约；数据摘要对比评估（用户另有「分析评估如何比对数据摘要」轮）结论为独立 `digest` 命令、本轮不实现。
+
+## 七十一、251 轮发版快照（2026-12-14，「发版并打包」；Y 档 minor 进位 0.70.0 → 0.71.0 — compare 新增 --data 全表数据摘要；同轮交叉编译打包）
+
+- **背景**：变更记录 250（代码轮）实现 `compare --data`——三点拍板（形态取 `compare --data`、接受「按列名配对＋Go 层规范编码」、默认全量精确非采样）已落地。用户点名「发版并打包」，一次性兑现该轮挂账，Y 档 minor `0.70.0 → 0.71.0`。
+- **兑现能力**：`compare`（`cmp`）新增 `--data` bool（默认 off、无环境变量），开启后追加全表数据摘要段。核心在 `internal/compare/data.go`：顺序无关累加器 `Digest`（每行 sha256 拆 4×uint64 模 `2^61-1` 累加，交换律免 `ORDER BY`／主键、加法保留重复行次数）；规范编码按类型族分派（integer `big.Int`、decimal 去尾零、bool 折叠、binary 原字节、时间 UTC RFC3339Nano），`NULL` 独立 tag 与空串区分；列配对取共有列、剔 `--ignore-columns`、空集报错；`CompareData` 判行数＋摘要，`renderData` 追加 `Data digest` 段与 `MATCH/DIFFER`；`--fail-on-diff` 覆盖数据差异，`report.Same` 保持结构语义。
+- **契约面（相对 v0.70.0）**：面①变（compare Long＋`--data` flag）、面②变（报告多数据摘要段，走 stdout 非产物文件）、面③变（`--fail-on-diff` 覆盖数据差异）、面⑤变（新增全表 SELECT）；面④ `IMEX_*` 枚举不变（新 flag 无环境变量）⇒ 按纪律 1「任一面变即 ≥Y」Y 档 minor `0.70.0 → 0.71.0`。
+- **QA**：gofmt 0、`git diff --check` 0、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿、`CGO_ENABLED=0 go build` 成；真机 MySQL 8.0 逐场景（相同数据 MATCH、单格／行数／NULL-vs-空串 DIFFER、反序插入 MATCH、忽略差异列 MATCH、`--fail-on-diff` 退 3、`--show-same` 共存、默认零回归）；oracle `## compare` Long/Flags 段与二进制逐字节 MATCH。
+- **打包**：`make build-all`（CGO_ENABLED=0 静态）出 Linux/Windows amd64，按历史目录结构打包为 `imex-v0.71.0-linux-amd64.tar.gz`／`imex-v0.71.0-windows-amd64.zip`（含顶层目录＋二进制＋README）与 `imex-v0.71.0-SHA256SUMS.txt`，产物落仓库外 `/workspace`；`imex version` 报 `0.71.0`。
+- **状态**：本轮发版兑现，收口真值（`release:` 提交 hash＋轻量 tag `v0.71.0`）待 push 后回填、随下一轮带上；上版 v0.70.0 真值 `344d949`（全 `344d949e96fb9d2dfe0e0dab74538041839e606d`）随本轮带上。README v0.71.0 横幅已写、v0.70.0 已回填真值顺延。
+- **边界**：`--data` 沿用「环境变量仅明确支持才提供」规矩，未新增 `IMEX_*`；不做 `--sample`/`--threads`/`--max-rows`（评估列为后续 P1）；非同一快照的活跃写入表可能假 diff，README 已写明；数据摘要的流式＋模加累加设计详见上一轮评估，本轮不改动算法。

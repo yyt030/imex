@@ -66,6 +66,15 @@ every object). Ignored fields leave the counts and --fail-on-diff decision too,
 so a typo in an attribute name is a usage error and the active lists are
 logged at WARN.
 
+With --data the command additionally scans both tables in full and compares a
+canonical, order-independent digest of every row: columns are paired by name,
+values normalised by type family (integer, decimal, float, bool, text, binary,
+temporal) so equivalent values in different engines hash alike, and NULL is
+kept distinct from empty. It needs no ORDER BY or primary key and does not
+depend on engine collation. Only columns present on both sides take part;
+--ignore-columns drops a column from the digest too. This reads rows, not just
+the catalogue, so it costs a full scan on each side.
+
 By default the command exits 0 whether or not differences are found. With
 --fail-on-diff it exits 3 when the report contains at least one real "diff"
 (row-level spelling "word" differences alone never trigger it), so a CI job
@@ -105,6 +114,8 @@ func registerCompareFlags(cmd *cobra.Command, cfg *config.CompareConfig) {
 		"Skip columns (case-insensitive, comma-separated or repeatable)")
 	f.StringSliceVar(&cfg.IgnoreAttrs, "ignore-attrs", nil,
 		"Skip attrs: "+strings.Join(compare.ValidAttrs, ","))
+	f.BoolVar(&cfg.Data, "data", false,
+		"Also compare full-table data digests (canonical, order-independent)")
 
 	// --- right side: symmetric --to-* flags (no shorthands; -h/-P/-u/-p/-D/-t
 	// are already taken by the left side) ---
@@ -235,6 +246,40 @@ func runCompare(cmd *cobra.Command, cfg *config.CompareConfig) error {
 			"columns", ignore.Columns, "attrs", ignore.Attrs)
 		report = report.WithIgnore(ignore)
 	}
+	// --data reads every row on both sides. The structural report is already
+	// built; the data digest is appended as an extra block and folded into Same
+	// and --fail-on-diff, so a CI gate cannot pass on identical schemas with
+	// different rows. It reuses the two connections above under a fresh bounded
+	// deadline, scoped to the shared columns after --ignore-columns.
+	if cfg.Data {
+		shared, err := compare.DigestColumns(leftTable, rightTable, ignore.Columns)
+		if err != nil {
+			return err
+		}
+		dataCtx, cancelData := context.WithTimeout(cmd.Context(), cfg.Left.SocketReadTimeout)
+		defer cancelData()
+		leftDigest, err := compare.DigestTable(dataCtx, leftDB, string(leftEngine), cfg.Left.Database, cfg.LeftTable, shared)
+		if err != nil {
+			return errors.Wrap(err, "failed to digest left table")
+		}
+		rightDigest, err := compare.DigestTable(dataCtx, rightDB, string(rightEngine), cfg.Right.Database, cfg.RightTable, shared)
+		if err != nil {
+			return errors.Wrap(err, "failed to digest right table")
+		}
+		data := compare.CompareData(leftDigest, rightDigest)
+		sharedNames := make([]string, len(shared))
+		for i, c := range shared {
+			sharedNames[i] = c.Name
+		}
+		data.Cols = sharedNames
+		report.Data = &data
+		// report.Same stays structural; the data verdict is carried by Data.Same
+		// and rendered on its own line. --fail-on-diff reads either one.
+		common.Logger.Info("compare data digest",
+			"shared-columns", len(shared), "left-rows", leftDigest.Rows,
+			"right-rows", rightDigest.Rows, "same", data.Same)
+	}
+
 	common.Logger.Info("compare completed",
 		"same", report.Same, "word", report.Counts.Word, "diff", report.Counts.Diff)
 
@@ -246,10 +291,14 @@ func runCompare(cmd *cobra.Command, cfg *config.CompareConfig) error {
 		return err
 	}
 	// The report is already on its way out; only now signal CI. Real diffs
-	// (not word-level spelling differences) with --fail-on-diff produce exit
-	// code 3 via common.DifferencesError.
-	if cfg.FailOnDiff && report.Counts.Diff > 0 {
-		return &common.DifferencesError{Diff: report.Counts.Diff}
+	// (not word-level spelling differences) and unequal data digests with
+	// --fail-on-diff produce exit code 3 via common.DifferencesError.
+	dataDiff := 0
+	if report.Data != nil && !report.Data.Same {
+		dataDiff = 1
+	}
+	if cfg.FailOnDiff && (report.Counts.Diff > 0 || dataDiff > 0) {
+		return &common.DifferencesError{Diff: report.Counts.Diff + dataDiff}
 	}
 	return nil
 }

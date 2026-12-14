@@ -125,4 +125,10 @@ type Report struct {
 		Word int
 		Diff int
 	}
+
+	// Data is set only when --data requested a full-table digest comparison.
+	// nil keeps the structural-only report byte-identical to before. Same stays
+	// the structural verdict; a data difference is carried by Data.Same and is
+	// honoured by --fail-on-diff. Render shows both verdicts on separate lines.
+	Data *DataComparison
 }

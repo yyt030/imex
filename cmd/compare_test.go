@@ -356,6 +356,34 @@ func TestIgnoreFlags(t *testing.T) {
 	// No IMEX_* variable backs either list: an env name is deliberately absent.
 }
 
+// TestDataFlag pins --data as a full-table digest switch: registered on
+// compare (and its cmp alias), default off for backward compatibility, and
+// deliberately not wired to any IMEX_* variable.
+func TestDataFlag(t *testing.T) {
+	t.Run("default off", func(t *testing.T) {
+		_, cfg := compareEnvFlags(t)
+		if cfg.Data {
+			t.Error("Data = true by default, want false (backward compatible)")
+		}
+	})
+	t.Run("explicit on", func(t *testing.T) {
+		_, cfg := compareEnvFlags(t, "--data")
+		if !cfg.Data {
+			t.Error("--data did not set Data")
+		}
+		if cfg.FailOnDiff || cfg.ShowSame {
+			t.Error("--data must not touch other compare switches")
+		}
+	})
+	leaf, _, err := rootCmd.Find([]string{"cmp", "--data"})
+	if err != nil {
+		t.Fatalf("Find(cmp --data): %v", err)
+	}
+	if leaf.Flags().Lookup("data") == nil {
+		t.Error("cmp has no --data flag")
+	}
+}
+
 // TestDifferencesErrorSignal pins the exit-code-3 signal: it is recognised
 // through wrapping, is not a usage error, and reports the diff count.
 func TestDifferencesErrorSignal(t *testing.T) {
