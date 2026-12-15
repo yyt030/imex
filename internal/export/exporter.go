@@ -1,6 +1,8 @@
 package export
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -1163,15 +1165,38 @@ func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag
 	out, closeCompressor := newCompressor(outputFile, e.config)
 	defer func() { _ = closeCompressor() }()
 
-	var sqlWriter *SQLWriter
+	// s2's snappy-compatible writer (WriterBetterCompression) chooses its
+	// compressed block boundaries from the WRITE PATTERN it sees, not just the
+	// byte stream: feeding one 256 KiB bufio produces one set of blocks, while
+	// the same bytes delivered as a lone small Write followed by big Writes
+	// produces a different set. The single-threaded path feeds the header and
+	// all rows through exactly ONE 256 KiB bufio (DelWriter/SQLWriter owns it).
+	// To stay byte-identical the merge must reproduce that exact pattern.
+	//
+	// Two details matter, both verified against the real s2 writer:
+	//  1. The header bytes must be written CONTINUOUSLY into the same bufio as
+	//     the data — not flushed on its own. So we render the header into a
+	//     small buffer first, then write it as ordinary bytes into `shared`.
+	//     Wrapping `shared` in a DelWriter and calling Flush() leaves the header
+	//     as a separate small Write and breaks snappy byte-identity.
+	//  2. Shard bytes are fed in chunks SMALLER than the bufio capacity. A full
+	//     256 KiB Write would make bufio flush the pending header first (a small
+	//     standalone Write); small writes let it accumulate to a clean 256 KiB
+	//     boundary, exactly as per-row writes do in the serial path.
+	shared := bufio.NewWriterSize(out, shardBlockSize)
+
+	// Render the header into bytes first (using the same writer logic as the
+	// serial path), then feed those bytes into `shared` like any other data.
+	var header bytes.Buffer
+	var footer []byte
 	switch e.config.Format {
 	case "del":
 		if !e.config.DelModifier.NoColNames {
-			writer := NewDelWriter(out, &e.config.DelModifier, true, nil)
-			if err := writer.WriteHeader(columns); err != nil {
+			w := NewDelWriter(&header, &e.config.DelModifier, true, nil)
+			if err := w.WriteHeader(columns); err != nil {
 				return errors.Wrap(err, "failed to write header")
 			}
-			if err := writer.Flush(); err != nil {
+			if err := w.Flush(); err != nil {
 				return errors.Wrap(err, "failed to flush header")
 			}
 		}
@@ -1180,16 +1205,30 @@ func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag
 		if err != nil {
 			return errors.Wrap(err, "failed to extract table name")
 		}
-		sqlWriter = NewSQLWriter(out, tableName, columns, e.config.StatementSize)
-		if err := sqlWriter.WriteHeader(columns); err != nil {
+		w := NewSQLWriter(&header, tableName, columns, e.config.StatementSize)
+		if err := w.WriteHeader(columns); err != nil {
 			return errors.Wrap(err, "failed to write header")
 		}
-		if err := sqlWriter.Flush(); err != nil {
+		if err := w.Flush(); err != nil {
 			return errors.Wrap(err, "failed to flush header")
 		}
+		// SQL's footer is buffered INSERT bytes; render it the same way and
+		// append it after all shard data below.
+		var fb bytes.Buffer
+		fw := NewSQLWriter(&fb, tableName, columns, e.config.StatementSize)
+		if err := fw.WriteFooter(); err != nil {
+			return errors.Wrap(err, "failed to render footer")
+		}
+		footer = fb.Bytes()
+	}
+	if _, err := shared.Write(header.Bytes()); err != nil {
+		return errors.Wrap(err, "failed to write header")
 	}
 
-	copyBuf := make([]byte, shardBlockSize)
+	// Feed shard bytes in 4 KiB chunks — smaller than the 256 KiB bufio so it
+	// accumulates to clean 256 KiB boundaries instead of flushing the pending
+	// header early. 4 KiB is a pure in-memory bufio copy, so the cost is minor.
+	copyBuf := make([]byte, 4*1024)
 	for i, tempFile := range tempFiles {
 		common.Logger.Info("shard merge begin", "shard", i)
 		shardFile, err := os.Open(tempFile)
@@ -1200,7 +1239,7 @@ func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag
 		for {
 			n, readErr := shardFile.Read(copyBuf)
 			if n > 0 {
-				written, writeErr := out.Write(copyBuf[:n])
+				written, writeErr := shared.Write(copyBuf[:n])
 				copied += int64(written)
 				if writeErr != nil {
 					shardFile.Close()
@@ -1221,10 +1260,16 @@ func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag
 		common.Logger.Info("shard merge done", "shard", i, "bytes", copied)
 	}
 
-	if sqlWriter != nil {
-		if err := sqlWriter.WriteFooter(); err != nil {
+	if len(footer) > 0 {
+		if _, err := shared.Write(footer); err != nil {
 			return errors.Wrap(err, "failed to write footer")
 		}
+	}
+
+	// Drain the shared buffer into the compressor: bytes reach `out` in the
+	// same 256 KiB chunks the single-threaded writer produces.
+	if err := shared.Flush(); err != nil {
+		return errors.Wrap(err, "failed to flush merge buffer")
 	}
 
 	// Flush the compression epilogue and close the file BEFORE the rename: on

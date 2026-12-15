@@ -1,7 +1,9 @@
 package export
 
 import (
+	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"os"
@@ -264,9 +266,13 @@ func TestMergeShardsCleansScratch(t *testing.T) {
 }
 
 // serialCompressedDump builds the reference bytes a --threads 1 export would
-// produce for a DEL file: one compression frame carrying the column header
-// followed by every row, with data fed in 256 KiB chunks exactly as the merge's
-// explicit Read/Write loop does.
+// produce for a DEL file: ONE 256 KiB bufio carries the header and every row,
+// and flushes into a single compression frame. It mirrors exportSingle's
+// DelWriter, which owns exactly one 256 KiB bufio and feeds header + rows into
+// it continuously. The header is rendered to bytes first and then written into
+// the same bufio as the rows — never flushed on its own — because s2/snappy
+// picks block boundaries from the Write pattern. Rows are fed in small chunks
+// so the bufio accumulates clean 256 KiB boundaries, as per-row writes do.
 func serialCompressedDump(t *testing.T, codec string, columns []string, rows []string) []byte {
 	t.Helper()
 
@@ -275,20 +281,31 @@ func serialCompressedDump(t *testing.T, codec string, columns []string, rows []s
 	cfg.Compress = codec
 	var buf bytes.Buffer
 	out, closeCompressor := newCompressor(&buf, cfg)
-	writer := NewDelWriter(out, &cfg.DelModifier, true, nil)
-	if err := writer.WriteHeader(columns); err != nil {
+
+	// Render the header to bytes exactly as exportSingle's DelWriter does.
+	var header bytes.Buffer
+	hw := NewDelWriter(&header, &cfg.DelModifier, true, nil)
+	if err := hw.WriteHeader(columns); err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.Flush(); err != nil {
+	if err := hw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	shared := bufio.NewWriterSize(out, shardBlockSize)
+	if _, err := shared.Write(header.Bytes()); err != nil {
 		t.Fatal(err)
 	}
 	data := []byte(strings.Join(rows, ""))
 	for len(data) > 0 {
-		n := min(len(data), shardBlockSize)
-		if _, err := out.Write(data[:n]); err != nil {
+		n := min(len(data), 4*1024)
+		if _, err := shared.Write(data[:n]); err != nil {
 			t.Fatal(err)
 		}
 		data = data[n:]
+	}
+	if err := shared.Flush(); err != nil {
+		t.Fatal(err)
 	}
 	if err := closeCompressor(); err != nil {
 		t.Fatal(err)
@@ -328,6 +345,58 @@ func TestMergeShardsIsByteIdentical(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMergeShardsSnappyLargeIsByteIdentical is the regression for a real bug:
+// s2's snappy-compatible writer chooses chunk boundaries from the Write pattern,
+// so a header flushed on its own (a lone small Write) followed by 256 KiB
+// writes produced different compressed bytes than feeding the identical stream
+// through one 256 KiB bufio — i.e. --threads N differed from --threads 1 under
+// --compress snappy. The data was large enough to span several 64 KiB snappy
+// blocks, which is why the tiny rows in TestMergeShardsIsByteIdentical never
+// caught it. Keep this test large; shrinking it can re-hide the bug.
+func TestMergeShardsSnappyLargeIsByteIdentical(t *testing.T) {
+	const shards = 5
+	const rowsPerShard = 12000 // ~360 KiB/shard → >1 MiB total, many snappy blocks
+
+	columns := []string{"id", "name", "amount"}
+	allRows := make([]string, 0, shards*rowsPerShard)
+	shardRows := make([]string, shards)
+	for s := 0; s < shards; s++ {
+		var sb strings.Builder
+		for r := 0; r < rowsPerShard; r++ {
+			id := s*rowsPerShard + r
+			line := fmt.Sprintf("%d,item-%06d,12.34\n", id, id)
+			sb.WriteString(line)
+			allRows = append(allRows, line)
+		}
+		shardRows[s] = sb.String()
+	}
+
+	want := serialCompressedDump(t, config.CompressionSnappy, columns, allRows)
+
+	e := mergeTestExporter(t, "del", false)
+	e.config.Compress = config.CompressionSnappy
+	tempFiles := make([]string, shards)
+	for i := 0; i < shards; i++ {
+		tempFiles[i] = filledShardFile(t, e.config.Output, i, shardRows[i])
+	}
+	if err := e.mergeShardsToSum(tempFiles, columns, testRunTag); err != nil {
+		t.Fatalf("mergeShardsToSum: %v", err)
+	}
+	got, err := os.ReadFile(e.config.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("snappy parallel dump not byte-identical to serial: got %d bytes sha=%x, want %d bytes sha=%x",
+			len(got), sha256Sum(got), len(want), sha256Sum(want))
+	}
+}
+
+func sha256Sum(b []byte) []byte {
+	h := sha256.Sum256(b)
+	return h[:]
 }
 
 func TestParallelExportPipelineOptionNotice(t *testing.T) {

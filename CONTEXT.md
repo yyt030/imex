@@ -1430,3 +1430,30 @@ done
 - **收口真值**：本轮 release 提交＋tag `v0.72.0` 待 push 后随下一轮回填；上版 v0.71.0 真值 `f7c87e93e094de2974703d4ae50b63c49b3b8b9b`＋tag 本轮回填 README。
 - **QA**：gofmt/diff check/vet 净，13 包 race 全绿，build 成，help diff 仅一条文案；交叉编译 linux/windows 打包 `/workspace/imex-v0.72.0-*`。
 - **状态**：单笔 release commit 把代码轮与记账并进同一笔（纪律 8），HEAD 打轻量 tag，先推 main 再推 tag（穿透验证四值），同轮打包（纪律 9）。
+
+## 八十、性能实测快照（2026-12-14，v0.72.0 二进制单/多线程导出对比；发现 snappy 字节一致性 bug，未改代码）
+
+- **环境**：本地 MariaDB 10.6（docker `imex-mariadb106`，127.0.0.1:3308，root/secret，库 imex_it），`bench_lay` 200 万行 6 列、DEL 192,687,919 B；二进制 `/workspace/imex/bin/imex-linux-amd64`（v0.72.0，commit 251b023）。`--shard-rows 200000`（10 段），每配置 2–3 轮取中位数。
+- **性能**：DEL none t1/2/4/8 = 1.36/1.07/1.03/1.01 s（t4 1.32×）；DEL snappy 1.36/1.06/1.03/1.04 s（1.32×）；SQL none 1.45/1.08/1.08/1.08 s（1.34×）；SQL extended 1.35/1.04/1.06/1.01 s（1.27×）；**DEL zstd 1.37/1.35/1.38/1.36 s（1.00×，无加速）**。数据已在页缓存，t8 无进一步提升；zstd 压缩 CPU 串行成瓶颈。
+- **一致性**：none/zstd/SQL(单行) 各线程 md5 全一致；SQL extended t1 与 t2/4/8 差 688 B（每分片边界多一条 INSERT 头，历史已知边界）；**snappy t1 与 t2/4/8 字节不一致**（47,686,088 B vs 47,689,514 B）——真实 bug。
+- **bug 根因**：`exportSingle` 写 header 后不 Flush（header 与首批数据同在 256KiB bufio），`mergeShardsToSum` 写 header 后多一次 `writer.Flush()`；snappy.NewBufferedWriter 对 Write 边界敏感 → 首块边界错位。解压后两者明文 sha256 相同、数据无误；zstd 内部缓冲吸收边界差异故一致。
+- **单测盲点**：`serialCompressedDump` 参考流也 Flush header（复刻合并路径而非真实单线程路径），故 `TestMergeShardsIsByteIdentical` 漏检。
+- **状态**：仅记账，未改代码/未发版，仍为 v0.72.0（251b023）；修复待用户点名。修复方向预案：让单线程与合并路径的 header Write 边界对齐（两处都 Flush 或都不 Flush），并让单测参考流复刻真实 `exportSingle` 行为。
+
+## 八十一、261 轮代码快照（2026-12-15，修复 snappy 并行字节一致性 bug；未 commit/tag/push）
+
+- **背景**：260 轮真实库性能测试发现 snappy 下 `--threads 1` 产物与 t2/4/8 字节不同（47,686,088 B vs 47,689,514 B），违反 258/259『三种压缩逐字节一致』契约；解压明文 sha256 相同，数据无误，纯压缩块边界差异。
+- **根因**：s2 `WriterSnappyCompat()+WriterBetterCompression()` 按 Write 调用模式切块。单线程一个 256KiB bufio 连续喂 header+行；合并路径把 header 经 `NewDelWriter(shared).Flush()` 单独写一个小块、分片按 256KiB 块写触发 header 提前 flush ⇒ Write 模式不同 ⇒ 块错位。zstd 内部吞差异、none 直通，故只有 snappy 暴露。
+- **修复**：header 先渲染到 `bytes.Buffer` 再作为普通字节连续写进 256KiB shared bufio；分片数据以 4KiB 小块喂入（不触发提前 flush）；SQL footer 同法追加；最后 shared.Flush() 排空。
+- **测试**：`serialCompressedDump` 复刻真实单线程（header 先生成字节再连续写）；新增 `TestMergeShardsSnappyLargeIsByteIdentical`（60,000 行跨多块），反向验证能抓 bug。
+- **复测**：真实库 200 万行 snappy t1/t2/t4/t8 md5 全等 `a0815aa666db…`；DEL/SQL×none/zstd/snappy 六种各线程全一致；extended-insert 仍 2 种 md5（已知边界）。
+- **状态**：与 260 同在工作树未提交，挂账 Y 档 `0.72.0 → 0.73.0`；requirements 261 记账。QA：gofmt/diff check/vet 净、13 包 race 全绿、build 成。
+
+## 八十二、v0.73.0 发版快照（2026-12-15，Y 档 minor；兑现 260–261 两轮）
+
+- **指令**：用户「发版」——兑现 260（性能实测发现 snappy bug，仅记账）＋261（修复 snappy 并行字节一致性 bug）两轮挂账。
+- **定级**：相对 v0.72.0 面②产物字节变（snappy 并行产物从 bug 态 t1≠t2/4/8 修回与 `--threads 1` 逐字节一致），帮助面/退出码/`IMEX_*`/服务端语句全不变（export help 相对 v0.72.0 二进制逐行 diff **0 行**）⇒ Y 档 minor `0.72.0 → 0.73.0`。
+- **交付**：`internal/export/exporter.go`（mergeShardsToSum 用共享 256KiB bufio + 4KiB 喂分片 + header/footer 先渲染）与 `exporter_stream_test.go`（参考流复刻真实单线程 + 新增大数据回归），连同记账 260/261/262 与 README 版本横幅并进**同一笔** `release:` 提交（纪律 8）。Makefile 版本号自动派生自 tag，免手改。
+- **收口真值**：本轮 release 提交＋tag `v0.73.0` 待 push 后随下一轮回填；上版 v0.72.0 真值 `251b02375cdce319d1920433a517f71b65df9540`＋tag 本轮回填 README。
+- **QA**：gofmt 净、`git diff --check` 净、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿、`go build ./...` 成；export help 相对 v0.72 二进制 0 行变化；顺手清除 requirements 261 行尾字面 `\n`。
+- **状态**：单笔 release commit + 轻量 tag，先推 main 再推 tag（穿透验证四值），同轮打包 `/workspace/imex-v0.73.0-*`（纪律 9）。
