@@ -382,7 +382,7 @@ func (e *Exporter) exportSingle(ctx context.Context, startTime time.Time) (err e
 
 	batchSize := e.config.BatchSize
 	if batchSize <= 0 {
-		batchSize = config.DefaultBatchSize
+		batchSize = config.DefaultExportBatchSize
 	}
 	pipelineBuffer := e.config.PipelineBuffer
 	if pipelineBuffer < 0 {
@@ -1050,7 +1050,7 @@ func (e *Exporter) exportShard(ctx context.Context, workerID int, shardIdx int, 
 // defaults rather than asking cobra keeps the notice with the code that ignores
 // the values, and stays quiet for a run that never touched them.
 func (e *Exporter) pipelineOptionsIgnoredByParallel() bool {
-	return e.config.BatchSize != config.DefaultBatchSize ||
+	return e.config.BatchSize != config.DefaultExportBatchSize ||
 		e.config.PipelineBuffer != config.DefaultPipelineBuffer
 }
 

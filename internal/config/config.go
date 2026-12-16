@@ -112,9 +112,20 @@ const (
 
 // Pipeline tuning defaults.
 //
-// DefaultBatchSize is the number of rows handed from the reader goroutine to
-// the writer in one batch. DefaultPipelineBuffer is the depth of that hand-off
-// channel, measured in batches (0 means synchronous hand-off).
+// DefaultExportBatchSize is the number of rows handed from the export reader
+// goroutine to the writer in one batch (single-threaded export only). It is
+// deliberately separate from DefaultBatchSize: a 2.09M-row benchmark measured
+// 1->100 at 1.26x faster, while 100/1000/10000 all sat in the same ~1.6s noise
+// band and 10000 raised peak RSS from 35MB to 47MB, so 100 is the sweet spot
+// and raising it buys nothing.
+//
+// DefaultBatchSize is the import-side rows-per-INSERT batch. It is a different
+// knob with a different meaning (it shapes generated INSERT statements and the
+// resulting server traffic), so it keeps its historical 1000 default and must
+// not be changed when tuning the export hand-off batch.
+//
+// DefaultPipelineBuffer is the depth of the hand-off channel, measured in
+// batches (0 means synchronous hand-off).
 //
 // These are *proportional* controls over the in-flight backlog, not a hard byte
 // ceiling: rows currently reachable from the Go heap, the driver's read buffer
@@ -123,8 +134,9 @@ const (
 // process-level soft ceiling use the Go runtime's GOMEMLIMIT environment
 // variable.
 const (
-	DefaultBatchSize      = 1000
-	DefaultPipelineBuffer = 10
+	DefaultExportBatchSize = 100
+	DefaultBatchSize       = 1000
+	DefaultPipelineBuffer  = 10
 	// DefaultShardBufferMB is the default total look-ahead budget (in MiB)
 	// shared by all shard pipes in a parallel export. A larger budget lets a
 	// producer run further ahead of the single stream writer; the memory is
@@ -464,7 +476,7 @@ func NewExportConfig() *ExportConfig {
 		SQLDialect:     string(SQLDialectAuto),
 		BlobEncoding:   string(BlobEncodingAuto),
 		Threads:        1,
-		BatchSize:      DefaultBatchSize,
+		BatchSize:      DefaultExportBatchSize,
 		PipelineBuffer: DefaultPipelineBuffer,
 		ShardBufferMB:  DefaultShardBufferMB,
 		ShardRows:      DefaultShardRows,

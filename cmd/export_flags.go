@@ -75,7 +75,7 @@ func registerExportFlags(cmd *cobra.Command) {
 
 	// Pipeline hand-off controls. Both are read only by the single-threaded path;
 	// exportParallel reports when these were moved.
-	f.IntVar(&exportCfg.BatchSize, "batch-size", config.DefaultBatchSize, "Rows per hand-off batch; with --threads>1 it is a usage error")
+	f.IntVar(&exportCfg.BatchSize, "batch-size", config.DefaultExportBatchSize, "Rows per hand-off batch; with --threads>1 it is a usage error")
 	f.IntVar(&exportCfg.PipelineBuffer, "pipeline-buffer", config.DefaultPipelineBuffer, "Hand-off queue depth in batches; --threads>1 is a usage error")
 
 	// Parallel export

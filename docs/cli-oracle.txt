@@ -699,6 +699,14 @@
 # body changes. All 23 live bodies re-diffed against the rebuilt binary: drift=0,
 # every generated line <= 118 bytes. The `## version` body stays frozen. See
 # requirements.md 223 and CONTEXT.md 四十七节.
+# Re-baselined note 47 (2026-12-16): export's --batch-size default went 1000 -> 100
+# (single-threaded hand-off batch only; the import-side --batch-size keeps its
+# 1000 default as it shapes INSERT statements). The `## export` Flags line changes
+# "(default 1000)" -> "(default 100)"; no other help body changes. Reason: a 2.09M-row
+# DEL benchmark measured 1->100 at 1.26x, 100/1000/10000 in one noise band (~1.6s),
+# and 10000 raising peak RSS 35MB -> 47MB, so 100 is the sweet spot. import help
+# stays byte-identical. See requirements.md 263 / CONTEXT.md 八十三节 and
+# /workspace/imex_export_batch_size_bench_2026-12-16.md.
 ## compare
 Compare the structure of two tables and print their differences.
 
@@ -839,7 +847,7 @@ Aliases:
   export, exp
 
 Flags:
-      --batch-size int                  Rows per hand-off batch; with --threads>1 it is a usage error (default 1000)
+      --batch-size int                  Rows per hand-off batch; with --threads>1 it is a usage error (default 100)
       --blob-encoding string            Binary encoding (auto/hex/raw) (not with --format parquet) (default "auto")
       --char-del string                 String delimiter; empty disables it (only with --format del) (default "\"")
       --col-del string                  Column delimiter (only with --format del) (default ",")

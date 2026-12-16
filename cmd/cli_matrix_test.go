@@ -869,8 +869,8 @@ func TestCLIParallelExportRejectsPipelineOptions(t *testing.T) {
 		{"threads with pipeline-buffer", with("--threads", "4", "--pipeline-buffer", "32"), true, "--pipeline-buffer"},
 		{
 			// The flag is refused at its own default: what matters is that it was
-			// passed, not which value came with it.
-			name: "threads with batch-size at the default", args: with("--threads", "4", "--batch-size", "1000"),
+			// passed, not which value came with it. The export default is 100.
+			name: "threads with batch-size at the default", args: with("--threads", "4", "--batch-size", "100"),
 			wantErr: true, errSubstr: "--batch-size",
 		},
 		{"threads 1 with batch-size", with("--threads", "1", "--batch-size", "50000"), false, ""},

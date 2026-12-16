@@ -1457,3 +1457,21 @@ done
 - **收口真值**：本轮 release 提交＋tag `v0.73.0` 待 push 后随下一轮回填；上版 v0.72.0 真值 `251b02375cdce319d1920433a517f71b65df9540`＋tag 本轮回填 README。
 - **QA**：gofmt 净、`git diff --check` 净、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿、`go build ./...` 成；export help 相对 v0.72 二进制 0 行变化；顺手清除 requirements 261 行尾字面 `\n`。
 - **状态**：单笔 release commit + 轻量 tag，先推 main 再推 tag（穿透验证四值），同轮打包 `/workspace/imex-v0.73.0-*`（纪律 9）。
+
+## 八十三、263 轮代码快照（2026-12-16，单线程 export 的 --batch-size 默认 1000→100；未 commit/tag/push）
+
+- **指令**：用户「batchsize 默认修改为100」——承接基准评估（`/workspace/imex_export_batch_size_bench_2026-12-16.md`）。
+- **基准**：v0.73.0 + MariaDB 10.6 bench_lay 209 万行 DEL 192MB，单线程 6 轮交错中位数：batch 1=1.99s/34.6MB、100=1.58s/34.3MB（1.26×）、1000=1.60s/34.9MB、10000=1.60s/47.0MB；100/1000/10000 同噪声带、10000 白抬 35% 内存 ⇒ 取甜点 100。单独复测 10000 十轮无离群，首轮 2.87s 系环境噪声。产物 md5 与 batch 无关。
+- **关键隔离**：export 与 import 原共用 `DefaultBatchSize=1000`，import 的 batch 是 INSERT 批大小、进产物语义，**不动**。新增 `DefaultExportBatchSize=100` 专供 export，export 5 处引用改指它，import 2 处零改。
+- **改点**：`config.go`（常量拆分+注释）、`export_flags.go`、`NewExportConfig`、`exporter.go`（batchSize 兜底 + pipelineOptionsIgnoredByParallel）、`cli_matrix_test.go`（at-default 用例 1000→100）、README export 参数表、`cli-oracle.txt`（help 行 + note 47）。
+- **契约面（相对 v0.73.0）**：仅面①帮助面变（export batch-size 默认值一行）；import help、产物字节、退出码、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor 挂账 `0.73.0 → 0.74.0`，待点名发版。
+- **QA**：gofmt/diff-check/vet 净、13 包 race 全绿、build 成；export help vs v0.73.0 diff 仅 1 行、import help 0 行；真实库新默认(100)与旧默认(1000)产物 md5 同为 `1bab85023b37a7509001226aa10563f6` 逐字节一致。requirements 记账 263。
+
+## 八十四、v0.74.0 发版快照（2026-12-16，Y 档 minor，已 commit/tag/push）
+
+- **指令**：用户「发版」——兑现 263 轮挂账（单线程 export `--batch-size` 默认 1000→100）。
+- **定级**：相对 v0.73.0 仅面①帮助面变（export batch-size 默认值一行 1000→100，import help 逐字节不变）；产物字节、退出码、`IMEX_*`、服务端语句全不变（export help diff vs v0.73.0 二进制仅 1 行、import help 0 行）⇒ Y 档 minor `0.73.0 → 0.74.0`。
+- **交付**：`config.go`（拆常量 `DefaultExportBatchSize=100`）、`export_flags.go`、`exporter.go`、`cli_matrix_test.go`、`README.md`、`cli-oracle.txt`（note 47），连同记账 263/264 与 README 版本横幅并进**同一笔** `release:` 提交（纪律 8）。Makefile 版本号自动派生自 tag，免手改。
+- **收口真值**：本轮 release 提交＋tag `v0.74.0` 待 push 后随下一轮回填；上版 v0.73.0 真值 `e36373901365d08bea107f99a68cf90f2a15e0cc`＋tag 本轮回填 README。
+- **QA**：gofmt 净、`git diff --check` 净、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿、`go build ./...` 成；真实库新默认(100)与旧默认(1000)产物 md5 同为 `1bab85023b37a7509001226aa10563f6` 逐字节一致。
+- **状态**：单笔 release commit + 轻量 tag，先推 main 再推 tag（穿透验证四值），同轮打包 `/workspace/imex-v0.74.0-*`（纪律 9）。
