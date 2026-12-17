@@ -73,33 +73,3 @@ type SqlfuzzCmpConfig struct {
 func NewSqlfuzzCmpConfig() *SqlfuzzCmpConfig {
 	return &SqlfuzzCmpConfig{}
 }
-
-// SqlfuzzConfig is the legacy single-command configuration, retained while
-// `imex sqlfuzz` (no subcommand) is kept as a deprecated compatibility path.
-// New code should use the three split configs above.
-type SqlfuzzConfig struct {
-	Left  Config
-	Right Config
-
-	XML string
-
-	SampleTables []string
-	SampleRows   int
-
-	Iterations  int
-	Seed        int64
-	StatementID string
-
-	Output      string
-	NoOverwrite bool
-}
-
-// NewSqlfuzzConfig seeds the legacy config's defaults.
-func NewSqlfuzzConfig() *SqlfuzzConfig {
-	return &SqlfuzzConfig{
-		Left:       defaultConfig(),
-		Right:      defaultConfig(),
-		SampleRows: 50,
-		Iterations: 20,
-	}
-}

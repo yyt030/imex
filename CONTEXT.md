@@ -1559,3 +1559,15 @@ done
 - **QA**：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 16 包全绿、`go build` 成；oracle 本轮改动的 15 段（compare 全族 + root + catalog + catalog snapshot + compare catalog + profile + compare profile）与二进制逐字节 MATCH，另 21 段为历史遗留快照漂移、本轮零改动按已发布历史不可改写纪律不动；三引擎真机 114/114 PASS、281 断言、0 FAIL/SKIP/RACE；show/compare 一致性三用例全 PASS。
 - **交付**：单笔 `release:` 提交含三批代码+记账 274/275/276/277+README 横幅+oracle 快照（纪律 8）；HEAD 打轻量 tag `v0.78.0`；先推 main 再推 tag（穿透验证四值逐项相等）；交叉编译打包 `/workspace/imex-v0.78.0-*`（纪律 9）。
 - **本轮回填上版真值**：v0.77.0 `release:` 提交 `6ac99fb`（全 `6ac99fb4ef247ca51cb5faf7ad2707a41349fa5d`）＋轻量 tag `v0.77.0`，本地/远端四值逐项相等。本版 `v0.78.0` 收口真值待下一轮带上。
+
+
+## 快照更新 — v0.79.0 发版轮（2026-12-18）
+
+- **指令**：用户「从实验场景和 Unix 编程艺术出发，评审目前的命令和选项是否要修改？是否存在重复无效命令？」→ 产出只读评审报告 `/workspace/imex-cli-review-2026-12-17.html`（基于 v0.78.0 真实命令树枚举 41 段帮助 + 19 命令 flag 集合 + 源码实现核对）→ 用户问「f1 是什么意思」（F1 = 评审第 1 条发现）→「f1 f2 修改下」→ 确认卡选「发版 v0.79.0」。Y 档 minor `0.78.0 → 0.79.0`。
+- **改动 F1（sqlfuzz 裸命令退化为纯父命令）**：此前裸 `imex sqlfuzz` 保留一份完整单体实现（`runSqlfuzz` 约 145 行自带全流程），与 gen/run/cmp 三段管道两套并行代码路径——违反 Unix「做好一件事／避免瑞士军刀」，且裸命令出单份 report、三段出可审查文件集，破坏实验可复现契约。本轮 `cmd/sqlfuzz.go` 删单体 `RunE` 改纯 usage 父命令（裸调用 exit 2、零连库、仅 -h/--help，与 compare/list/show 同形）；删死代码 `runSqlfuzz`/`validateSqlfuzzConfig`/`applyToConnEnvConfig`/`registerSqlfuzzFlags`/`registerToFlags` 与死配置 `config.SqlfuzzConfig`/`NewSqlfuzzConfig`；`sqlfuzz_test.go` 删 4 个依赖裸命令用例、新增 `TestSqlfuzzBareIsPureParent` 守卫。三段管道 gen/run/cmp 零改动。
+- **改动 F2（收敛离线日志 flag）**：`cmd/flags_common.go` 新增 `registerOfflineLogFlags(f, noun)`，`compare catalog`/`compare profile`/`sqlfuzz cmp` 复用 `--messages`/`--log-format`（此前三处逐字重复），noun 仅区分 report/analysis 一词；output/show-same/fail-on-diff 因绑定字段与文案各异保持原样，三处 help 逐字节零变化。
+- **判定保留（评审 F3/F4/F5，本轮未动）**：compare 六定义子命令（工厂化共享、与 show 六 kind 一一对应）、list/show 双命名（零成本别名）、compare table 的 obj/object 兼容别名（已发布历史不可改写）——源码核对均为机制共享而非重复实现，不为「看起来整齐」而合并。
+- **五面契约（相对 v0.78.0）**：面①帮助面变（裸 sqlfuzz 段 29 flag→1 flag、Long 文案重写）、面③退出码面变（裸 sqlfuzz 由「缺 --engine 报错」变 usage exit 2）；面②导出/导入产物字节不变、面④ `IMEX_*` 不变、面⑤服务端语句不变（三段管道零改动）⇒ Y 档 minor。
+- **QA**：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 16 包全绿、`go build` 成；oracle 全量 19 段 MATCH（sqlfuzz 段已重基线）、21 段历史遗留漂移本轮零改动；裸 sqlfuzz 与 compare/list/show 退出码同形均 exit 2、零连库；F2 三处离线命令 help 逐字节零变化；改动 8 文件 +48/−452 行（净删重复代码）。
+- **交付**：单笔 `release:` 提交含代码+记账 278/279+README 横幅+oracle sqlfuzz 段重基线（纪律 8）；HEAD 打轻量 tag `v0.79.0`；先推 main 再推 tag（HTTP/1.1 规避 GnuTLS TLS -110，穿透验证四值逐项相等）；交叉编译打包 `/workspace/imex-v0.79.0-*`（纪律 9）。
+- **本轮回填上版真值**：v0.78.0 `release:` 提交 `6d6d531`（全 `6d6d531ae10d6dfb9f18c0610422bec9abc286ce`）＋轻量 tag `v0.78.0`，本地/远端四值逐项相等。本版 `v0.79.0` 收口真值待下一轮带上。

@@ -51,8 +51,7 @@ objects too. With --fail-on-diff any change exits 3 for CI gating.`,
 	f.BoolVar(&cfg.NoOverwrite, "no-overwrite", false, "Refuse to overwrite an existing --output file")
 	f.BoolVar(&cfg.ShowSame, "show-same", false, "Also list unchanged objects")
 	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false, "Exit with code 3 when any object changed")
-	f.StringVarP(&messagesPath, "messages", "m", "", "Log/error file; the report still goes to stdout or --output")
-	f.StringVar(&logFormat, "log-format", "console", "Log layout: console or text; also IMEX_LOG_FORMAT")
+	registerOfflineLogFlags(f, "report")
 	return cmd
 }
 

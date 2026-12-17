@@ -45,8 +45,7 @@ exits 3 when any difference is found.`,
 	f.BoolVar(&cfg.NoOverwrite, "no-overwrite", false, "Refuse to overwrite an existing --output file")
 	f.BoolVar(&cfg.ShowSame, "show-same", false, "Also list unchanged tables")
 	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false, "Exit with code 3 when any difference is found")
-	f.StringVarP(&messagesPath, "messages", "m", "", "Log/error file; the report still goes to stdout or --output")
-	f.StringVar(&logFormat, "log-format", "console", "Log layout: console or text; also IMEX_LOG_FORMAT")
+	registerOfflineLogFlags(f, "report")
 	return cmd
 }
 

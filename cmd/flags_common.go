@@ -102,3 +102,16 @@ func registerConnFlags(f *pflag.FlagSet, cfg *config.Config, o connFlagOpts) {
 			"Refuse to overwrite an existing output file (default: overwrite)")
 	}
 }
+
+// registerOfflineLogFlags declares the two log-channel options shared by the
+// file-to-file comparison commands (compare catalog/profile and sqlfuzz cmp).
+// Those commands dial no database, so they do not use registerConnFlags; they
+// previously repeated these two lines verbatim. noun is the word for the
+// command's stdout artifact ("report" or "analysis") — the only wording that
+// differs — so each command's --help stays byte-for-byte identical.
+func registerOfflineLogFlags(f *pflag.FlagSet, noun string) {
+	f.StringVarP(&messagesPath, "messages", "m", "",
+		"Log/error file; the "+noun+" still goes to stdout or --output")
+	f.StringVar(&logFormat, "log-format", "console",
+		"Log layout: console or text; also IMEX_LOG_FORMAT")
+}

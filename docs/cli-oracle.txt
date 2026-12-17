@@ -2180,7 +2180,7 @@ Use "imex [command] --help" for more information about a command.
 ## sqlfuzz
 Generate random SELECTs from a MyBatis mapper and compare two databases.
 
-The supported form is a three-stage file pipeline:
+The work is a three-stage file pipeline; pick one stage as a subcommand:
 
   sqlfuzz gen   parse XML, sample values, write <id>.<seq>.sql files + manifest
   sqlfuzz run   execute a SQL file set on one database, write a JSONL report
@@ -2195,8 +2195,8 @@ against each database, then cmp the two reports:
   imex sqlfuzz run --sql-dir ./fuzzsql --report ./right.jsonl -E pg -h dbB -D db2 -u u -p pw
   imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl --fail-on-diff
 
-Running "imex sqlfuzz" directly (no subcommand) keeps the original single-shot
-behaviour for compatibility, but is deprecated; prefer the three stages above.
+Running "imex sqlfuzz" without a subcommand prints this hint and does not
+connect to either database. Pick gen, run or cmp to run a stage.
 
 Usage:
   imex sqlfuzz [flags]
@@ -2208,35 +2208,7 @@ Available Commands:
   run         Execute a generated SQL file set on one database and write a report
 
 Flags:
-      --connect-timeout duration        TCP connect timeout (default 5s)
-  -D, --database string                 Database on the left side (also IMEX_DATABASE); source of samples
-      --default-charset string          Connection charset for the left side (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
-  -?, --help                            help for sqlfuzz
-  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
-      --iterations int                  Number of random SELECTs to generate and compare (default 20)
-      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
-      --log-level string                Log level (debug/info/warn/error) (default "info")
-  -m, --messages string                 Log/error file; report still goes to stdout or --output
-      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
-  -o, --output string                   Write the report to this file (default: stdout)
-  -p, --password string                 Database password (also IMEX_PASSWORD)
-  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
-      --sample-rows int                 Rows to sample per table (LIMIT) (default 50)
-      --sample-table strings            Table to sample values/columns from on the left side (repeatable or comma-separated; required)
-      --seed int                        Random seed (0 = current time; a fixed seed reproduces a run)
-      --select-id string                Restrict generation to the <select id=...> with this id
-      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
-      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
-      --to-database string              Database of the right side (required; also IMEX_TO_DATABASE)
-      --to-default-charset string       Connection charset for the right side (default "utf8mb4")
-      --to-engine string                Engine of the right side (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
-      --to-host string                  Host of the right side (also IMEX_TO_HOST) (default "127.0.0.1")
-      --to-password string              Password for the right side (also IMEX_TO_PASSWORD)
-      --to-port int                     Port of the right side (also IMEX_TO_PORT) (default 3306)
-      --to-user string                  Username for the right side (also IMEX_TO_USER) (default "root")
-  -u, --user string                     Database username (also IMEX_USER) (default "root")
-      --xml string                      Path to the MyBatis mapper XML (required)
+  -h, --help   help for sqlfuzz
 
 Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)

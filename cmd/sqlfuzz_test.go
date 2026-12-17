@@ -4,100 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/pflag"
-
 	"github.com/imex/internal/config"
 )
-
-func validSqlfuzzConfig() *config.SqlfuzzConfig {
-	cfg := config.NewSqlfuzzConfig()
-	cfg.Left.Engine = "mysql"
-	cfg.Left.Host = "127.0.0.1"
-	cfg.Left.User = "root"
-	cfg.Left.Password = "pw"
-	cfg.Left.Database = "db1"
-	cfg.Right.Engine = "mysql"
-	cfg.Right.Host = "127.0.0.1"
-	cfg.Right.User = "root"
-	cfg.Right.Password = "pw"
-	cfg.Right.Database = "db2"
-	cfg.XML = "/tmp/mapper.xml"
-	cfg.SampleTables = []string{"users"}
-	cfg.Iterations = 10
-	cfg.SampleRows = 50
-	return cfg
-}
-
-func TestValidateSqlfuzzConfig(t *testing.T) {
-	le, _ := parseEngine("mysql")
-	re, _ := parseEngine("mysql")
-	tests := []struct {
-		name    string
-		mutate  func(*config.SqlfuzzConfig)
-		wantErr string
-	}{
-		{"valid", func(*config.SqlfuzzConfig) {}, ""},
-		{"no xml", func(c *config.SqlfuzzConfig) { c.XML = "" }, "--xml"},
-		{"no sample table", func(c *config.SqlfuzzConfig) { c.SampleTables = nil }, "--sample-table"},
-		{"iterations zero", func(c *config.SqlfuzzConfig) { c.Iterations = 0 }, "--iterations"},
-		{"sample rows zero", func(c *config.SqlfuzzConfig) { c.SampleRows = 0 }, "--sample-rows"},
-		{"no right database", func(c *config.SqlfuzzConfig) { c.Right.Database = "" }, "--to-database"},
-		{"no left password", func(c *config.SqlfuzzConfig) { c.Left.Password = "" }, "--password"},
-		{"no right password", func(c *config.SqlfuzzConfig) { c.Right.Password = "" }, "--to-password"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := validSqlfuzzConfig()
-			tt.mutate(cfg)
-			err := validateSqlfuzzConfig(cfg, le, re)
-			if tt.wantErr == "" {
-				if err != nil {
-					t.Fatalf("unexpected error: %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
-			}
-		})
-	}
-}
-
-func TestApplyToConnEnvConfig(t *testing.T) {
-	t.Setenv("IMEX_TO_ENGINE", "pg")
-	t.Setenv("IMEX_TO_HOST", "db.example.com")
-	t.Setenv("IMEX_TO_PORT", "5432")
-	t.Setenv("IMEX_TO_USER", "envuser")
-	t.Setenv("IMEX_TO_PASSWORD", "envpw")
-	t.Setenv("IMEX_TO_DATABASE", "envdb")
-
-	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
-	// Register the flags so Changed() can be consulted.
-	fs.String("to-engine", "", "")
-	fs.String("to-host", "", "")
-	fs.Int("to-port", 0, "")
-	fs.String("to-user", "", "")
-	fs.String("to-password", "", "")
-	fs.String("to-database", "", "")
-	fs.Parse([]string{"--to-host", "explicit-host"}) // explicit beats env
-
-	cfg := config.NewExecConfig().Config // a defaultConfig() copy
-	rep, err := applyToConnEnvConfig(fs, &cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// --to-host was set explicitly, so IMEX_TO_HOST must NOT overwrite it.
-	// applyToConnEnvConfig leaves the field as the constructor seeded it; in
-	// the real command pflag has already bound "explicit-host" into cfg.Host.
-	if cfg.Engine != "pg" || cfg.Host != "127.0.0.1" || cfg.Port != 5432 ||
-		cfg.User != "envuser" || cfg.Password != "envpw" || cfg.Database != "envdb" {
-		t.Fatalf("unexpected config: engine=%q host=%q port=%d user=%q pw=%q db=%q",
-			cfg.Engine, cfg.Host, cfg.Port, cfg.User, cfg.Password, cfg.Database)
-	}
-	if len(rep.used) == 0 {
-		t.Fatal("env usage report empty")
-	}
-}
 
 func TestSqlfuzzCommandRegistered(t *testing.T) {
 	found := false
@@ -112,13 +20,24 @@ func TestSqlfuzzCommandRegistered(t *testing.T) {
 	}
 }
 
-func TestSqlfuzzHelpHasRequiredFlags(t *testing.T) {
+func TestSqlfuzzBareIsPureParent(t *testing.T) {
 	cmd := newSqlfuzzCmd()
-	f := cmd.Flags()
+	// The bare command must not own any of the old single-shot flags; all work
+	// moved to gen/run/cmp, so a bare invocation only dispatches.
 	for _, name := range []string{"xml", "sample-table", "iterations", "seed", "to-engine", "to-database"} {
-		if f.Lookup(name) == nil {
-			t.Errorf("missing flag --%s", name)
+		if cmd.Flags().Lookup(name) != nil {
+			t.Errorf("bare sqlfuzz must not own --%s (single-shot path removed)", name)
 		}
+	}
+	// Bare invocation is a usage error that never dials: RunE returns a Usagef.
+	err := cmd.RunE(cmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "needs a subcommand") {
+		t.Fatalf("bare sqlfuzz must report a missing-subcommand usage error, got %v", err)
+	}
+	// An unknown positional is also rejected without connecting.
+	err = cmd.RunE(cmd, []string{"bogus"})
+	if err == nil || !strings.Contains(err.Error(), "unknown subcommand") {
+		t.Fatalf("unknown sqlfuzz subcommand must be a usage error, got %v", err)
 	}
 }
 

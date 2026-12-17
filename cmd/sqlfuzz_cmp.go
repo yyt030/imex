@@ -58,8 +58,7 @@ func registerSqlfuzzCmpFlags(cmd *cobra.Command, cfg *config.SqlfuzzCmpConfig) {
 	f.BoolVar(&cfg.ShowSame, "show-same", false, "List matching statements too, not just differences")
 	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false, "Exit 3 when any difference is found (CI gate)")
 	f.Float64Var(&cfg.LatencyRatio, "latency-ratio", 0, "Flag statements where right took >= N times left as a perf note (0 = off)")
-	f.StringVarP(&messagesPath, "messages", "m", "", "Log/error file; the analysis still goes to stdout or --output")
-	f.StringVar(&logFormat, "log-format", "console", "Log layout: console or text; also IMEX_LOG_FORMAT")
+	registerOfflineLogFlags(f, "analysis")
 }
 
 func runSqlfuzzCmp(cmd *cobra.Command, cfg *config.SqlfuzzCmpConfig) error {
