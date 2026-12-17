@@ -235,23 +235,32 @@ func (g *Generator) placeholderValue(expr string) string {
 	return g.asLiteral(name, pool[g.rng.Intn(len(pool))])
 }
 
-// asLiteral wraps a sampled text value as a SQL literal according to the
-// column's canonical family. Numeric/bool families are emitted bare; strings,
-// dates and times are single-quoted (with embedded quotes doubled). This is
-// what turns a sampled "bob" into 'bob' instead of a bare identifier.
-func (g *Generator) asLiteral(name, value string) string {
-	family := ""
+// familyFor returns the refined family for a placeholder name, matching on the
+// trailing identifier so "user.id" samples the "id" column's family. A nil
+// sampler (fully offline generation) yields "" and every literal falls back to
+// the string form.
+func (g *Generator) familyFor(name string) string {
+	if g.sampler == nil {
+		return ""
+	}
 	lower := strings.ToLower(name)
 	if i := strings.LastIndex(lower, "."); i >= 0 {
 		lower = lower[i+1:]
 	}
-	if g.sampler != nil {
-		family = g.sampler.TypeFamily[lower]
-	}
-	switch family {
-	case "integer", "decimal", "float", "bool":
+	return g.sampler.TypeFamily[lower]
+}
+
+// asLiteral wraps a sampled text value as a SQL literal according to the
+// column's refined family. Numbers and booleans are emitted bare; strings,
+// dates, times, timestamps and binary values are single-quoted (with embedded
+// quotes doubled). This is what turns a sampled "bob" into 'bob' instead of a
+// bare identifier. The numeric/date split is why DECIMAL and DATETIME must not
+// be folded into one family by the coarse backend classifier.
+func (g *Generator) asLiteral(name, value string) string {
+	switch g.familyFor(name) {
+	case "integer", "decimal", "float", "bool", "year":
 		return value
-	default:
+	default: // string, binary, date, time, timestamp, unknown
 		return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 	}
 }
@@ -371,23 +380,47 @@ func (g *Generator) sampleFor(name string) []string {
 	return g.sampler.Columns[lower]
 }
 
+// fallbackLiteral builds a type-correct literal when a column has no sampled
+// value (empty table, all-NULL column, or a placeholder whose name is absent
+// from the sampler). Each refined family produces a literal that parses on all
+// supported engines:
+//
+//	integer/year  bare whole number
+//	decimal/float bare number with a fractional part
+//	bool          0 / 1 (portable across engines that lack TRUE/FALSE literals)
+//	date          'YYYY-MM-DD'
+//	time          'HH:MM:SS'
+//	timestamp     'YYYY-MM-DD HH:MM:SS'
+//	binary/string single-quoted text
+//
+// Values are drawn from g.rng so a fixed seed stays byte-for-byte reproducible.
 func (g *Generator) fallbackLiteral(name string) string {
-	lower := strings.ToLower(name)
-	family := ""
-	if g.sampler != nil {
-		family = g.sampler.TypeFamily[lower]
-	}
+	family := g.familyFor(name)
 	switch family {
 	case "integer":
 		return fmt.Sprintf("%d", g.rng.Intn(100))
+	case "year":
+		return fmt.Sprintf("%d", 2000+g.rng.Intn(25))
 	case "decimal", "float":
-		return fmt.Sprintf("%d.%d", g.rng.Intn(100), g.rng.Intn(100))
+		return fmt.Sprintf("%d.%02d", g.rng.Intn(100), g.rng.Intn(100))
 	case "bool":
 		if g.rng.Intn(2) == 0 {
 			return "1"
 		}
 		return "0"
-	default:
+	case "date":
+		return fmt.Sprintf("'%04d-%02d-%02d'", 2020+g.rng.Intn(6), 1+g.rng.Intn(12), 1+g.rng.Intn(28))
+	case "time":
+		return fmt.Sprintf("'%02d:%02d:%02d'", g.rng.Intn(24), g.rng.Intn(60), g.rng.Intn(60))
+	case "timestamp":
+		return fmt.Sprintf("'%04d-%02d-%02d %02d:%02d:%02d'",
+			2020+g.rng.Intn(6), 1+g.rng.Intn(12), 1+g.rng.Intn(28),
+			g.rng.Intn(24), g.rng.Intn(60), g.rng.Intn(60))
+	case "binary":
+		// A plain quoted token is accepted as a byte/string predicate on every
+		// engine; sampling still supplies real hex where the column has data.
+		return fmt.Sprintf("'%d'", g.rng.Intn(1000))
+	default: // string and unknown
 		return fmt.Sprintf("'%d'", g.rng.Intn(1000))
 	}
 }

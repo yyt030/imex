@@ -719,13 +719,20 @@
 ## compare
 Compare two tables with a dedicated subcommand for each kind of check.
 
-  imex compare object   compare structure: table attributes, columns, keys, indexes
+  imex compare table    compare structure: table attributes, columns, keys, indexes
   imex compare data     compare full-table row digests (canonical, order-independent)
+  imex compare <kind>   compare object definitions (vws/trg/evt/prc/fcn/sch), normalised text
+  imex compare catalog  compare two offline snapshots from `imex catalog snapshot` (files only)
+  imex compare profile  compare two data profiles from `imex profile` (files only)
 
-Each subcommand takes two tables. The left table is named by -E/-h/-P/-u/-p/-D
-plus -t/--table, exactly like the other read commands; the right table uses the
-matching --to-* flags. The two tables may live on the same server, in different
-databases, or on different engines entirely.
+Each of table/data/<kind> takes two objects. The left object is named by
+-E/-h/-P/-u/-p/-D plus -t/--table (the object name), exactly like the other read
+commands; the right uses the matching --to-* flags. The two sides may live on the
+same server, in different databases, or on different engines entirely. compare
+catalog and compare profile are different: they read files and dial no database.
+
+The table kind compares a typed catalogue structure; data compares canonical row
+digests; the definition kinds compare DDL text (see each subcommand's help).
 
 Every --to-* option can also be supplied by an IMEX_TO_* variable (IMEX_TO_ENGINE,
 IMEX_TO_HOST, IMEX_TO_PORT, IMEX_TO_USER, IMEX_TO_PASSWORD, IMEX_TO_DATABASE,
@@ -734,7 +741,7 @@ side. The two env sets are independent: a right-side variable never falls back
 to its left-side counterpart.
 
 Running "imex compare" without a subcommand prints this hint and does not
-connect to either database. Pick object or data to run a comparison.
+connect to either database. Pick table or data to run a comparison.
 
 Usage:
   imex compare [flags]
@@ -744,8 +751,16 @@ Aliases:
   compare, cmp
 
 Available Commands:
+  catalog     Compare two catalog snapshots (offline, file to file)
   data        Compare two tables' full-table data digests (order-independent)
-  object      Compare two tables' structure (attributes, columns, keys, indexes)
+  evt         Compare two event definitions (normalised text)
+  fcn         Compare two function definitions (normalised text)
+  prc         Compare two procedure definitions (normalised text)
+  profile     Compare two data profiles (offline, file to file)
+  sch         Compare two schema definitions (normalised text)
+  table       Compare two tables' structure (attributes, columns, keys, indexes)
+  trg         Compare two trigger definitions (normalised text)
+  vws         Compare two view definitions (normalised text)
 
 Flags:
   -h, --help   help for compare
@@ -757,7 +772,7 @@ Global Flags:
 
 Use "imex compare [command] --help" for more information about a command.
 
-## compare object
+## compare table
 Compare the structure of two tables and print their differences — the
 structural half of `imex compare`, with no data digest.
 
@@ -776,10 +791,10 @@ a report containing a real diff exits 3 for CI gating.
 The report goes to stdout, or --output when named.
 
 Usage:
-  imex compare object [flags]
+  imex compare table [flags]
 
 Aliases:
-  object, obj
+  table, tab, obj, object
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -788,7 +803,7 @@ Flags:
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --fail-on-diff                    Exit with code 3 when real structural diffs are found (word-level spelling differences do not count)
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for compare object
+  -?, --help                            help for compare table
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --ignore-attrs strings            Skip attrs: charset,collation,comment,default,extra,key,name,nullable,type
       --ignore-columns strings          Skip columns (case-insensitive, comma-separated or repeatable)
@@ -873,6 +888,402 @@ Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+## compare sch
+Compare the definitions of two schemas and print where they differ.
+
+This is a text-level comparison: there is no typed catalogue structure for a schema
+the way there is for a table, so each side's `SHOW CREATE` definition is read
+verbatim, then normalised (line by line: whitespace collapsed, trailing
+semicolons dropped, whole-line comments and blank lines removed, all lower-cased)
+and aligned by line number. Changes in whitespace, keyword case or a trailing
+semicolon are ignored; a different statement body, parameter list or option is
+reported as a differing line. String literals are lower-cased too, so a change
+only in a literal's capitalisation is not flagged.
+
+Because the comparison is textual, two different engines almost always define
+the same object in different grammar and will report DIFFER. It is most
+meaningful across two instances of the same engine (for example before and
+after a migration); use `imex show sch` on each side to inspect the exact server text.
+
+The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
+name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
+env > default). Not every engine defines every object kind: an unsupported
+kind is refused before dialling, with the same reason `show sch` gives.
+
+The report goes to stdout, or --output when named. With --show-same the aligned
+matching lines are listed too. With --fail-on-diff a normalised difference
+exits 3 for CI gating.
+
+Usage:
+  imex compare sch [flags]
+
+Aliases:
+  sch, schema
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database of the left table (also IMEX_DATABASE)
+      --default-charset string          Connection charset for the left table (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
+  -?, --help                            help for compare sch
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --show-same                       Also list fields that match (default: differences only)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -t, --table string                    Left table to compare
+      --to-database string              Database of the right table (required; also IMEX_TO_DATABASE)
+      --to-default-charset string       Connection charset for the right table (default "utf8mb4")
+      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right table (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right table (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
+      --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
+      --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## compare vws
+Compare the definitions of two views and print where they differ.
+
+This is a text-level comparison: there is no typed catalogue structure for a view
+the way there is for a table, so each side's `SHOW CREATE` definition is read
+verbatim, then normalised (line by line: whitespace collapsed, trailing
+semicolons dropped, whole-line comments and blank lines removed, all lower-cased)
+and aligned by line number. Changes in whitespace, keyword case or a trailing
+semicolon are ignored; a different statement body, parameter list or option is
+reported as a differing line. String literals are lower-cased too, so a change
+only in a literal's capitalisation is not flagged.
+
+Because the comparison is textual, two different engines almost always define
+the same object in different grammar and will report DIFFER. It is most
+meaningful across two instances of the same engine (for example before and
+after a migration); use `imex show vws` on each side to inspect the exact server text.
+
+The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
+name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
+env > default). Not every engine defines every object kind: an unsupported
+kind is refused before dialling, with the same reason `show vws` gives.
+
+The report goes to stdout, or --output when named. With --show-same the aligned
+matching lines are listed too. With --fail-on-diff a normalised difference
+exits 3 for CI gating.
+
+Usage:
+  imex compare vws [flags]
+
+Aliases:
+  vws, view
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database of the left table (also IMEX_DATABASE)
+      --default-charset string          Connection charset for the left table (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
+  -?, --help                            help for compare vws
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --show-same                       Also list fields that match (default: differences only)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -t, --table string                    Left table to compare
+      --to-database string              Database of the right table (required; also IMEX_TO_DATABASE)
+      --to-default-charset string       Connection charset for the right table (default "utf8mb4")
+      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right table (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right table (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
+      --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
+      --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## compare trg
+Compare the definitions of two triggers and print where they differ.
+
+This is a text-level comparison: there is no typed catalogue structure for a trigger
+the way there is for a table, so each side's `SHOW CREATE` definition is read
+verbatim, then normalised (line by line: whitespace collapsed, trailing
+semicolons dropped, whole-line comments and blank lines removed, all lower-cased)
+and aligned by line number. Changes in whitespace, keyword case or a trailing
+semicolon are ignored; a different statement body, parameter list or option is
+reported as a differing line. String literals are lower-cased too, so a change
+only in a literal's capitalisation is not flagged.
+
+Because the comparison is textual, two different engines almost always define
+the same object in different grammar and will report DIFFER. It is most
+meaningful across two instances of the same engine (for example before and
+after a migration); use `imex show trg` on each side to inspect the exact server text.
+
+The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
+name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
+env > default). Not every engine defines every object kind: an unsupported
+kind is refused before dialling, with the same reason `show trg` gives.
+
+The report goes to stdout, or --output when named. With --show-same the aligned
+matching lines are listed too. With --fail-on-diff a normalised difference
+exits 3 for CI gating.
+
+Usage:
+  imex compare trg [flags]
+
+Aliases:
+  trg, trigger
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database of the left table (also IMEX_DATABASE)
+      --default-charset string          Connection charset for the left table (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
+  -?, --help                            help for compare trg
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --show-same                       Also list fields that match (default: differences only)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -t, --table string                    Left table to compare
+      --to-database string              Database of the right table (required; also IMEX_TO_DATABASE)
+      --to-default-charset string       Connection charset for the right table (default "utf8mb4")
+      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right table (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right table (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
+      --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
+      --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## compare evt
+Compare the definitions of two events and print where they differ.
+
+This is a text-level comparison: there is no typed catalogue structure for a event
+the way there is for a table, so each side's `SHOW CREATE` definition is read
+verbatim, then normalised (line by line: whitespace collapsed, trailing
+semicolons dropped, whole-line comments and blank lines removed, all lower-cased)
+and aligned by line number. Changes in whitespace, keyword case or a trailing
+semicolon are ignored; a different statement body, parameter list or option is
+reported as a differing line. String literals are lower-cased too, so a change
+only in a literal's capitalisation is not flagged.
+
+Because the comparison is textual, two different engines almost always define
+the same object in different grammar and will report DIFFER. It is most
+meaningful across two instances of the same engine (for example before and
+after a migration); use `imex show evt` on each side to inspect the exact server text.
+
+The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
+name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
+env > default). Not every engine defines every object kind: an unsupported
+kind is refused before dialling, with the same reason `show evt` gives.
+
+The report goes to stdout, or --output when named. With --show-same the aligned
+matching lines are listed too. With --fail-on-diff a normalised difference
+exits 3 for CI gating.
+
+Usage:
+  imex compare evt [flags]
+
+Aliases:
+  evt, event
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database of the left table (also IMEX_DATABASE)
+      --default-charset string          Connection charset for the left table (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
+  -?, --help                            help for compare evt
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --show-same                       Also list fields that match (default: differences only)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -t, --table string                    Left table to compare
+      --to-database string              Database of the right table (required; also IMEX_TO_DATABASE)
+      --to-default-charset string       Connection charset for the right table (default "utf8mb4")
+      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right table (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right table (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
+      --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
+      --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## compare prc
+Compare the definitions of two procedures and print where they differ.
+
+This is a text-level comparison: there is no typed catalogue structure for a procedure
+the way there is for a table, so each side's `SHOW CREATE` definition is read
+verbatim, then normalised (line by line: whitespace collapsed, trailing
+semicolons dropped, whole-line comments and blank lines removed, all lower-cased)
+and aligned by line number. Changes in whitespace, keyword case or a trailing
+semicolon are ignored; a different statement body, parameter list or option is
+reported as a differing line. String literals are lower-cased too, so a change
+only in a literal's capitalisation is not flagged.
+
+Because the comparison is textual, two different engines almost always define
+the same object in different grammar and will report DIFFER. It is most
+meaningful across two instances of the same engine (for example before and
+after a migration); use `imex show prc` on each side to inspect the exact server text.
+
+The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
+name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
+env > default). Not every engine defines every object kind: an unsupported
+kind is refused before dialling, with the same reason `show prc` gives.
+
+The report goes to stdout, or --output when named. With --show-same the aligned
+matching lines are listed too. With --fail-on-diff a normalised difference
+exits 3 for CI gating.
+
+Usage:
+  imex compare prc [flags]
+
+Aliases:
+  prc, procedure
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database of the left table (also IMEX_DATABASE)
+      --default-charset string          Connection charset for the left table (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
+  -?, --help                            help for compare prc
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --show-same                       Also list fields that match (default: differences only)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -t, --table string                    Left table to compare
+      --to-database string              Database of the right table (required; also IMEX_TO_DATABASE)
+      --to-default-charset string       Connection charset for the right table (default "utf8mb4")
+      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right table (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right table (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
+      --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
+      --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## compare fcn
+Compare the definitions of two functions and print where they differ.
+
+This is a text-level comparison: there is no typed catalogue structure for a function
+the way there is for a table, so each side's `SHOW CREATE` definition is read
+verbatim, then normalised (line by line: whitespace collapsed, trailing
+semicolons dropped, whole-line comments and blank lines removed, all lower-cased)
+and aligned by line number. Changes in whitespace, keyword case or a trailing
+semicolon are ignored; a different statement body, parameter list or option is
+reported as a differing line. String literals are lower-cased too, so a change
+only in a literal's capitalisation is not flagged.
+
+Because the comparison is textual, two different engines almost always define
+the same object in different grammar and will report DIFFER. It is most
+meaningful across two instances of the same engine (for example before and
+after a migration); use `imex show fcn` on each side to inspect the exact server text.
+
+The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
+name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
+env > default). Not every engine defines every object kind: an unsupported
+kind is refused before dialling, with the same reason `show fcn` gives.
+
+The report goes to stdout, or --output when named. With --show-same the aligned
+matching lines are listed too. With --fail-on-diff a normalised difference
+exits 3 for CI gating.
+
+Usage:
+  imex compare fcn [flags]
+
+Aliases:
+  fcn, function
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database of the left table (also IMEX_DATABASE)
+      --default-charset string          Connection charset for the left table (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
+  -?, --help                            help for compare fcn
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --show-same                       Also list fields that match (default: differences only)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -t, --table string                    Left table to compare
+      --to-database string              Database of the right table (required; also IMEX_TO_DATABASE)
+      --to-default-charset string       Connection charset for the right table (default "utf8mb4")
+      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right table (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right table (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
+      --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
+      --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
 ## export
 Export data from a MySQL, PostgreSQL, Dameng or GaussDB database to a DEL
 (delimited ASCII), SQL, or Parquet format file.
@@ -1716,7 +2127,6 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## root
-
 imex is a table-level logical import/export tool.
 
 Engines: MySQL (including MariaDB and OceanBase MySQL mode), PostgreSQL,
@@ -1726,7 +2136,9 @@ Dameng DM8 in Oracle-compatible mode, and GaussDB / openGauss, selected with
 Commands:
   export, import   move table data to and from DEL, SQL or Parquet files
   list, show       inspect catalog objects and print their definitions
-  compare          compare two tables' structure (table attributes, columns, keys, indexes)
+  catalog          capture an offline object snapshot (for version upgrades)
+  profile          profile table data for migration validation
+  compare          compare tables/objects (table, data, definitions, snapshots, profiles)
   exec             run SQL statements and report each result
   sqlfuzz          MyBatis random-SQL two-database comparison (gen/run/cmp pipeline)
   encrypt          encrypt a password for use on the command line
@@ -1744,19 +2156,21 @@ Usage:
   imex [command]
 
 Available Commands:
-  compare     Compare the structure of two tables (table attributes, columns, keys, indexes)
+  catalog     Capture an offline snapshot of database objects
+  compare     Compare two tables (choose table for structure or data for row digests)
   encrypt     Encrypt password for secure automation
   exec        Execute SQL statements and report each result
   export      Export table data to DEL, SQL or Parquet
   help        Help about any command
   import      Import table data from DEL, SQL or Parquet
   list        List databases and schema objects
+  profile     Profile table data (nulls, distinct, min/max, encoding sentinels)
   show        Show the definition of one object
   sqlfuzz     MyBatis random-SQL two-database comparison (gen/run/cmp pipeline)
   version     Print version information
 
 Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
   -h, --help              help for imex
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
@@ -1982,3 +2396,198 @@ imex version 0.1.0
 Git commit: 4934dd2
 Build time: 2026-10-22_04:30:38
 Go version: go1.26.9
+## catalog
+Capture a portable snapshot of a database's object inventory, definitions
+and attributes, for comparing across a version upgrade or migration.
+
+  imex catalog snapshot -E mysql -h db -D mydb -u root -p pw -o before.json
+  # ... upgrade the server ...
+  imex catalog snapshot -E mysql -h db -D mydb -u root -p pw -o after.json
+  imex compare catalog before.json after.json --fail-on-diff
+
+A snapshot is JSONL: one header record with the engine/schema, then one record
+per object with its name, captured attributes, verbatim definition (from the
+same path `imex show` uses) and a definition hash. Object classes come from the
+same metadata queries `imex list` uses. By default all enumerable classes are
+captured: tables, views, triggers, routines (procedures and functions) and
+events. Use --kinds to narrow it.
+
+Volatile fields such as row counts, table sizes and last-executed timestamps are
+captured but excluded from comparison, so an idle server's snapshot still
+compares equal to itself. Classes an engine cannot define are skipped and named
+in the completion log rather than failing the whole capture.
+
+Usage:
+  imex catalog [flags]
+  imex catalog [command]
+
+Available Commands:
+  snapshot    Capture a database object snapshot to JSONL
+
+Flags:
+  -h, --help   help for catalog
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+Use "imex catalog [command] --help" for more information about a command.
+
+## catalog snapshot
+Capture one database's objects into a snapshot file, or stdout when --output
+is omitted. Both sides of an upgrade are captured with this same command and
+compared with `imex compare catalog`.
+
+Usage:
+  imex catalog snapshot [flags]
+
+Aliases:
+  snapshot, snap
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Schema/database to capture (also IMEX_DATABASE)
+      --default-charset string          Connection charset (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+  -?, --help                            help for catalog snapshot
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --kinds strings                   Object classes to capture (repeatable/comma-separated): tables, views, triggers, routines, events
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; the snapshot still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the snapshot JSONL to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+      --source string                   Advisory label stored in the header (host, database, note)
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## compare catalog
+Compare two catalog snapshots taken with `imex catalog snapshot` and
+report what changed between them. This subcommand reads files only; it connects
+to no database.
+
+  imex catalog snapshot -E mysql -h db -D mydb -p pw -o before.json
+  # ... upgrade ...
+  imex catalog snapshot -E mysql -h db -D mydb -p pw -o after.json
+  imex compare catalog before.json after.json --fail-on-diff
+
+Objects are matched on (kind, schema, name). Each is classified as added,
+removed, definition-changed, attributes-changed or same. Definitions are
+normalised line by line (whitespace, keyword case and trailing semicolons are
+ignored), the same way the other compare definition commands work. Volatile
+attributes recorded at capture time (row counts, sizes, last-executed time) are
+excluded from the attribute comparison.
+
+The report goes to stdout, or --output when named. --show-same lists unchanged
+objects too. With --fail-on-diff any change exits 3 for CI gating.
+
+Usage:
+  imex compare catalog [flags]
+
+Aliases:
+  catalog, cat
+
+Flags:
+      --fail-on-diff        Exit with code 3 when any object changed
+  -h, --help                help for catalog
+      --log-format string   Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+  -m, --messages string     Log/error file; the report still goes to stdout or --output
+      --no-overwrite        Refuse to overwrite an existing --output file
+  -o, --output string       Write the report to this file (default: stdout)
+      --show-same           Also list unchanged objects
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+## profile
+Compute a data profile of one or more tables and write it as JSONL.
+
+For each column the profile records the non-null count, null count, distinct
+count (capped), min and max (numeric for numeric columns, lexical otherwise),
+maximum byte length, and encoding sentinels: U+FFFD replacement characters, NUL
+bytes and invalid UTF-8. Together these catch the quiet corruption a migration
+can introduce even when row counts still match.
+
+  imex profile -E mysql -h db -D mydb -u root -p pw -t users -o before.prof.jsonl
+  # ... migrate ...
+  imex profile -E pg -h db2 -D mydb -u u -p pw -t users -o after.prof.jsonl
+  imex compare profile before.prof.jsonl after.prof.jsonl --fail-on-diff
+
+--table is repeatable or comma-separated. By default all rows are scanned;
+--sample-rows caps the per-table scan for a quick spot check (the profile then
+describes the sample, so compare two runs with the same cap).
+
+Usage:
+  imex profile [flags]
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Default schema containing the tables (also IMEX_DATABASE)
+      --default-charset string          Connection charset (default "utf8mb4")
+      --distinct-cap int                Maximum distinct values tracked per column (default 10000)
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+  -?, --help                            help for profile
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; the profile still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the profile JSONL to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --sample-rows int                 Scan at most this many rows per table (0 = all)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -t, --table strings                   Table to profile (repeatable or comma-separated; required)
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## compare profile
+Compare two data profiles taken with `imex profile` and report where
+the migrated data differs. This subcommand reads files only; it connects to no
+database.
+
+  imex profile -t users -D db1 ... -o before.prof.jsonl
+  imex profile -t users -D db2 ... -o after.prof.jsonl
+  imex compare profile before.prof.jsonl after.prof.jsonl --fail-on-diff
+
+Tables are matched by name and columns by name. Reported fields include row
+count, per-column null/distinct counts, min/max, maximum length and the encoding
+sentinels (U+FFFD, NUL bytes, invalid UTF-8). A column or table present on only
+one side is reported as absent on the other. The report goes to stdout, or
+--output when named; --show-same includes unchanged tables and --fail-on-diff
+exits 3 when any difference is found.
+
+Usage:
+  imex compare profile [flags]
+
+Aliases:
+  profile, prof
+
+Flags:
+      --fail-on-diff        Exit with code 3 when any difference is found
+  -h, --help                help for profile
+      --log-format string   Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+  -m, --messages string     Log/error file; the report still goes to stdout or --output
+      --no-overwrite        Refuse to overwrite an existing --output file
+  -o, --output string       Write the report to this file (default: stdout)
+      --show-same           Also list unchanged tables
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)

@@ -21,16 +21,23 @@ func newCompareCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "compare",
 		Aliases: []string{"cmp"},
-		Short:   "Compare two tables (choose object for structure or data for row digests)",
+		Short:   "Compare two tables (choose table for structure or data for row digests)",
 		Long: `Compare two tables with a dedicated subcommand for each kind of check.
 
-  imex compare object   compare structure: table attributes, columns, keys, indexes
+  imex compare table    compare structure: table attributes, columns, keys, indexes
   imex compare data     compare full-table row digests (canonical, order-independent)
+  imex compare <kind>   compare object definitions (vws/trg/evt/prc/fcn/sch), normalised text
+  imex compare catalog  compare two offline snapshots from ` + "`" + `imex catalog snapshot` + "`" + ` (files only)
+  imex compare profile  compare two data profiles from ` + "`" + `imex profile` + "`" + ` (files only)
 
-Each subcommand takes two tables. The left table is named by -E/-h/-P/-u/-p/-D
-plus -t/--table, exactly like the other read commands; the right table uses the
-matching --to-* flags. The two tables may live on the same server, in different
-databases, or on different engines entirely.
+Each of table/data/<kind> takes two objects. The left object is named by
+-E/-h/-P/-u/-p/-D plus -t/--table (the object name), exactly like the other read
+commands; the right uses the matching --to-* flags. The two sides may live on the
+same server, in different databases, or on different engines entirely. compare
+catalog and compare profile are different: they read files and dial no database.
+
+The table kind compares a typed catalogue structure; data compares canonical row
+digests; the definition kinds compare DDL text (see each subcommand's help).
 
 Every --to-* option can also be supplied by an IMEX_TO_* variable (IMEX_TO_ENGINE,
 IMEX_TO_HOST, IMEX_TO_PORT, IMEX_TO_USER, IMEX_TO_PASSWORD, IMEX_TO_DATABASE,
@@ -39,40 +46,50 @@ side. The two env sets are independent: a right-side variable never falls back
 to its left-side counterpart.
 
 Running "imex compare" without a subcommand prints this hint and does not
-connect to either database. Pick object or data to run a comparison.`,
+connect to either database. Pick table or data to run a comparison.`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
-				return common.Usagef("compare needs a subcommand: object (structure) or data (row digests)")
+				return common.Usagef("compare needs a subcommand: table (structure) or data (row digests)")
 			}
-			return common.Usagef("unknown subcommand %q: expected object or data", args[0])
+			return common.Usagef("unknown subcommand %q: expected table or data", args[0])
 		},
 	}
 
 	cmd.AddCommand(newCompareObjectCmd())
 	cmd.AddCommand(newCompareDataCmd())
+	cmd.AddCommand(newCompareCatalogCmd())
+	cmd.AddCommand(newCompareProfileCmd())
+	for _, kind := range definitionKinds {
+		cmd.AddCommand(newCompareDefinitionCmd(kind))
+	}
 	return cmd
 }
 
 // compareFlagScope selects which report-shaping flags a compare subcommand
 // owns. The two sides' connection flags, --table, --output, --fail-on-diff,
 // --show-same and --ignore-columns are common to both; the rest vary:
-//   - compare object: structure-only switches (--header, --ignore-attrs);
+//   - compare table: structure-only switches (--header, --ignore-attrs);
 //   - compare data: neither structure switch, --ignore-columns picks digest
-//     columns only.
+//     columns only;
+//   - compare <definition kind>: neither structure switch, --ignore-columns is
+//     absent too (there are no columns in a DDL definition).
 type compareFlagScope struct {
-	header      bool
-	ignoreAttrs bool
-	failUsage   string // --fail-on-diff help text; empty uses the structural wording
+	header        bool
+	ignoreAttrs   bool
+	ignoreColumns bool
+	failUsage     string // --fail-on-diff help text; empty uses the structural wording
 }
 
 const structuralFailUsage = "Exit with code 3 when real structural diffs are found (word-level spelling differences do not count)"
 
 var (
-	compareScopeObject = compareFlagScope{header: true, ignoreAttrs: true, failUsage: structuralFailUsage}
-	compareScopeData   = compareFlagScope{header: false, ignoreAttrs: false,
+	compareScopeObject = compareFlagScope{header: true, ignoreAttrs: true, ignoreColumns: true, failUsage: structuralFailUsage}
+	compareScopeData   = compareFlagScope{header: false, ignoreAttrs: false, ignoreColumns: true,
 		failUsage: "Exit with code 3 when the data digests differ (or row counts differ)"}
+	compareScopeDefinition = compareFlagScope{header: false, ignoreAttrs: false, ignoreColumns: false,
+		failUsage: "Exit with code 3 when the object definitions differ (after normalisation)"}
 )
 
 // registerCompareFlagsScoped is the shared registration point. helpLabel names
@@ -99,8 +116,10 @@ func registerCompareFlagsScoped(cmd *cobra.Command, cfg *config.CompareConfig, h
 	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false, scope.failUsage)
 	f.BoolVar(&cfg.ShowSame, "show-same", false,
 		"Also list fields that match (default: differences only)")
-	f.StringSliceVar(&cfg.IgnoreColumns, "ignore-columns", nil,
-		"Skip columns (case-insensitive, comma-separated or repeatable)")
+	if scope.ignoreColumns {
+		f.StringSliceVar(&cfg.IgnoreColumns, "ignore-columns", nil,
+			"Skip columns (case-insensitive, comma-separated or repeatable)")
+	}
 	if scope.ignoreAttrs {
 		f.StringSliceVar(&cfg.IgnoreAttrs, "ignore-attrs", nil,
 			"Skip attrs: "+strings.Join(compare.ValidAttrs, ","))

@@ -45,7 +45,9 @@ Dameng DM8 in Oracle-compatible mode, and GaussDB / openGauss, selected with
 Commands:
   export, import   move table data to and from DEL, SQL or Parquet files
   list, show       inspect catalog objects and print their definitions
-  compare          compare two tables (object: structure; data: row digests; pick a subcommand)
+  catalog          capture an offline object snapshot (for version upgrades)
+  profile          profile table data for migration validation
+  compare          compare tables/objects (table, data, definitions, snapshots, profiles)
   exec             run SQL statements and report each result
   sqlfuzz          MyBatis random-SQL two-database comparison (gen/run/cmp pipeline)
   encrypt          encrypt a password for use on the command line

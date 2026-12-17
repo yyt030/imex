@@ -488,3 +488,40 @@ func TestShardQueryColumnQualifier(t *testing.T) {
 		})
 	}
 }
+
+// TestBuildProbeQueryLimitDialect pins the LIMIT rendering of the keyset probe
+// across engines. vitess serialises an offset LIMIT as MySQL's `limit off,
+// rowcount`; PostgreSQL and Dameng reject that spelling (SQLSTATE 42601), so
+// those engines must get the standard `LIMIT 1 OFFSET off` form instead. MySQL
+// keeps the byte-for-byte rendering the export has always produced.
+func TestBuildProbeQueryLimitDialect(t *testing.T) {
+	p := NewSQLParser()
+	info := &ShardInfo{Columns: []string{"id"}, IsNumeric: []bool{true}}
+	const query = "SELECT * FROM app.t"
+
+	cases := []struct {
+		name    string
+		engine  backend.Engine
+		wantSQL string
+		badSQL  string
+	}{
+		{"mysql comma form", backend.EngineMySQL, "limit 3, 1", "offset"},
+		{"pg standard offset", backend.EnginePG, "limit 1 OFFSET 3", "limit 3,"},
+		{"dm standard offset", backend.EngineDM, "limit 1 OFFSET 3", "limit 3,"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			probe, err := p.BuildProbeQuery(query, info, nil, backend.Must(c.engine), 3)
+			if err != nil {
+				t.Fatalf("BuildProbeQuery: %v", err)
+			}
+			lower := strings.ToLower(probe)
+			if !strings.Contains(lower, strings.ToLower(c.wantSQL)) {
+				t.Errorf("probe missing %q: %s", c.wantSQL, probe)
+			}
+			if strings.Contains(lower, strings.ToLower(c.badSQL)) {
+				t.Errorf("probe still carries %q: %s", c.badSQL, probe)
+			}
+		})
+	}
+}

@@ -27,10 +27,31 @@ type compareSession struct {
 	rightTable  compare.Table
 }
 
-// openCompareSession resolves the two sides, dials and pings both databases,
-// and reads both tables' catalogues. Callers own closing the two *sql.DB values.
-// The label is used only in the config log line so each subcommand is named.
-func openCompareSession(cmd *cobra.Command, cfg *config.CompareConfig, label string) (*compareSession, error) {
+// compareConnections holds a dialled-and-pinged handle to each side. It carries
+// no object data: callers decide whether to read a table catalogue or an object
+// definition. Both comparison families (table/data and the definition kinds)
+// share this connection layer so validation, env resolution and dialling stay
+// byte-for-byte identical between them.
+type compareConnections struct {
+	leftDB      *sql.DB
+	rightDB     *sql.DB
+	leftEngine  backend.Engine
+	rightEngine backend.Engine
+}
+
+func (c *compareConnections) close() {
+	if c.rightDB != nil && c.rightDB != c.leftDB {
+		c.rightDB.Close()
+	}
+	if c.leftDB != nil {
+		c.leftDB.Close()
+	}
+}
+
+// openCompareConnections resolves both sides' flags/env, validates, dials and
+// pings them, returning the two handles without reading any object. The label
+// only names the command in the config log line.
+func openCompareConnections(cmd *cobra.Command, cfg *config.CompareConfig, label string) (*compareConnections, error) {
 	connEnv, err := applyConnEnv(cmd.Flags(), &cfg.Left)
 	if err != nil {
 		return nil, err
@@ -102,6 +123,24 @@ func openCompareSession(cmd *cobra.Command, cfg *config.CompareConfig, label str
 		}
 	}
 
+	return &compareConnections{
+		leftDB:      leftDB,
+		rightDB:     rightDB,
+		leftEngine:  leftEngine,
+		rightEngine: rightEngine,
+	}, nil
+}
+
+// openCompareSession resolves both sides, dials and pings them, then reads both
+// tables' catalogues. Callers own closing the two *sql.DB values.
+func openCompareSession(cmd *cobra.Command, cfg *config.CompareConfig, label string) (*compareSession, error) {
+	conns, err := openCompareConnections(cmd, cfg, label)
+	if err != nil {
+		return nil, err
+	}
+	leftDB, rightDB := conns.leftDB, conns.rightDB
+	leftEngine, rightEngine := conns.leftEngine, conns.rightEngine
+
 	queryCtx, cancelQuery := context.WithTimeout(cmd.Context(), cfg.Left.SocketReadTimeout)
 	defer cancelQuery()
 	leftTable, err := compare.ReadTable(queryCtx, leftDB, string(leftEngine), cfg.Left.Database, cfg.LeftTable)
@@ -146,17 +185,20 @@ func (s *compareSession) close() {
 // deliberately absent: the data comparison belongs to `compare data`, and an
 // absent flag is a clear "unknown flag" error rather than a silent no-op.
 func registerCompareObjectFlags(cmd *cobra.Command, cfg *config.CompareConfig) {
-	registerCompareFlagsScoped(cmd, cfg, "help for compare object", compareScopeObject)
+	registerCompareFlagsScoped(cmd, cfg, "help for compare table", compareScopeObject)
 }
 
-// newCompareObjectCmd builds `imex compare object` (alias `obj`): the structural
+// newCompareObjectCmd builds `imex compare table` (alias `tab`): the structural
 // half of the bare compare, with no data digest. It is the explicit long-form
-// spelling of the legacy `imex compare` structure comparison.
+// spelling of the legacy `imex compare` structure comparison. The former name
+// `object` and its alias `obj` are kept as compatibility aliases (the command
+// was named `compare object` in v0.77.0); `table`/`tab` are the canonical names
+// and are what help advertises.
 func newCompareObjectCmd() *cobra.Command {
 	cfg := config.NewCompareConfig()
 	cmd := &cobra.Command{
-		Use:     "object",
-		Aliases: []string{"obj"},
+		Use:     "table",
+		Aliases: []string{"tab", "obj", "object"},
 		Short:   "Compare two tables' structure (attributes, columns, keys, indexes)",
 		Long: `Compare the structure of two tables and print their differences — the
 structural half of ` + "`imex compare`" + `, with no data digest.
@@ -185,7 +227,7 @@ The report goes to stdout, or --output when named.`,
 }
 
 func runCompareObject(cmd *cobra.Command, cfg *config.CompareConfig) error {
-	session, err := openCompareSession(cmd, cfg, "compare object")
+	session, err := openCompareSession(cmd, cfg, "compare table")
 	if err != nil {
 		return err
 	}
@@ -199,7 +241,7 @@ func runCompareObject(cmd *cobra.Command, cfg *config.CompareConfig) error {
 		report = report.WithIgnore(ignore)
 	}
 
-	common.Logger.Info("compare object completed",
+	common.Logger.Info("compare table completed",
 		"same", report.Same, "word", report.Counts.Word, "diff", report.Counts.Diff)
 
 	sink := newResultSink(cfg.Output, cfg.NoOverwrite, cmd.OutOrStdout())

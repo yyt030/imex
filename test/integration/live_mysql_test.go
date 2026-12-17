@@ -130,6 +130,9 @@ func (e *liveEnv) export(t *testing.T, opts exportOptions) {
 	cfg.Format = opts.format
 	cfg.Query = "SELECT * FROM `" + opts.table + "`"
 	cfg.Threads = opts.threads
+	if opts.shardRows > 0 {
+		cfg.ShardRows = opts.shardRows
+	}
 	if opts.progressInterval > 0 {
 		cfg.ProgressInterval = opts.progressInterval
 	}
@@ -157,6 +160,9 @@ type exportOptions struct {
 	output   string
 	messages string
 	threads  int
+	// shardRows lowers the parallel-export step so a small fixture still splits
+	// into multiple ranges; zero keeps the shipped default.
+	shardRows int64
 	// progressInterval compresses the progress ticker so a test can make the
 	// record repeat; zero keeps the shipped default.
 	progressInterval time.Duration
@@ -917,7 +923,7 @@ func TestLive_ProgressNeverOutlivesCompletion(t *testing.T) {
 	assertLogEndsOn(t, filepath.Join(dir, "export1.log"), "export completed")
 
 	env.export(t, exportOptions{table: src, format: "del", output: filepath.Join(dir, "order-p.del"),
-		messages: filepath.Join(dir, "export2.log"), threads: 4, progressInterval: time.Millisecond})
+		messages: filepath.Join(dir, "export2.log"), threads: 4, shardRows: 2, progressInterval: time.Millisecond})
 	assertLogEndsOn(t, filepath.Join(dir, "export2.log"), "parallel export completed")
 
 	env.importFile(t, importOptions{input: file, format: "del", mode: config.ImportModeInsert, table: dst,
@@ -998,14 +1004,14 @@ func TestLive_ParallelExportReportsIgnoredPipelineOptions(t *testing.T) {
 	tuned := filepath.Join(dir, "tuned.log")
 	env.export(t, exportOptions{
 		table: src, format: "del", output: filepath.Join(dir, "tuned.del"),
-		threads: 4, batchSize: 5000, messages: tuned,
+		threads: 4, shardRows: 2, batchSize: 5000, messages: tuned,
 	})
 	assertMessageFile(t, tuned, notice)
 
 	defaults := filepath.Join(dir, "defaults.log")
 	env.export(t, exportOptions{
 		table: src, format: "del", output: filepath.Join(dir, "defaults.del"),
-		threads: 4, messages: defaults,
+		threads: 4, shardRows: 2, messages: defaults,
 	})
 	if text := readFile(t, defaults); strings.Contains(text, notice) {
 		t.Errorf("a run that touched neither hand-off option gained the notice:\n%s", text)

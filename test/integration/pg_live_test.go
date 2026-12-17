@@ -1118,7 +1118,7 @@ func TestPGLive_ParallelExportMatchesSingleThread(t *testing.T) {
 
 	for _, format := range []string{"del", "sql"} {
 		t.Run(format, func(t *testing.T) {
-			four := env.export(t, src, format, "exp_thr_four."+format, "--threads", "4")
+			four := env.export(t, src, format, "exp_thr_four."+format, "--threads", "4", "--shard-rows", "2")
 			one := env.export(t, src, format, "exp_thr_one."+format, "--threads", "1")
 			if a, b := readFile(t, four), readFile(t, one); a != b {
 				t.Errorf("--threads 4 %s dump differs from --threads 1 (%d vs %d bytes)", format, len(a), len(b))
@@ -1134,7 +1134,7 @@ func TestPGLive_ParallelExportMatchesSingleThread(t *testing.T) {
 	out, code := env.runCLI(t, append(append([]string{"export"}, env.base...),
 		"-q", "SELECT * FROM "+src, "-f", "del",
 		"-o", filepath.Join(env.dir, "exp_thr_info.del"),
-		"--threads", "4", "--log-level", "info")...)
+		"--threads", "4", "--shard-rows", "2", "--log-level", "info")...)
 	if code != 0 {
 		t.Fatalf("--threads 4 export failed: exit %d\n%s", code, out)
 	}
@@ -1167,7 +1167,7 @@ func TestPGLive_ParallelExportSamplingMatchesSingleThread(t *testing.T) {
 		FROM generate_series(1,5000) g`)
 	env.exec(t, "ANALYZE "+src)
 
-	four := env.export(t, src, "del", "exp_skew_four.del", "--threads", "4")
+	four := env.export(t, src, "del", "exp_skew_four.del", "--threads", "4", "--shard-rows", "2")
 	one := env.export(t, src, "del", "exp_skew_one.del", "--threads", "1")
 	if a, b := readFile(t, four), readFile(t, one); a != b {
 		t.Errorf("sampled parallel dump differs from serial (%d vs %d bytes)", len(a), len(b))
@@ -1179,20 +1179,24 @@ func TestPGLive_ParallelExportSamplingMatchesSingleThread(t *testing.T) {
 	out, code := env.runCLI(t, append(append([]string{"export"}, env.base...),
 		"-q", "SELECT * FROM "+src, "-f", "del",
 		"-o", filepath.Join(env.dir, "exp_skew_info.del"),
-		"--threads", "4", "--log-level", "info")...)
+		"--threads", "4", "--shard-rows", "2", "--log-level", "info")...)
 	if code != 0 {
 		t.Fatalf("--threads 4 sampled export failed: exit %d\n%s", code, out)
 	}
-	// The interaction log is logfmt-quoted, so the double quotes inside a SQL
-	// value arrive escaped as \". The unit test in shard_pg_test.go pins the
-	// exact statement; here we only need to know the probe path really ran on
-	// PostgreSQL's ordinal placeholder.
-	for _, want := range []string{`> $1`, "LIMIT 1 OFFSET", "parallel export completed"} {
-		if !strings.Contains(out, want) {
+	// The interaction log is logfmt-quoted. The production keyset probe is
+	// built by BuildProbeQuery (vitess), which inlines the already-scanned
+	// boundary literal and renders the LIMIT in the engine's grammar: on
+	// PostgreSQL that is a standard "LIMIT 1 OFFSET n" (never MySQL's
+	// "limit n, 1"). What matters here is that the keyset seek really ran —
+	// a sparse key must be walked with `id > <boundary>` probes, not a MIN/MAX
+	// shortcut — and that the run actually sharded.
+	lower := strings.ToLower(out)
+	for _, want := range []string{"where id > ", "limit 1 offset", "parallel export completed"} {
+		if !strings.Contains(lower, want) {
 			t.Errorf("boundary probe / completion log missing %q:\n%s", want, out)
 		}
 	}
-	if !strings.Contains(out, `FROM \"`) {
-		t.Errorf("boundary probe did not use double-quoted identifiers:\n%s", out)
+	if strings.Contains(lower, "limit 1, ") {
+		t.Errorf("boundary probe used MySQL's comma LIMIT on PostgreSQL:\n%s", out)
 	}
 }

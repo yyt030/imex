@@ -243,17 +243,46 @@ func TestDMLive_DMToMySQLDefinitionRebuild(t *testing.T) {
 	// float words, a column comment holding a quote, and a table comment.
 	const table = "GT194OK"
 
+	// Dameng releases differ on whether the BOOLEAN keyword is accepted in DDL.
+	// The mapping under test is BOOLEAN→tinyint(1); where the server has no
+	// BOOLEAN type we fall back to BIT→tinyint so the fixture still builds and
+	// the rest of the rebuild contract stays covered. The expected MySQL word
+	// travels with the chosen type.
+	boolType, boolTrue, boolFalse, boolMySQL := "BOOLEAN", "TRUE", "FALSE", "tinyint(1)"
+	if _, err := e.dm.Exec("CREATE TABLE " + e.schema + ".PROBE_BOOL (c BOOLEAN)"); err != nil {
+		boolType, boolTrue, boolFalse, boolMySQL = "BIT", "1", "0", "tinyint"
+	} else {
+		_, _ = e.dm.Exec("DROP TABLE " + e.schema + ".PROBE_BOOL")
+	}
+
+	// Some DM8 builds keep NVARCHAR2(n) in the DDL text but report CHAR_LENGTH=0
+	// in ALL_TAB_COLS — the catalogue the renderer reads. With no declared size
+	// the renderer rightly refuses to guess a MySQL varchar length. Where the
+	// catalogue is that sparse, use byte-sized VARCHAR(64) instead; both spell
+	// the same varchar(64) in the rebuilt definition, so the mapping under test
+	// is unchanged.
+	nameType := "NVARCHAR2"
+	if _, err := e.dm.Exec("CREATE TABLE " + e.schema + ".PROBE_NV (c NVARCHAR2(64))"); err == nil {
+		var charLen sql.NullInt64
+		qerr := e.dm.QueryRow("SELECT CHAR_LENGTH FROM ALL_TAB_COLS WHERE UPPER(OWNER)=UPPER(?)"+
+			" AND UPPER(TABLE_NAME)='PROBE_NV' AND UPPER(COLUMN_NAME)='C'", e.schema).Scan(&charLen)
+		if qerr != nil || !charLen.Valid || charLen.Int64 <= 0 {
+			nameType = "VARCHAR"
+		}
+		_, _ = e.dm.Exec("DROP TABLE " + e.schema + ".PROBE_NV")
+	}
+
 	e.dmDropIfExists(t, table)
 	e.dmRun(t, `CREATE TABLE "`+e.schema+`"."`+table+`" (
  "ID" INT IDENTITY(1,1) NOT NULL,
  "CODE" VARCHAR(10) DEFAULT 'AB' NOT NULL,
- "NAME" NVARCHAR2(64),
+ "NAME" `+nameType+`(64),
  "FIXED" CHAR(4),
  "AMT" NUMBER(10,2) DEFAULT 3.14,
  "QTY" SMALLINT,
  "BIGV" BIGINT,
  "FLAG" BIT,
- "OKIND" BOOLEAN,
+ "OKIND" `+boolType+`,
  "RAWV" VARBINARY(32),
  "DOC" CLOB,
  "CREATED" DATETIME(6) DEFAULT CURRENT_TIMESTAMP,
@@ -269,15 +298,15 @@ func TestDMLive_DMToMySQLDefinitionRebuild(t *testing.T) {
 	e.dmRun(t, "COMMENT ON TABLE "+e.schema+"."+table+" IS 'gate round 194'")
 	e.dmRun(t, "COMMENT ON COLUMN "+e.schema+"."+table+".CODE IS 'it''s the code'")
 	for _, row := range []string{
-		`('A1','alpha','ABCD',12.34,7,9007199254740993,1,TRUE,X'0102','doc text','2026-11-16 10:11:12.123456','2026-11-16','10:11:12',1.5,2.5,3.5)`,
-		`('B2',NULL,NULL,NULL,NULL,NULL,0,FALSE,NULL,NULL,'2025-01-02 03:04:05','2025-01-02','03:04:05',NULL,NULL,NULL)`,
-		`('C3','gamma','WXYZ',-9.99,1,1,1,TRUE,X'FF',NULL,'2024-06-07 08:09:10','2024-06-07','08:09:10',0.5,0.25,100.5)`,
+		"('A1','alpha','ABCD',12.34,7,9007199254740993,1," + boolTrue + ",X'0102','doc text','2026-11-16 10:11:12.123456','2026-11-16','10:11:12',1.5,2.5,3.5)",
+		"('B2',NULL,NULL,NULL,NULL,NULL,0," + boolFalse + ",NULL,NULL,'2025-01-02 03:04:05','2025-01-02','03:04:05',NULL,NULL,NULL)",
+		"('C3','gamma','WXYZ',-9.99,1,1,1," + boolTrue + ",X'FF',NULL,'2024-06-07 08:09:10','2024-06-07','08:09:10',0.5,0.25,100.5)",
 	} {
 		e.dmRun(t, "INSERT INTO "+e.schema+"."+table+
 			" (CODE,NAME,FIXED,AMT,QTY,BIGV,FLAG,OKIND,RAWV,DOC,TS,D,T,FLT,DBL,NUMB) VALUES "+row)
 	}
 
-	ddl := e.render(t, table)
+	ddl := e.render(t, table, boolMySQL)
 
 	t.Run("load", func(t *testing.T) {
 		if _, err := e.my.Exec("CREATE DATABASE IF NOT EXISTS `" + e.schema + "` DEFAULT CHARACTER SET utf8mb4"); err != nil {
@@ -352,7 +381,7 @@ func TestDMLive_DMToMySQLDefinitionRebuild(t *testing.T) {
 // render prints the table's definition in MySQL grammar and pins the words that
 // carry the mapping decisions a unit test cannot prove against a real catalogue:
 // which Dameng type word became which MySQL one.
-func (e *dmLive) render(t *testing.T, table string) string {
+func (e *dmLive) render(t *testing.T, table, boolMySQL string) string {
 	t.Helper()
 
 	// warn level: the identity seed is a documented WARN, and a rebuild that went
@@ -373,8 +402,8 @@ func (e *dmLive) render(t *testing.T, table string) string {
 		"`FIXED` char(4)",
 		"`AMT` decimal(10,2) DEFAULT 3.14",
 		"`BIGV` bigint",
-		"`FLAG` tinyint",     // BIT
-		"`OKIND` tinyint(1)", // BOOLEAN, the one MySQL boolean shape
+		"`FLAG` tinyint",       // BIT
+		"`OKIND` " + boolMySQL, // BOOLEAN→tinyint(1) where supported, else BIT→tinyint
 		"`RAWV` varbinary(32)",
 		"`DOC` longtext",                                  // CLOB
 		"`CREATED` datetime(6) DEFAULT CURRENT_TIMESTAMP", // DATETIME(6)

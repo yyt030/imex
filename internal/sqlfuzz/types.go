@@ -36,8 +36,11 @@ type Sampler struct {
 	// ColumnNames is the pool of real column names, used for ${} in ORDER BY
 	// and similar positions where a literal value would be a syntax error.
 	ColumnNames []string
-	// TypeFamily maps a lower-cased column name to its canonical family
-	// (integer/decimal/float/bool/string/date/time/timestamp/binary/...).
+	// TypeFamily maps a lower-cased column name to its refined family, derived
+	// from the driver's raw DatabaseTypeName (not the coarse backend ColumnKind):
+	// integer/year/decimal/float/bool/date/time/timestamp/binary/string.
+	// Older snapshot files may still hold coarse words (integer/string/date/time/
+	// timestamp); all of those remain valid families.
 	TypeFamily map[string]string
 }
 

@@ -90,18 +90,103 @@ func Sample(ctx context.Context, db *sql.DB, engine string, tables []string, lim
 	return s, nil
 }
 
-// familyList maps a row's column types to canonical family words using the
-// backend's metadata classifier. Unknown types yield an empty family, which
-// the generator treats as "string" for literal fallback.
+// familyList maps a row's column types to canonical family words. It uses the
+// driver's raw DatabaseTypeName first (refineFamily), which keeps DECIMAL,
+// FLOAT and BOOL distinct — the backend's MetadataKind deliberately folds all
+// of them into KindNumber and cannot drive type-aware literal fallback. The
+// coarse classifier is kept as a safety net for type words the refinement
+// table does not know yet.
 func familyList(be backend.Backend, cts []*sql.ColumnType) []string {
 	families := make([]string, len(cts))
 	for i, ct := range cts {
 		if ct == nil {
 			continue
 		}
-		families[i] = kindFamily(be.MetadataKind(ct.DatabaseTypeName()))
+		raw := ct.DatabaseTypeName()
+		if fam := refineFamily(raw); fam != "" {
+			families[i] = fam
+			continue
+		}
+		families[i] = kindFamily(be.MetadataKind(raw))
 	}
 	return families
+}
+
+// normalizeTypeWord folds a driver DatabaseTypeName into the spelling used by
+// refineFamilyWords: upper case, no "UNSIGNED " prefix, no "(n)/(p,s)" suffix,
+// single spaces. This is the same shape backend.baseTypeName uses, extended to
+// collapse internal whitespace so "DOUBLE  PRECISION" and "DOUBLE PRECISION"
+// reach the same entry.
+func normalizeTypeWord(raw string) string {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, "UNSIGNED ")
+	// Strip length/precision suffixes wherever they occur, keeping any trailing
+	// qualifier: "timestamp(6) with time zone" -> "TIMESTAMP WITH TIME ZONE",
+	// "decimal(10,2)" -> "DECIMAL". A bare "(" with no ")" truncates defensively.
+	for {
+		open := strings.IndexByte(s, '(')
+		if open < 0 {
+			break
+		}
+		rel := strings.IndexByte(s[open:], ')')
+		if rel < 0 {
+			s = s[:open]
+			break
+		}
+		s = s[:open] + s[open+rel+1:]
+	}
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// refineFamilyWords maps a normalised driver type word to a generator family.
+// It deliberately spans every supported engine's spelling (MySQL's INT4 and
+// PostgreSQL's INT4, MSSQL's DATETIME2, Dameng's BINARY_DOUBLE, ...) so that
+// the same table drives literal fallback no matter which engine was sampled.
+// The value words are the families understood by asLiteral/fallbackLiteral.
+var refineFamilyWords = map[string]string{
+	// integers
+	"TINYINT": "integer", "SMALLINT": "integer", "MEDIUMINT": "integer",
+	"INT": "integer", "INTEGER": "integer", "BIGINT": "integer",
+	"INT1": "integer", "INT2": "integer", "INT4": "integer", "INT8": "integer",
+	"SERIAL": "integer", "SERIAL2": "integer", "SERIAL4": "integer", "SERIAL8": "integer",
+	"SMALLSERIAL": "integer", "BIGSERIAL": "integer", "BIT": "integer",
+	// year
+	"YEAR": "year",
+	// fixed-point decimals
+	"DECIMAL": "decimal", "DEC": "decimal", "NUMERIC": "decimal",
+	"MONEY": "decimal", "SMALLMONEY": "decimal",
+	// floating point
+	"FLOAT": "float", "FLOAT4": "float", "FLOAT8": "float",
+	"DOUBLE": "float", "DOUBLE PRECISION": "float", "REAL": "float",
+	"BINARY_FLOAT": "float", "BINARY_DOUBLE": "float",
+	// booleans
+	"BOOL": "bool", "BOOLEAN": "bool",
+	// dates
+	"DATE": "date",
+	// times
+	"TIME": "time", "TIMETZ": "time",
+	"TIME WITHOUT TIME ZONE": "time", "TIME WITH TIME ZONE": "time",
+	// timestamps
+	"DATETIME": "timestamp", "DATETIME2": "timestamp", "SMALLDATETIME": "timestamp",
+	"TIMESTAMP": "timestamp", "TIMESTAMPTZ": "timestamp",
+	"TIMESTAMP WITHOUT TIME ZONE": "timestamp", "TIMESTAMP WITH TIME ZONE": "timestamp",
+	// binary (still quoted text for predicates; value text comes from sampling)
+	"BINARY": "binary", "VARBINARY": "binary", "BLOB": "binary",
+	"TINYBLOB": "binary", "MEDIUMBLOB": "binary", "LONGBLOB": "binary",
+	"LONG": "binary", "LONG RAW": "binary", "BYTEA": "binary",
+	"IMAGE": "binary", "RAW": "binary", "GEOMETRY": "binary", "GEOGRAPHY": "binary",
+	// text-shaped types that must not be mistaken for numbers
+	"CHAR": "string", "VARCHAR": "string", "VARCHAR2": "string",
+	"NCHAR": "string", "NVARCHAR": "string", "TEXT": "string",
+	"TINYTEXT": "string", "MEDIUMTEXT": "string", "LONGTEXT": "string",
+	"CLOB": "string", "NCLOB": "string", "ENUM": "string", "SET": "string",
+	"UUID": "string", "JSON": "string", "XML": "string",
+}
+
+// refineFamily returns the refined family for a driver type word, or "" when
+// the word is unknown (the caller then falls back to the coarse classifier).
+func refineFamily(dbTypeName string) string {
+	return refineFamilyWords[normalizeTypeWord(dbTypeName)]
 }
 
 // kindFamily maps the backend's ColumnKind to a generator family word. The

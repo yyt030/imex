@@ -764,13 +764,13 @@ func TestOptionMatrixTextShardKeyParallelExport(t *testing.T) {
 		t.Fatalf("serial dump has %d statements, want one per row (%d)", got, rows)
 	}
 
-	parallel := readFile(t, env.cliExport(t, src, "sql", "parstr_parallel.sql", "--threads", "4"))
+	parallel := readFile(t, env.cliExport(t, src, "sql", "parstr_parallel.sql", "--threads", "4", "--shard-rows", "2"))
 	if parallel != serial {
 		t.Errorf("parallel dump of a text key is not byte-identical to serial (%d vs %d bytes)",
 			len(parallel), len(serial))
 	}
 
-	if got := readFile(t, env.cliExport(t, src, "del", "parstr_parallel.del", "--threads", "4")); got !=
+	if got := readFile(t, env.cliExport(t, src, "del", "parstr_parallel.del", "--threads", "4", "--shard-rows", "2")); got !=
 		readFile(t, env.cliExport(t, src, "del", "parstr_serial.del")) {
 		t.Error("parallel DEL dump of a text key is not byte-identical to serial")
 	}
@@ -778,7 +778,7 @@ func TestOptionMatrixTextShardKeyParallelExport(t *testing.T) {
 	// The whole point is that this run shards: a fallback to one range would hide
 	// behind a byte-identical file and cost nothing but the parallelism.
 	out, code := env.runExportCLI(t, "-q", "SELECT * FROM `"+src+"`", "-f", "sql",
-		"-o", filepath.Join(env.dir, "parstr_logged.sql"), "--threads", "4", "--log-level", "info")
+		"-o", filepath.Join(env.dir, "parstr_logged.sql"), "--threads", "4", "--shard-rows", "2", "--log-level", "info")
 	if code != 0 {
 		t.Fatalf("logged parallel export: exit %d\n%s", code, out)
 	}
@@ -860,7 +860,7 @@ func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 	// only appear because the run asked for them with --snapshot-consistency; the
 	// default run is checked without the flag below.
 	infoOut, code := env.runExportCLI(t, "-q", "SELECT * FROM `"+src+"`", "-f", "sql",
-		"-o", filepath.Join(env.dir, "dbgsql_info.sql"), "--threads", "4",
+		"-o", filepath.Join(env.dir, "dbgsql_info.sql"), "--threads", "4", "--shard-rows", "2",
 		"--snapshot-consistency", "--log-level", "info")
 	if code != 0 {
 		t.Fatalf("info-level parallel export: exit %d\n%s", code, infoOut)
@@ -883,7 +883,7 @@ func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 
 	// --log-level warn is the off switch, and the only one.
 	warnOut, code := env.runExportCLI(t, "-q", "SELECT * FROM `"+src+"`", "-f", "sql",
-		"-o", filepath.Join(env.dir, "dbgsql_warn.sql"), "--threads", "4",
+		"-o", filepath.Join(env.dir, "dbgsql_warn.sql"), "--threads", "4", "--shard-rows", "2",
 		"--snapshot-consistency", "--log-level", "warn")
 	if code != 0 {
 		t.Fatalf("warn-level parallel export: exit %d\n%s", code, warnOut)
@@ -893,7 +893,7 @@ func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 	}
 
 	out, code := env.runExportCLI(t, "-q", "SELECT * FROM `"+src+"`", "-f", "sql",
-		"-o", filepath.Join(env.dir, "dbgsql_debug.sql"), "--threads", "4",
+		"-o", filepath.Join(env.dir, "dbgsql_debug.sql"), "--threads", "4", "--shard-rows", "2",
 		"--snapshot-consistency", "--log-level", "debug")
 	if code != 0 {
 		t.Fatalf("debug parallel export: exit %d\n%s", code, out)
@@ -925,7 +925,7 @@ func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 	// server-visible-SQL change the option exists to make, so it is pinned here
 	// rather than only in the unit test over the step list.
 	defaultOut, code := env.runExportCLI(t, "-q", "SELECT * FROM `"+src+"`", "-f", "sql",
-		"-o", filepath.Join(env.dir, "dbgsql_default.sql"), "--threads", "4", "--log-level", "info")
+		"-o", filepath.Join(env.dir, "dbgsql_default.sql"), "--threads", "4", "--shard-rows", "2", "--log-level", "info")
 	if code != 0 {
 		t.Fatalf("default parallel export: exit %d\n%s", code, defaultOut)
 	}
@@ -1162,8 +1162,8 @@ func TestOptionMatrixMessages(t *testing.T) {
 		{"单线程 DEL", "del", nil, "export completed"},
 		{"单线程 SQL", "sql", nil, "export completed"},
 		{"单线程 Parquet", "parquet", nil, "export completed"},
-		{"并行 DEL", "del", []string{"--threads", "4"}, "parallel export completed"},
-		{"并行 SQL", "sql", []string{"--threads", "4"}, "parallel export completed"},
+		{"并行 DEL", "del", []string{"--threads", "4", "--shard-rows", "2"}, "parallel export completed"},
+		{"并行 SQL", "sql", []string{"--threads", "4", "--shard-rows", "2"}, "parallel export completed"},
 	}
 
 	for _, tc := range cases {

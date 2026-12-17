@@ -620,20 +620,28 @@ func (p *SQLParser) BuildProbeQuery(originalQuery string, shardInfo *ShardInfo, 
 	}
 	sel.OrderBy = orderBy
 
-	// LIMIT 1 OFFSET off.
-	sel.Limit = &sqlparser.Limit{
-		Rowcount: sqlparser.NewIntLiteral("1"),
-		Offset:   sqlparser.NewIntLiteral(fmt.Sprintf("%d", off)),
+	// LIMIT 1 OFFSET off. vitess serialises a Limit that carries an Offset as
+	// MySQL's `limit off, rowcount`, which PostgreSQL, Gauss and Dameng reject
+	// (SQLSTATE 42601). For those engines serialize only `limit 1` and append the
+	// standard `OFFSET off` clause ourselves, after the identifier/literal
+	// translation. MySQL takes the unchanged byte-for-byte path.
+	reserved, quoteIdent := shardIdentQuoter(be)
+	if reserved == nil {
+		sel.Limit = &sqlparser.Limit{
+			Rowcount: sqlparser.NewIntLiteral("1"),
+			Offset:   sqlparser.NewIntLiteral(fmt.Sprintf("%d", off)),
+		}
+	} else {
+		sel.Limit = &sqlparser.Limit{Rowcount: sqlparser.NewIntLiteral("1")}
 	}
 
 	body := sqlparser.String(sel)
-	reserved, quoteIdent := shardIdentQuoter(be)
 	if reserved != nil {
 		translated, err := translateShardQuery(body, reserved, quoteIdent)
 		if err != nil {
 			return "", err
 		}
-		body = translated
+		body = translated + fmt.Sprintf(" OFFSET %d", off)
 	}
 	return body, nil
 }

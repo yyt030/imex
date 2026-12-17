@@ -445,7 +445,7 @@ func TestBoundarySingleThreadedExportNamesAnIgnoredShardKey(t *testing.T) {
 	// printed about ignoring it, and no ignored marker in the record.
 	out, code = env.runExportCLI(t, "-q", "SELECT * FROM `"+table+"`",
 		"-o", filepath.Join(env.dir, table+"_par.del"), "--threads", "2", "--shard-key", "id",
-		"--log-level", "info")
+		"--shard-rows", "2", "--log-level", "info")
 	if code != 0 {
 		t.Fatalf("parallel export with a valid shard key exited %d\n%s", code, out)
 	}
@@ -507,7 +507,7 @@ func TestBoundaryQualifiedTableShardsInsteadOfHanging(t *testing.T) {
 
 	out, code := env.runExportCLI(t, "-q",
 		"SELECT * FROM `"+env.liveEnv.base.Database+"`.`"+table+"`",
-		"-f", "sql", "-o", filepath.Join(env.dir, table+"_qual.sql"), "--threads", "4", "--log-level", "info")
+		"-f", "sql", "-o", filepath.Join(env.dir, table+"_qual.sql"), "--threads", "4", "--shard-rows", "2", "--log-level", "info")
 	if code != 0 {
 		t.Fatalf("parallel export of a schema-qualified query exited %d\n%s", code, out)
 	}
@@ -564,7 +564,7 @@ func TestBoundaryCrossSchemaQueryShardsTheNamedSchema(t *testing.T) {
 	query := "SELECT * FROM `" + schema + "`.`" + table + "`"
 	parallel := filepath.Join(env.dir, table+"_cross_par.sql")
 	out, code := env.runExportCLI(t, "-q", query, "-f", "sql", "-o", parallel,
-		"--threads", "4", "--log-level", "info")
+		"--threads", "4", "--shard-rows", "2", "--log-level", "info")
 	if code != 0 {
 		t.Fatalf("cross-schema parallel export exited %d\n%s", code, out)
 	}

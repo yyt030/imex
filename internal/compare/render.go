@@ -147,3 +147,117 @@ func qualified(schema, name string) string {
 	}
 	return schema + "." + name
 }
+
+// RenderDefinition writes the DDL-definition diff report. The kind (view,
+// procedure, ...) leads the header so two `compare` reports of different object
+// kinds cannot be confused. Differing lines are listed by default; with
+// showSame the aligned matching lines are listed too. Each side's value is
+// truncated to keep the three-column table readable — a DDL body line can be
+// arbitrarily long, and a diff report is meant to show where the text diverges,
+// not reproduce the whole statement (that is `show`'s job).
+func RenderDefinition(w io.Writer, rep DefinitionComparison, showSame bool) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "compare %s %s/%s  vs  %s/%s\n",
+		rep.Kind,
+		rep.Left.Engine, qualified(rep.Left.Schema, rep.Left.Name),
+		rep.Right.Engine, qualified(rep.Right.Schema, rep.Right.Name))
+	b.WriteString("\n")
+
+	rows := append([]DefinitionLine(nil), rep.Lines...)
+	if showSame {
+		rows = append(rows, rep.SameLines...)
+	}
+	if len(rows) == 0 {
+		b.WriteString("No differences.\n")
+	} else {
+		const maxCell = 72
+		type dline [3]string // line no, left, right
+		lines := make([]dline, 0, len(rows))
+		width := [3]int{}
+		for _, row := range rows {
+			l, r := abbreviate(orAbsent(row.Left), maxCell), abbreviate(orAbsent(row.Right), maxCell)
+			cells := dline{itoa(row.Seq), l, r}
+			for j, v := range cells {
+				if n := len([]rune(v)); n > width[j] {
+					width[j] = n
+				}
+			}
+			lines = append(lines, cells)
+		}
+		heads := dline{"LINE", "LEFT", "RIGHT"}
+		for j, v := range heads {
+			if n := len([]rune(v)); n > width[j] {
+				width[j] = n
+			}
+		}
+		writeDefinitionRow(&b, width, heads)
+		var sep dline
+		for j, n := range width {
+			sep[j] = strings.Repeat("-", n)
+		}
+		writeDefinitionRow(&b, width, sep)
+		for _, l := range lines {
+			writeDefinitionRow(&b, width, l)
+		}
+	}
+
+	fmt.Fprintf(&b, "\nSummary: %d same, %d differing lines.", rep.Counts.Same, rep.Counts.Diff)
+	if rep.Same {
+		b.WriteString("  Definitions match (normalised).")
+	} else {
+		b.WriteString("  Definitions differ.")
+	}
+	b.WriteString("\n")
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeDefinitionRow(b *strings.Builder, width [3]int, cells [3]string) {
+	for i, c := range cells {
+		if i > 0 {
+			b.WriteString("  ")
+		}
+		b.WriteString(c)
+		if pad := width[i] - len([]rune(c)); pad > 0 && i < 2 {
+			b.WriteString(strings.Repeat(" ", pad))
+		}
+	}
+	b.WriteString("\n")
+}
+
+func orAbsent(s string) string {
+	if s == "" {
+		return "(absent)"
+	}
+	return s
+}
+
+func abbreviate(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max-1]) + "…"
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
