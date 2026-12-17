@@ -1,0 +1,211 @@
+package sqlfuzz
+
+import (
+	"math/rand"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func sampleForTest() *Sampler {
+	return &Sampler{
+		Columns:     map[string][]string{"id": {"1", "2", "3"}, "name": {"bob", "alice"}},
+		ColumnNames: []string{"id", "name"},
+		TypeFamily:  map[string]string{"id": "integer", "name": "string"},
+	}
+}
+
+func mapperForTest(t *testing.T) []*Statement {
+	t.Helper()
+	m, err := ParseMapper([]byte(`<mapper namespace="x">
+		<select id="findUser">SELECT id, name FROM users WHERE id = #{id}</select>
+	</mapper>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.Selects
+}
+
+func TestGenerateFilesDeterministic(t *testing.T) {
+	stmts := mapperForTest(t)
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	entriesA, err := GenerateFiles(dirA, rand.New(rand.NewSource(42)), sampleForTest(), stmts, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entriesB, err := GenerateFiles(dirB, rand.New(rand.NewSource(42)), sampleForTest(), stmts, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entriesA) != 10 || len(entriesB) != 10 {
+		t.Fatalf("want 10 files, got %d / %d", len(entriesA), len(entriesB))
+	}
+	for i := range entriesA {
+		if entriesA[i].SQLSHA256 != entriesB[i].SQLSHA256 {
+			t.Fatalf("entry %d differs across same seed", i)
+		}
+		a, _ := os.ReadFile(filepath.Join(dirA, entriesA[i].File))
+		b, _ := os.ReadFile(filepath.Join(dirB, entriesB[i].File))
+		if string(a) != string(b) {
+			t.Fatalf("file %s differs across same seed", entriesA[i].File)
+		}
+	}
+	// File names are <id>.<seq>.sql
+	if entriesA[0].File != "findUser.001.sql" {
+		t.Fatalf("unexpected file name %q", entriesA[0].File)
+	}
+}
+
+func TestGenerateFilesDedup(t *testing.T) {
+	// No dynamic tags and a single sample value per column: all shapes are
+	// identical, so dedup must collapse them to one.
+	stmts := mapperForTest(t)
+	single := &Sampler{
+		Columns:     map[string][]string{"id": {"1"}, "name": {"bob"}},
+		ColumnNames: []string{"id", "name"},
+		TypeFamily:  map[string]string{"id": "integer", "name": "string"},
+	}
+	dir := t.TempDir()
+	entries, err := GenerateFiles(dir, rand.New(rand.NewSource(1)), single, stmts, 5, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("dedup should leave 1 file, got %d", len(entries))
+	}
+	if entries[0].Seq != 1 || entries[0].File != "findUser.001.sql" {
+		t.Fatalf("dedup file not renumbered: %+v", entries[0])
+	}
+}
+
+func TestManifestAndReportRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	entries := []ManifestEntry{{ID: "a", Seq: 1, File: "a.001.sql", Seed: 7, SQLSHA256: "abc"}}
+	if err := WriteManifest(dir, entries); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadManifest(dir)
+	if err != nil || len(got) != 1 || got[0].ID != "a" || got[0].Seed != 7 {
+		t.Fatalf("manifest round trip: %+v %v", got, err)
+	}
+
+	cases := []ReportCase{{
+		ID: "a", Seq: 1, SQLSHA256: "abc", SQL: "SELECT 1", Status: "ok",
+		ElapsedMS: ElapsedStats{Avg: 1.5, Min: 1, Max: 2, P95: 2},
+		Columns:   []string{"id"},
+		Rows:      [][]any{{"1"}, {nil}},
+	}}
+	rpt := filepath.Join(dir, "report.jsonl")
+	if err := WriteReport(rpt, cases); err != nil {
+		t.Fatal(err)
+	}
+	gotCases, err := ReadReport(rpt)
+	if err != nil || len(gotCases) != 1 {
+		t.Fatalf("report round trip: %+v %v", gotCases, err)
+	}
+	// NULL must survive JSON as nil, distinct from a string.
+	if gotCases[0].Rows[1][0] != nil {
+		t.Fatalf("NULL did not survive JSON: %#v", gotCases[0].Rows[1][0])
+	}
+	if gotCases[0].ElapsedMS.Avg != 1.5 {
+		t.Fatalf("timing did not survive: %+v", gotCases[0].ElapsedMS)
+	}
+}
+
+func TestStatsFromDurations(t *testing.T) {
+	s := statsFromDurations([]float64{5, 1, 3, 2})
+	if s.Min != 1 || s.Max != 5 || s.Avg != 2.75 {
+		t.Fatalf("unexpected stats: %+v", s)
+	}
+	if s.P95 < 1 || s.P95 > 5 {
+		t.Fatalf("p95 out of range: %v", s.P95)
+	}
+}
+
+func TestCompareReportsOrderedAndMissing(t *testing.T) {
+	rows := [][]any{{"1", "bob"}, {"2", "alice"}}
+	left := []ReportCase{{
+		ID: "findUser", Seq: 1, SQLSHA256: "x", Status: "ok",
+		Columns: []string{"id", "name"}, Rows: rows,
+		ElapsedMS: ElapsedStats{Avg: 10},
+	}}
+	rightSame := []ReportCase{{
+		ID: "findUser", Seq: 1, SQLSHA256: "x", Status: "ok",
+		Columns: []string{"ID", "NAME"}, Rows: rows,
+		ElapsedMS: ElapsedStats{Avg: 20},
+	}}
+	res := CompareReports(left, rightSame, 1.5)
+	if res.Same != 1 || res.Diff != 0 {
+		t.Fatalf("expected same, got same=%d diff=%d", res.Same, res.Diff)
+	}
+	if res.Entries[0].PerfNote == "" {
+		t.Fatal("expected latency note at 2x with ratio 1.5")
+	}
+
+	// Change one cell -> diff at row 2 col 2.
+	rightDiff := []ReportCase{{
+		ID: "findUser", Seq: 1, SQLSHA256: "x", Status: "ok",
+		Columns: []string{"id", "name"},
+		Rows:    [][]any{{"1", "bob"}, {"2", "CHANGED"}},
+	}}
+	res = CompareReports(left, rightDiff, 0)
+	if res.Diff != 1 || res.Entries[0].RowDiff == nil {
+		t.Fatalf("expected diff, got %+v", res.Entries[0])
+	}
+	rd := res.Entries[0].RowDiff
+	if rd.Row != 2 || rd.Col != 2 || rd.Column != "name" || rd.Left != "alice" || rd.Right != "CHANGED" {
+		t.Fatalf("unexpected first diff: %+v", rd)
+	}
+
+	// Missing on right -> diff.
+	res = CompareReports(left, nil, 0)
+	if res.Diff != 1 || res.Entries[0].MissingSide != "right" {
+		t.Fatalf("expected missing-on-right diff, got %+v", res.Entries[0])
+	}
+}
+
+func TestCompareReportsSameErrorBothSides(t *testing.T) {
+	left := []ReportCase{{ID: "a", Seq: 1, Status: "error", Error: "syntax error"}}
+	right := []ReportCase{{ID: "a", Seq: 1, Status: "error", Error: "syntax error"}}
+	res := CompareReports(left, right, 0)
+	if res.Same != 1 || res.Diff != 0 {
+		t.Fatalf("same error should be same: %+v", res)
+	}
+	right[0].Error = "different error"
+	res = CompareReports(left, right, 0)
+	if res.Diff != 1 {
+		t.Fatalf("different error should be diff: %+v", res)
+	}
+}
+
+func TestCompareReportsDigestMode(t *testing.T) {
+	left := []ReportCase{{ID: "a", Seq: 1, Status: "ok", RowsDigest: "d1"}}
+	right := []ReportCase{{ID: "a", Seq: 1, Status: "ok", RowsDigest: "d1"}}
+	res := CompareReports(left, right, 0)
+	if res.Same != 1 {
+		t.Fatal("matching digests should be same")
+	}
+	right[0].RowsDigest = "d2"
+	res = CompareReports(left, right, 0)
+	if res.Diff != 1 {
+		t.Fatal("different digests should be diff")
+	}
+}
+
+func TestIDSeqFromFileName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		id   string
+		seq  int
+	}{
+		{"findUser.001.sql", "findUser", 1},
+		{"a.123.sql", "a", 123},
+		{"nosuffix.sql", "nosuffix", 0},
+	} {
+		id, seq := IDSeqFromFileName(tc.name)
+		if id != tc.id || seq != tc.seq {
+			t.Errorf("%s -> (%q,%d), want (%q,%d)", tc.name, id, seq, tc.id, tc.seq)
+		}
+	}
+}

@@ -1,0 +1,73 @@
+// Package sqlfuzz parses a MyBatis mapper XML, generates random SELECT
+// statements from its dynamic-SQL skeleton, runs each generated statement on
+// two databases, and compares the two result sets row by row in order.
+//
+// It deliberately supports a *subset* of MyBatis dynamics: the dynamic tags
+// are treated as random switches, not evaluated as OGNL expressions. The goal
+// is not to reproduce what a particular Java call would produce, but to explore
+// the space of SQL shapes a mapper can emit and check that two engines answer
+// them identically.
+package sqlfuzz
+
+import "time"
+
+// Node is one element in the parsed mapper tree. Children keep document order
+// so text and dynamic tags interleave exactly as written.
+type Node struct {
+	Kind     string // "text", "if", "choose", "when", "otherwise", "foreach", "where", "set", "trim", "include", "placeholder", "substitution"
+	Text     string // literal SQL text (Kind=text), or the raw expression for if/when/placeholder/substitution
+	Attrs    map[string]string
+	Children []*Node
+}
+
+// Statement is one <select id="..."> ... </select> body from the mapper.
+type Statement struct {
+	ID   string
+	Root *Node
+	Refs map[string]*Node // <sql id="..."> fragments, keyed by id
+}
+
+// Sampler supplies concrete values for #{} placeholders and ${} substitutions.
+// Columns are sampled from the source database so generated predicates match
+// real data types and real values, which keeps the hit rate of valid SQL high.
+type Sampler struct {
+	// Columns maps a lower-cased column name to a pool of sample value strings.
+	Columns map[string][]string
+	// ColumnNames is the pool of real column names, used for ${} in ORDER BY
+	// and similar positions where a literal value would be a syntax error.
+	ColumnNames []string
+	// TypeFamily maps a lower-cased column name to its canonical family
+	// (integer/decimal/float/bool/string/date/time/timestamp/binary/...).
+	TypeFamily map[string]string
+}
+
+// Result is the outcome of running one generated SQL on one database.
+type Result struct {
+	SQL     string
+	Columns []string
+	Rows    [][]any
+	Elapsed time.Duration
+	Err     error
+	ErrText string
+}
+
+// RowDiff describes the first mismatching cell of a comparison.
+type RowDiff struct {
+	Row    int
+	Col    int
+	Column string
+	Left   string
+	Right  string
+}
+
+// CaseReport is the full record of one generated statement across both sides.
+type CaseReport struct {
+	Index   int
+	SQL     string
+	Left    Result
+	Right   Result
+	Same    bool
+	Diff    *RowDiff
+	LeftMS  float64
+	RightMS float64
+}

@@ -143,6 +143,22 @@ const (
 	DefaultMaxShardRanges = 64
 )
 
+// sqlfuzz defaults (gen/run/cmp pipeline). Kept as named constants so the CLI
+// help, the config constructors and the tests cannot drift apart.
+const (
+	// DefaultSqlfuzzSampleRows is the LIMIT applied per --sample-table.
+	DefaultSqlfuzzSampleRows = 50
+	// DefaultSqlfuzzIterationsPerID is how many random shapes gen emits per
+	// <select id> by default.
+	DefaultSqlfuzzIterationsPerID = 10
+	// DefaultSqlfuzzRepeat is the number of timed executions run does per
+	// statement; avg/min/max/p95 are reported over these samples.
+	DefaultSqlfuzzRepeat = 5
+	// DefaultSqlfuzzWarmup is the number of untimed warm-up executions before
+	// the timed repeats, so a cold plan/cache does not dominate the average.
+	DefaultSqlfuzzWarmup = 1
+)
+
 // DefaultStatementSize is the default max bytes per generated INSERT statement
 // (8 MiB). Kept well below typical max_allowed_packet settings so the produced
 // file can be replayed by stock clients while bounding the import-side

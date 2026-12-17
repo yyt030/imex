@@ -47,6 +47,7 @@ Commands:
   list, show       inspect catalog objects and print their definitions
   compare          compare two tables' structure (table attributes, columns, keys, indexes)
   exec             run SQL statements and report each result
+  sqlfuzz          MyBatis random-SQL two-database comparison (gen/run/cmp pipeline)
   encrypt          encrypt a password for use on the command line
   version          print version, commit, build time and Go version
 
@@ -155,6 +156,7 @@ func init() {
 	rootCmd.AddCommand(importCmd)
 	rootCmd.AddCommand(versionCmd)
 	rootCmd.AddCommand(newCompareCmd())
+	// newSqlfuzzCmd is added by sqlfuzz.go's init(), like encryptCmd.
 	// encryptCmd is added by encrypt.go's init()
 }
 

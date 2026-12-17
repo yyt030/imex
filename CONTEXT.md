@@ -1492,3 +1492,35 @@ done
 - **收口真值**：本轮 release 提交＋tag `v0.75.0` 待 push 后随下一轮回填；上版 v0.74.0 真值 `ae425866687293d42713a01c9269238da044b59e`＋tag 本轮回填 README。
 - **QA**：gofmt 净、`git diff --check` 净、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿、`go build ./...` 成；export help diff vs v0.74.0 仅 1 行、vs v0.73.0 逐字节一致；import help 不变；产物字节与 v0.73.0 一致。
 - **状态**：单笔 release commit + 轻量 tag，先推 main 再推 tag（穿透验证四值），同轮打包 `/workspace/imex-v0.75.0-*`（纪律 9）。
+
+## 八十七、267 轮代码快照（2026-12-17，新增 `imex sqlfuzz` 子命令：MyBatis 随机 SQL 双库逐行比对；未 commit/tag/push）
+
+- **指令**：用户拍板五点方向——① 新子命令 `sqlfuzz` ② 随机开关子集 ③ 从库 schema/数据采样 ④ 先实现 SELECT ⑤ 逐行有序比对；随后「继续实现」。
+- **新增包** `internal/sqlfuzz`（1745 行含测试）：`xml.go` 用 token 流解析 MyBatis mapper（保留混合文本与动态标签顺序，只取 `<sql>`/`<select>`）；`generate.go` 随机开关展开（if 抛硬币 / choose 选分支 / foreach 1~5 元素 / include 展开 / where-set-trim 裁剪，`#{...}` 绑采样值、`${...}` 用真实列名或 ASC/DESC）；`sample.go` 从 `SELECT * FROM t LIMIT n` 读列名/类型族/值池；`fuzz.go` 双库执行+计时+逐行有序比对；`normalize.go` 跨引擎 cell 规范化；`render.go` 报告；`types.go` 类型。
+- **接入**：`internal/config/sqlfuzz.go`（SqlfuzzConfig + NewSqlfuzzConfig）、`cmd/sqlfuzz.go`（flag 注册/校验/全流程，复用 registerConnFlags 与 --to-* 双库契约）、`cmd/root.go` 注册与 Long 命令列表、`README.md` 新章节、`docs/cli-oracle.txt` root 段加行 + 新增 `## sqlfuzz` 帮助段。
+- **两处修复**：字符串采样值按列类型族加引号（否则 `name = bob` 报未知列）；sqlfuzz 命令曾双重注册（init 与 root.go 各一次），删 root.go 那次。
+- **契约面（相对 v0.75.0）**：面①帮助面变（新命令 + root 命令列表），面②报告走 stdout 非产物文件、面⑤服务端语句变（新增随机 SELECT 与采样 SELECT）⇒ Y 档 minor 挂账 `0.75.0 → 0.76.0`，待点名发版。
+- **QA**：gofmt/diff-check/vet 净、14 包 race 全绿（新增 sqlfuzz 包）、build 成；oracle `## sqlfuzz` 段与二进制 help 逐字节 MATCH；真机 MariaDB 10.6 两库 fuzz_a/fuzz_b——固定 seed 20 条全 SAME、改右库一行精确报首个差异单元格。requirements 记账 267。
+
+---
+
+## 快照更新 — sqlfuzz 三段管道化改造（2026-12-17，代码轮，未发版）
+
+- **指令**：用户「从 Unix 编程艺术的原则改造这个功能」→ 先需求分析 → 看 D2 释义与 C 方案实例 → 拍板「同意，按推荐实现」。十项决策点全部按推荐落地（D1 命令族 / D2 每 id 每形态一文件 `<id>.<seq>.sql` / D3 采样连库为主+离线 sample-file 为辅 / D4 run 一次一库 / D5 (id,seq) 对齐 SHA 回退 / D6 完整规范化行+可选 digest-only / D7 warmup+repeat 取平均 / D8 旧单体保留 deprecated / D9 gen 产 manifest / D10 cmp --fail-on-diff 差异 exit 3）。
+- **三段子命令**：`sqlfuzz gen`（单个 XML → SQL 文件集 + `manifest.jsonl`；固定 seed 整目录字节可复现；`--dedup`/`--dump-sample`/`--sample-file`）、`sqlfuzz run`（单库、warmup+repeat 计时 → JSONL 报告含 avg/min/max/p95；`--digest-only`/`--fail-fast`）、`sqlfuzz cmp`（两份报告按 (id,seq)/SHA 对齐、逐行有序比对、`--show-same`/`--latency-ratio`/`--fail-on-diff` exit 3）。`imex sqlfuzz` 无子命令保留旧行为 + WARN 迁移提示。
+- **新增/改造**：`internal/sqlfuzz` 增 `artifact.go`（JSONL 工件读写/SHA/stats/文件名解析）、`repeated.go`（单库重复执行）、`compare_reports.go`（报告对齐与比对）、`generate_files.go`（批量生成+去重）与 `Sampler` 快照读写；`internal/config/sqlfuzz.go` 拆 Gen/Run/Cmp 三配置并保留旧 `SqlfuzzConfig`；`internal/config/config.go` 增 4 个 sqlfuzz 默认常量；`cmd/sqlfuzz_{gen,run,cmp}.go` 三个新文件；`cmd/sqlfuzz.go` 变父命令挂载三段；`cmd/root.go` 两处命令描述更新。
+- **契约面（相对 v0.75.0）**：面①帮助面变（sqlfuzz 叶→父 + 3 子命令 + root 描述），面③退出码面变（cmp exit 3 新路径）；面②产物字节、面④ `IMEX_*`、面⑤服务端语句均不变 ⇒ 与前一条 267 同属 Y 档 minor `0.75.0 → 0.76.0`，待点名发版。
+- **QA**：`gofmt` 净、`go build ./...` 成、`go test ./...` 14 包全绿（新增 `internal/sqlfuzz/pipeline_test.go` 8 用例 + `cmd/sqlfuzz_test.go` 6 用例）；oracle 四段（sqlfuzz/gen/run/cmp）经脚本验证与二进制 `--help` 逐字节 MATCH，`## root` 两行同步。
+- **真机取证**（MariaDB 10.6，端口 3308，两库 fuzzleft/fuzzright）：固定 seed 42 整目录字节可复现——在线/离线 sample-file/重跑三方 SQL 文件逐字节相同；gen 10 条 → 双库 run 各出 10 行报告（含耗时）→ cmp 相同数据 10 SAME exit 0；全表查询 mapper 改右库一行后精确报 `row=2 col=2 (name) left=alice right=CHANGED`，`--fail-on-diff` exit 3；digest-only 与 latency-ratio 均验证通过。
+- **文档**：README sqlfuzz 章节重写为三段管道；`docs/cli-oracle.txt` 追加 `## sqlfuzz gen/run/cmp` 三段并更新 `## root`/`## sqlfuzz`；requirements 记账 268；分析文档 `/workspace/imex_sqlfuzz_pipeline_redesign_2026-12-17.md`。
+
+---
+
+## 快照更新 — v0.76.0 发版轮（2026-12-17）
+
+- **指令**：用户「发版」，兑现变更记录 267/268 两轮挂账，Y 档 minor `0.75.0 → 0.76.0`。
+- **交付**：单笔 `release:` 提交把 sqlfuzz 三段管道化改造代码 + 记账 267/268/269 + README 版本横幅并进同一笔（纪律 8）；HEAD 打轻量 tag `v0.76.0`；先推 main 再推 tag（穿透验证四值逐项相等）；交叉编译打包 `/workspace/imex-v0.76.0-*` 三件（纪律 9）。Makefile 版本号自动派生自 tag，免手改。
+- **五面契约（相对 v0.75.0）**：面①帮助面变（sqlfuzz 叶→父 + gen/run/cmp 三子命令 + root 两处命令描述）、面③退出码面变（cmp `--fail-on-diff` 差异 exit 3）；产物字节、`IMEX_*`、服务端语句不变。
+- **QA**：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 14 包全绿、`go build` 成；oracle sqlfuzz/gen/run/cmp 四段与二进制逐字节 MATCH；root 段仅两处历史遗留漂移（前导空行格式 + v0.65.0 `7679d9b` 起 echo-sql-values 文案代码侧改过而 oracle 从未同步），均非本轮引入，按已发布历史不可改写纪律不动。MariaDB 10.6 双库端到端取证通过（固定 seed 字节可复现/双库 SAME/DIFF/exit 3/digest/latency/deprecated 路径）。
+- **本轮回填上版真值**：v0.75.0 `release:` 提交 `a9c8bb5`（全 `a9c8bb50bad7e4630f02743f1851a3aaf91b9110`）＋轻量 tag `v0.75.0`，本地/远端四值逐项相等（远端 HEAD 穿透验证一致）。本版 `v0.76.0` 收口真值待下一轮带上。
+- **记账格式修复**：上一轮追加 268 时与 267 粘在同一行（中间 `||`），本轮拆为独立两行，并追加 269。

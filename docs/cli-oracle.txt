@@ -1671,6 +1671,7 @@ Commands:
   list, show       inspect catalog objects and print their definitions
   compare          compare two tables' structure (table attributes, columns, keys, indexes)
   exec             run SQL statements and report each result
+  sqlfuzz          MyBatis random-SQL two-database comparison (gen/run/cmp pipeline)
   encrypt          encrypt a password for use on the command line
   version          print version, commit, build time and Go version
 
@@ -1694,6 +1695,7 @@ Available Commands:
   import      Import table data from DEL, SQL or Parquet
   list        List databases and schema objects
   show        Show the definition of one object
+  sqlfuzz     MyBatis random-SQL two-database comparison (gen/run/cmp pipeline)
   version     Print version information
 
 Flags:
@@ -1704,6 +1706,220 @@ Flags:
 
 Use "imex [command] --help" for more information about a command.
 
+## sqlfuzz
+Generate random SELECTs from a MyBatis mapper and compare two databases.
+
+The supported form is a three-stage file pipeline:
+
+  sqlfuzz gen   parse XML, sample values, write <id>.<seq>.sql files + manifest
+  sqlfuzz run   execute a SQL file set on one database, write a JSONL report
+  sqlfuzz cmp   compare two run reports row by row, write a difference analysis
+
+Each stage is an independent file-to-file filter. Run gen once, run the result
+against each database, then cmp the two reports:
+
+  imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw --sample-table users --seed 42
+  imex sqlfuzz run --sql-dir ./fuzzsql --report ./left.jsonl -E mysql -h dbA -D db1 -u root -p pw
+  imex sqlfuzz run --sql-dir ./fuzzsql --report ./right.jsonl -E pg -h dbB -D db2 -u u -p pw
+  imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl --fail-on-diff
+
+Running "imex sqlfuzz" directly (no subcommand) keeps the original single-shot
+behaviour for compatibility, but is deprecated; prefer the three stages above.
+
+Usage:
+  imex sqlfuzz [flags]
+  imex sqlfuzz [command]
+
+Available Commands:
+  cmp         Compare two sqlfuzz run reports and analyse differences
+  gen         Generate executable SQL files from a MyBatis mapper
+  run         Execute a generated SQL file set on one database and write a report
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database on the left side (also IMEX_DATABASE); source of samples
+      --default-charset string          Connection charset for the left side (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+  -?, --help                            help for sqlfuzz
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --iterations int                  Number of random SELECTs to generate and compare (default 20)
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; report still goes to stdout or --output
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --sample-rows int                 Rows to sample per table (LIMIT) (default 50)
+      --sample-table strings            Table to sample values/columns from on the left side (repeatable or comma-separated; required)
+      --seed int                        Random seed (0 = current time; a fixed seed reproduces a run)
+      --select-id string                Restrict generation to the <select id=...> with this id
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+      --to-database string              Database of the right side (required; also IMEX_TO_DATABASE)
+      --to-default-charset string       Connection charset for the right side (default "utf8mb4")
+      --to-engine string                Engine of the right side (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right side (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right side (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right side (also IMEX_TO_PORT) (default 3306)
+      --to-user string                  Username for the right side (also IMEX_TO_USER) (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+      --xml string                      Path to the MyBatis mapper XML (required)
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+Use "imex sqlfuzz [command] --help" for more information about a command.
+
+## sqlfuzz gen
+Parse a single MyBatis mapper XML and write one executable SQL file per
+randomly expanded SELECT shape, together with a manifest.jsonl that carries the
+stable identity of each file (id, sequence, seed, SQL SHA-256). No database is
+queried to execute the generated SQL — this command only generates files.
+
+Sample values for #{} binds and ${} substitutions come from --sample-table on
+the left connection, or from an offline --sample-file written by a previous run
+with --dump-sample. With --sample-file the left connection is not dialled at all,
+so generation is fully offline and byte-for-byte reproducible for a fixed --seed.
+
+MyBatis dynamics are random switches, not OGNL: <if> is a coin flip, <choose>
+picks a branch, <foreach> emits a few items and <include> expands a <sql> part.
+Only <select> bodies are used. With a fixed --seed the whole output directory is
+reproducible and can be diffed or committed.
+
+  imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
+    --sample-table users --iterations-per-id 10 --seed 42
+
+Then run the set against each database with sqlfuzz run and compare with cmp.
+
+Usage:
+  imex sqlfuzz gen [flags]
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database on the sampling side (also IMEX_DATABASE)
+      --dedup                           Drop duplicate generated SQL within an id, renumbering survivors
+      --default-charset string          Connection charset for the sampling side (default "utf8mb4")
+      --dump-sample string              Persist the sampler used to this JSON file (for offline replay)
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+  -?, --help                            help for gen
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --iterations-per-id int           Random SELECT shapes per <select id> (default 10)
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; the file manifest goes to --out-dir
+      --out-dir string                  Directory for generated <id>.<seq>.sql files + manifest.jsonl (required)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --sample-file string              Offline sampler snapshot (JSON); skips the DB connection when set
+      --sample-rows int                 Rows to sample per table (LIMIT) (default 50)
+      --sample-table strings            Table to sample values/columns from (repeatable or comma-separated; required unless --sample-file)
+      --seed int                        Random seed (0 = current time; a fixed seed reproduces a run byte-for-byte)
+      --select-id string                Restrict generation to the <select id=...> with this id
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+      --xml string                      Path to the MyBatis mapper XML (required)
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## sqlfuzz run
+Execute every SQL file in --sql-dir against a single database and write a
+JSONL report (one case per line) with status, wall-clock timings (avg/min/max/p95
+in ms) and the normalised result set.
+
+Run deliberately connects to one database. To compare two databases, run this
+command twice — once per side — and pass the two reports to sqlfuzz cmp. Every
+SQL file is executed --warmup times untimed, then --repeat times timed; the
+first successful result set is kept as the representative outcome. A SQL error
+is recorded in the report, not fatal, so one side erroring and the other not is
+itself a finding.
+
+By default the full normalised rows are stored so cmp can point at the first
+differing cell. --digest-only stores a result digest instead, which is compact
+but can only say whether results match, not where they differ.
+
+  imex sqlfuzz run --sql-dir ./fuzzsql --report ./left.jsonl \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw --repeat 5 --warmup 1
+
+Usage:
+  imex sqlfuzz run [flags]
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database the SQL files run in (also IMEX_DATABASE)
+      --default-charset string          Connection charset (default "utf8mb4")
+      --digest-only                     Store a result digest instead of the full normalised rows
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-fast                       Stop on the first statement error instead of recording it
+  -?, --help                            help for run
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; the JSONL report goes to --report
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --repeat int                      Timed executions per statement (avg/min/max/p95) (default 5)
+      --report string                   Path of the JSONL report (required)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+      --sql-dir string                  Directory of SQL files + manifest.jsonl (required)
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+      --warmup int                      Untimed warm-up executions per statement (default 1)
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## sqlfuzz cmp
+Read two reports produced by sqlfuzz run, align their cases on (id, seq)
+(falling back to SQL SHA-256), and compare the two result sets row by row in
+order. Column headers are matched case-insensitively; values are compared after
+cross-engine normalisation and NULL is kept distinct from an empty string, so a
+row-order change is itself a difference.
+
+Unlike compare --data's order-independent digest, this is a strict ordered
+comparison. Cases present on only one side are reported as differences. When
+both sides report the same SQL error that is treated as the same outcome; one
+side erroring and the other not is a difference.
+
+Performance is reported per statement. --latency-ratio flags statements where
+the right side took at least N times the left side as a perf note; it does not
+by itself change the same/diff verdict.
+
+  imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl \
+    --show-same --fail-on-diff
+
+With --fail-on-diff the command exits 3 when any difference is found (a CI
+gate); otherwise it exits 0 and only writes the analysis.
+
+Usage:
+  imex sqlfuzz cmp [flags]
+
+Flags:
+      --fail-on-diff          Exit 3 when any difference is found (CI gate)
+  -?, --help                  help for cmp
+      --latency-ratio float   Flag statements where right took >= N times left as a perf note (0 = off)
+      --left-report string    Left side's JSONL report from sqlfuzz run (required)
+      --log-format string     Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+  -m, --messages string       Log/error file; the analysis still goes to stdout or --output
+      --no-overwrite          Refuse to overwrite an existing output file
+  -o, --output string         Write the analysis to this file (default: stdout)
+      --right-report string   Right side's JSONL report from sqlfuzz run (required)
+      --show-same             List matching statements too, not just differences
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 ## version
 imex version 0.1.0
 Git commit: 4934dd2

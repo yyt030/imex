@@ -2,7 +2,8 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.75.0`**（2026-12-17，**Y 档 minor：回退单线程导出 `--batch-size` 默认值 100→1000**）。兑现变更记录 265 回退轮：用户裁定「算了还是回退这个需求，还保持 1000」，撤销 263/264 两轮的默认值下调。因 v0.74.0 已经 tag＋push＋打包，按纪律「已发布历史不可改写」不改写旧 tag/commit，而是新开一笔回退提交、帮助面从 `default 100` 修回 `default 1000` 并新发 v0.75.0。① **代码**：4 个纯代码文件（`config.go`、`export_flags.go`、`exporter.go`、`cli_matrix_test.go`）精确还原到 v0.73.0 状态——删除 `DefaultExportBatchSize=100`、恢复共用 `DefaultBatchSize=1000`、export 侧 5 处引用回指它、import 侧零改动、at-default 用例 100 回改 1000。② **文档**：README export 参数表默认值 100→1000、`cli-oracle.txt` export help 行 `(default 100)`→`(default 1000)` 并追加 note 48；v0.74.0 的 append-only 记账（README 上版横幅、CONTEXT 八十四节、requirements 263/264、oracle note 47）全部保留不删。③ **五面契约（相对 v0.74.0）**：仅面①帮助面变（export batch-size 默认值一行 100→1000，且相对 v0.73.0 逐字节一致）；产物字节、退出码、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor `0.74.0 → 0.75.0`。验证：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 13 包全绿、`go build` 成；export help diff vs v0.74.0 仅 1 行、vs v0.73.0 逐字节一致；import help 不变；产物字节与 v0.73.0 一致。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.75.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.74.0 真值 `ae42586`（全 `ae425866687293d42713a01c9269238da044b59e`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」265–266。
+> **当前版本 `v0.76.0`**（2026-12-17，**Y 档 minor：`sqlfuzz` 按 Unix 编程艺术改造为三段可组合管道 `gen|run|cmp`**）。兑现变更记录 267（新增单体 `sqlfuzz`）与 268（三段管道化改造）两轮挂账。① **命令族**：`sqlfuzz` 由叶命令变父命令，`gen`/`run`/`cmp` 三段独立、以纯文本文件衔接——`gen` 解析单个 MyBatis XML、采样、按 seed 随机展开生成 `<id>.<seq>.sql` 文件集 + `manifest.jsonl`（固定 seed 整目录字节可复现，`--dedup` 去重，`--dump-sample`/`--sample-file` 离线快照）；`run` 只连一个库、每条 SQL `--warmup` + `--repeat` 统计 avg/min/max/p95 毫秒、产出 JSONL 报告（`--digest-only`/`--fail-fast`）；`cmp` 读两份报告按 `(id,seq)`/SHA 对齐、逐行有序比对、`--show-same`/`--latency-ratio`/`--fail-on-diff`（差异 exit 3）。无子命令的旧 `sqlfuzz` 保留并打 WARN 迁移提示。② **工件全为纯文本**（SQL/manifest.jsonl/report.jsonl），可用 head/grep/wc/jq 直接审查；新增 `internal/sqlfuzz` 的 artifact/repeated/compare_reports/generate_files 模块，`internal/config` 拆 Gen/Run/Cmp 三份配置。③ **五面契约（相对 v0.75.0）**：面①帮助面变（sqlfuzz 叶→父 + 三子命令 + root 两处命令描述）、面③退出码面变（cmp 新增 exit 3 路径）；产物字节、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor `0.75.0 → 0.76.0`。验证：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 14 包全绿、`go build` 成；oracle `sqlfuzz`/`gen`/`run`/`cmp` 四段与二进制 `--help` 逐字节 MATCH；MariaDB 10.6 双库端到端——固定 seed 在线/离线/重跑三方 SQL 逐字节相同，gen 10 条→双库 run→cmp 相同数据 10 SAME exit 0，改右库一行精确报 `row=2 col=2 (name) left=alice right=CHANGED` 且 `--fail-on-diff` exit 3，digest-only 与 latency-ratio 均通过。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.76.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.75.0 真值 `a9c8bb5`（全 `a9c8bb50bad7e4630f02743f1851a3aaf91b9110`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」267–268。
+> **上版 `v0.75.0`**（2026-12-17，**Y 档 minor：回退单线程导出 `--batch-size` 默认值 100→1000**）。兑现变更记录 265 回退轮：用户裁定「算了还是回退这个需求，还保持 1000」，撤销 263/264 两轮的默认值下调。因 v0.74.0 已经 tag＋push＋打包，按纪律「已发布历史不可改写」不改写旧 tag/commit，而是新开一笔回退提交、帮助面从 `default 100` 修回 `default 1000` 并新发 v0.75.0。① **代码**：4 个纯代码文件（`config.go`、`export_flags.go`、`exporter.go`、`cli_matrix_test.go`）精确还原到 v0.73.0 状态——删除 `DefaultExportBatchSize=100`、恢复共用 `DefaultBatchSize=1000`、export 侧 5 处引用回指它、import 侧零改动、at-default 用例 100 回改 1000。② **文档**：README export 参数表默认值 100→1000、`cli-oracle.txt` export help 行 `(default 100)`→`(default 1000)` 并追加 note 48；v0.74.0 的 append-only 记账（README 上版横幅、CONTEXT 八十四节、requirements 263/264、oracle note 47）全部保留不删。③ **五面契约（相对 v0.74.0）**：仅面①帮助面变（export batch-size 默认值一行 100→1000，且相对 v0.73.0 逐字节一致）；产物字节、退出码、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor `0.74.0 → 0.75.0`。验证：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 13 包全绿、`go build` 成；export help diff vs v0.74.0 仅 1 行、vs v0.73.0 逐字节一致；import help 不变；产物字节与 v0.73.0 一致。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.75.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.74.0 真值 `ae42586`（全 `ae425866687293d42713a01c9269238da044b59e`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」265–266。 **收口真值（v0.76 轮回填）**：`release:` 提交 `a9c8bb5`（全 `a9c8bb50bad7e4630f02743f1851a3aaf91b9110`）＋轻量 tag `v0.75.0`，本地/远端四值逐项相等。
 > **上版 `v0.74.0`**（2026-12-16，**Y 档 minor：单线程导出 `--batch-size` 默认值 1000→100**）。兑现变更记录 263 代码轮。承接基准评估（`/workspace/imex_export_batch_size_bench_2026-12-16.md`）：v0.73.0 + MariaDB 10.6 `bench_lay` 209 万行 DEL 192MB、单线程 6 轮交错中位数——batch=1 为 1.99s/34.6MB、100 为 1.58s/34.3MB（1.26×）、1000 为 1.60s/34.9MB、10000 为 1.60s/47.0MB；100/1000/10000 落在同一噪声带、10000 白抬 35% 内存，故取甜点 100（另单独复测 10000 十轮无离群，确认首轮 2.87s 系环境噪声）。① **常量隔离**：`config.go` 拆分出 `DefaultExportBatchSize=100` 专供 export，`DefaultBatchSize=1000` 保留给 import（决定 INSERT 批大小、进产物语义，不得联动）；改动前核对全部引用点（export 5 处、import 2 处），export 全改指新常量、import 零改。② **改点**：`export_flags.go`、`NewExportConfig`、`exporter.go` 兜底与 `pipelineOptionsIgnoredByParallel`、`cli_matrix_test.go` at-default 用例、README export 参数表、`cli-oracle.txt`（help 行 + note 47）。③ **五面契约（相对 v0.73.0）**：仅面①帮助面变（export batch-size 默认值一行，import help 逐字节不变）；产物字节、退出码、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor `0.73.0 → 0.74.0`。验证：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 13 包全绿、`go build` 成；export help diff vs v0.73.0 二进制仅 1 行、import help 0 行；真实库新默认(100)与旧默认(1000)产物 md5 同为 `1bab85023b37a7509001226aa10563f6`、逐字节一致。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.74.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.73.0 真值 `e363739`（全 `e36373901365d08bea107f99a68cf90f2a15e0cc`）随本轮回填。 **收口真值（v0.75 轮回填）**：`release:` 提交 `ae42586`（全 `ae425866687293d42713a01c9269238da044b59e`）＋轻量 tag `v0.74.0`，本地/远端四值逐项相等。完整理由见 `docs/requirements.md` 十四节「变更记录」263–264。
 > **上版 `v0.73.0`**（2026-12-15，**Y 档 minor：修复 snappy 并行导出字节一致性 bug**）。兑现 260–261 两轮：260 轮拿 v0.72.0 二进制在本地 MariaDB 10.6（200 万行、192 MB DEL）实测单/多线程导出——none/snappy/SQL 在 t4 约 1.3×、t8 无进一步提升、**zstd 无加速**（压缩 CPU 串行成瓶颈），同时发现 **snappy 下 `--threads 1` 产物与 t2/4/8 字节不一致**（47,686,088 B vs 47,689,514 B），违反 258/259「三种压缩逐字节一致」契约；261 轮定位并修复。① **根因**：s2 `WriterSnappyCompat()+WriterBetterCompression()` 的压缩块边界取决于 Write 调用模式——单线程 `exportSingle` 用一个 256KiB bufio 连续喂 header＋数据行，而 `mergeShardsToSum` 把 header 经 `writer.Flush()` 单独写一个小块、分片按 256KiB 写又触发 header 提前 flush，两条路径 Write 模式不同 ⇒ 块错位、字节不同（解压明文相同、数据无误；zstd 内部吞差异故不暴露）。② **修复**：header 先渲染到 `bytes.Buffer` 再作为普通字节连续写进 256KiB shared bufio，分片以 4KiB 小块喂入（不触发 header 提前 flush），SQL footer 同法渲染追加，最后 `shared.Flush()` 一次排空。③ **测试**：参考流 `serialCompressedDump` 同步复刻真实单线程路径（不再复刻 bug 路径），新增 `TestMergeShardsSnappyLargeIsByteIdentical`（60,000 行跨多个 snappy 块）并反向验证能抓 bug。④ **复测**：真实库 snappy t1/t2/t4/t8 md5 全等 `a0815aa666db…`，DEL/SQL×none/zstd/snappy 六种组合各线程全一致（SQL extended-insert 仍 2 种 md5，属历史已知边界非 bug）。**五面契约（相对 v0.72.0）**：产物字节变（snappy 并行产物从 bug 态修回与 `--threads 1` 一致，面②），帮助面、退出码、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor `0.72.0 → 0.73.0`。验证：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 13 包全绿、`go build` 成；export help 相对 v0.72.0 二进制逐行 diff **0 行**。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.73.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.72.0 真值 `251b023`（全 `251b02375cdce319d1920433a517f71b65df9540`）随本轮回填。 **收口真值（v0.74 轮回填）**：`release:` 提交 `e363739`（全 `e36373901365d08bea107f99a68cf90f2a15e0cc`）＋轻量 tag `v0.73.0`，本地/远端四值逐项相等。完整理由见 `docs/requirements.md` 十四节「变更记录」260–262。
 > **上版 `v0.72.0`**（2026-12-14，**Y 档 minor：并行导出的稳定性与可观测性重构**）。承接「并行导出可观测性与可靠性」连续七个代码轮（变更记录 252–258），本轮统一发版兑现。① **SQL 文本精简化**（252）：分片与探测 SQL 去掉冗余表名前缀——单表无别名时走裸列名、有别名时保留、多表 JOIN 回落原限定符（`columnQualifier`），缩短打印日志中的 SQL 文本。② **worker/shard 关联日志**（253）：`shard export begin/completed` 与写入侧日志补 `worker`/`shard` 字段，失败信息以 `(worker N, SQL: ...)` 开头，并行时可直接定位到具体 worker。③ **分片文件方案**（254–258）：撤销早期「单一 writer + 有界队列」流式方案，改为每分片写独立临时文件、消除队头背压（避免慢盘/大分片填满队列导致 `rows.Next()` 停摆、socket 空闲误报 `no row arrived for this long` 及 LB/NAT 掐断报 `invalid connection`）；分片名 `<output>.<pid>.<unix秒>.<段号>`（255）让并发指向同一目标的导出互不覆盖。④ **合并流程定稿**（256–258）：历经「首分片让位」「每片独立压缩帧再拼接」两版后回退到**单文件级压缩帧按段号顺序合并**——列头＋各分片＋footer 全部流经同一个压缩帧，写进 `<output>.<pid>.<unix秒>.sum` 暂存后 `os.Rename` 原子提交。⑤ **字节一致性**：最终方案下 `none`/`zstd`/`snappy` 三种压缩的并行产物与 `--threads 1` **逐字节一致**（实测探针证明 snappy 对 Write 分块敏感，故合并拷贝固定 256KiB 显式 `Read/Write`、刻意不用 `io.Copy`，与串行 bufio 对齐）；`--shard-buffer-mb` 保留兼容但标记 reserved、不再生效。**五面契约（相对 v0.71.0）**：面①帮助面变（`--shard-buffer-mb` 描述改 reserved）、面②日志内容变（worker/shard 与合并阶段新记录，走 stderr 非产物文件）、面⑤服务端语句变（分片/探测 SQL 去冗余表名前缀）；面③退出码、面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.71.0 → 0.72.0`。验证：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 13 包全绿、`go build` 成；export help 相对 v0.71.0 二进制逐行 diff 仅 `--shard-buffer-mb` 一条文案变化。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.72.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.71.0 真值 `f7c87e9`（全 `f7c87e93e094de2974703d4ae50b63c49b3b8b9b`）随本轮带上。完整理由见 `docs/requirements.md` 十四节「变更记录」252–258 与本轮回填 259。 **收口真值（v0.73 轮回填）**：`release:` 提交 `251b023`（全 `251b02375cdce319d1920433a517f71b65df9540`）＋轻量 tag `v0.72.0`，本地/远端四值逐项相等。
@@ -605,6 +606,58 @@ imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
 例：同构跨引擎表报 `N same, M word, 0 diff`，真实差异表逐项列出 `LEVEL/OBJECT/NAME/ATTRIBUTE/LEFT vs RIGHT`；加 `--show-same` 后匹配项也以 `SAME` 行列出（`DIFF`/`WORD` 在前、`SAME` 在后），便于逐字段审计——该开关只改展示，摘要计数与 `--fail-on-diff` 判定完全不变。已知无害的差异可用 `--ignore-columns` / `--ignore-attrs` 跳过：被跳过的字段从报告与计数中一并移除（因此也不会触发 `--fail-on-diff`），未知属性名报 exit 2，生效的忽略清单会以 WARN 记入日志，避免 CI 门禁被静默削弱。
 
 加 `--data` 时在结构报告之后追加一段数据摘要：两侧各自全表扫描，按列名（大小写不敏感）配对共有列、按类型族做规范编码（整数/小数/浮点/布尔/文本/二进制/时间；`NULL` 与空串区分），逐行哈希后以可交换累加器汇总，因此**不需要主键、`ORDER BY` 或依赖引擎排序规则**，跨引擎同一批数据得到相同摘要。报告打印两侧的 `行数 + 摘要` 与 `MATCH`/`DIFFER` 判定；行数不同直接判差异。`--ignore-columns` 同时从摘要中剔除相应列；数据不同同样计入 `--fail-on-diff`（exit 3）。这是全量精确比较、无采样，代价是双侧各一次全表读，且非同一快照的活跃写入表可能出现假差异。完整帮助见 `imex compare --help`，逐字节契约见 `docs/cli-oracle.txt` 的 `## compare` 段。
+
+### sqlfuzz - MyBatis 随机 SQL 双库比对
+
+自 v0.76.0。`sqlfuzz` 解析一份 MyBatis mapper XML，从其中的 `<select>` 动态 SQL 骨架**随机生成** SELECT 语句，把每条生成的 SQL 分别发往两个库执行，再**逐行有序**比对两侧结果并报告各自耗时。用途是给"同结构迁移前后"或"跨引擎等价实现"做模糊回归：同一批随机 SQL 形态在两库上应得到相同结果。
+
+从 v0.76.0 起，`sqlfuzz` 按 **Unix 管道**拆成三个独立子命令，每段是一个文件到文件的过滤器，可单独审查、替换或重跑：
+
+```bash
+# 1) gen：解析 XML + 采样，每个 <select id> 生成一批 SQL 文件 + manifest
+imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
+  -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
+  --sample-table users --iterations-per-id 10 --seed 42
+
+# 2) run：同一批 SQL 分别打两个库，各出一份 JSONL 报告（平均耗时在此统计）
+imex sqlfuzz run --sql-dir ./fuzzsql --report ./left.jsonl \
+  -E mysql -h dbA -D db1 -u root -p pw --repeat 5 --warmup 1
+imex sqlfuzz run --sql-dir ./fuzzsql --report ./right.jsonl \
+  -E pg -h dbB -D db2 -u u -p pw --repeat 5 --warmup 1
+
+# 3) cmp：比对两份报告，逐行有序分析差异
+imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl \
+  --show-same --fail-on-diff
+```
+
+三段工件都是**纯文本**：SQL 文件是 `<select id>.<序号>.sql`（一文件一 SQL）；`manifest.jsonl` 每行记 `{id, seq, file, seed, sql_sha256}` 作跨阶段对齐键；报告是 JSONL，每行一条 case，含状态、耗时统计（`avg/min/max/p95` 毫秒）和规范化结果行。固定 `--seed` 时 `gen` 的整目录字节可复现；`--sample-file` 可让生成完全离线（配合 `--dump-sample` 落盘采样快照）。`run` 只连一个库——要对 N 个库比对就跑 N 次；每条 SQL 先 `--warmup` 次预热再 `--repeat` 次计时。`--digest-only` 只存结果摘要（紧凑，但只能判同不同，无法定位首个差异单元格）。
+
+**MyBatis 动态标签按随机开关处理，不求值 OGNL**：`<if>` 抛硬币决定取舍、`<choose>` 随机选一个分支、`<foreach>` 生成 1～5 个元素、`<include>` 展开 `<sql>` 片段；`#{...}` 绑定一个从采样真实数据取到的值（按列类型族决定是否加引号），`${...}` 替换为真实列名或 `ASC/DESC` 安全候选。只处理 `<select>` 语句体，`<insert>/<update>/<delete>` 忽略。`--dedup` 可去掉同一 id 内重复的 SQL 形态。
+
+比对是**逐行有序**的（列头大小写不敏感、数值与时间跨引擎规范化、`NULL` 与空串区分），因此行序变化也会被判为差异——这与 `compare --data` 的顺序无关摘要互补。两侧都报同一个 SQL 错误视为相同，一侧成功一侧报错视为差异。`cmp` 默认 exit 0（差异只写进报告），加 `--fail-on-diff` 后有差异 exit 3，便于 CI 门禁；`--latency-ratio N` 把右侧耗时≥左侧 N 倍的语句标为性能提示（不改变 SAME/DIFF 判定）。
+
+**子命令参数**：
+
+| 子命令 | 参数 | 默认 | 说明 |
+|---|---|---|---|
+| gen | `--xml` | 必填 | MyBatis mapper XML 路径（单个文件） |
+| gen | `--out-dir` | 必填 | SQL 文件 + manifest 输出目录 |
+| gen | `--sample-table` | 必填* | 采样来源表（可重复）；*给了 `--sample-file` 可省略 |
+| gen | `--sample-file` / `--dump-sample` | 空 | 离线采样快照的读 / 写路径 |
+| gen | `--sample-rows` | `50` | 每表采样行数（LIMIT） |
+| gen | `--iterations-per-id` | `10` | 每个 `<select id>` 生成的随机形态数 |
+| gen | `--seed` | `0`（当前时间） | 固定值使整目录字节可复现 |
+| gen | `--select-id` | 空 | 只生成指定 id |
+| gen | `--dedup` | false | 同一 id 内去重并重新编号 |
+| run | `--sql-dir` / `--report` | 必填 | SQL 文件集目录 / JSONL 报告路径 |
+| run | `--repeat` / `--warmup` | `5` / `1` | 计时次数 / 预热次数 |
+| run | `--digest-only` / `--fail-fast` | false | 只存摘要 / 首错即停 |
+| cmp | `--left-report` / `--right-report` | 必填 | 两份 run 报告 |
+| cmp | `--show-same` / `--fail-on-diff` | false | 列出相同项 / 有差异 exit 3 |
+| cmp | `--latency-ratio` | `0` | 性能提示阈值（0=关） |
+| cmp | `--output` / `-o` | stdout | 差异分析报告输出文件 |
+
+无子命令的 `imex sqlfuzz`（单次跑完三段、直接双库比对）保留为**已弃用**的兼容路径并给出迁移提示。完整帮助见 `imex sqlfuzz --help` 与各子命令 `--help`，设计与取证见需求文档「变更记录」与 CONTEXT 对应快照节。
 
 ### version - 版本信息
 

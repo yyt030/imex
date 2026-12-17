@@ -1,0 +1,194 @@
+package sqlfuzz
+
+import (
+	"strconv"
+	"strings"
+)
+
+// CompareResult is the full result of a `sqlfuzz cmp` run: the aligned verdicts
+// plus same/diff counts.
+type CompareResult struct {
+	Entries []EntryVerdict
+	Same    int
+	Diff    int
+}
+
+// EntryVerdict is one aligned pair of report cases.
+type EntryVerdict struct {
+	ID           string
+	Seq          int
+	Same         bool
+	MissingSide  string // "", "left" or "right"
+	StatusLeft   string
+	StatusRight  string
+	RowDiff      *RowDiff
+	LeftMS       float64
+	RightMS      float64
+	LatencyRatio float64
+	PerfNote     string // non-empty when the right side is slower than the ratio
+}
+
+// CompareReports aligns two run reports and compares them row by row in order.
+// Matching is on (ID, Seq) first, then SQLSHA256 for cases left unmatched, so a
+// report produced from differently-named files still lines up. Anything still
+// unmatched is a diff (missing on one side).
+func CompareReports(left, right []ReportCase, latencyRatio float64) CompareResult {
+	result := CompareResult{}
+
+	rightByKey := map[string]ReportCase{}
+	rightBySHA := map[string][]int{}
+	for i, c := range right {
+		rightByKey[idSeqKey(c.ID, c.Seq)] = c
+		if c.SQLSHA256 != "" {
+			rightBySHA[c.SQLSHA256] = append(rightBySHA[c.SQLSHA256], i)
+		}
+	}
+
+	matchedRight := map[int]bool{}
+	type pair struct{ l, r *ReportCase }
+	var pairs []pair
+	var unmatchedL []*ReportCase
+
+	// Pass 1: match on (ID, Seq).
+	for i := range left {
+		lc := &left[i]
+		key := idSeqKey(lc.ID, lc.Seq)
+		if rc, ok := rightByKey[key]; ok {
+			// Find the original right index for this key.
+			for j := range right {
+				if !matchedRight[j] && idSeqKey(right[j].ID, right[j].Seq) == key {
+					rr := right[j]
+					pairs = append(pairs, pair{lc, &rr})
+					matchedRight[j] = true
+					break
+				}
+			}
+			_ = rc
+		} else {
+			unmatchedL = append(unmatchedL, lc)
+		}
+	}
+
+	// Pass 2: match remaining left on SQLSHA256.
+	for _, lc := range unmatchedL {
+		found := -1
+		if lc.SQLSHA256 != "" {
+			for _, j := range rightBySHA[lc.SQLSHA256] {
+				if !matchedRight[j] {
+					found = j
+					break
+				}
+			}
+		}
+		if found >= 0 {
+			rr := right[found]
+			pairs = append(pairs, pair{lc, &rr})
+			matchedRight[found] = true
+		} else {
+			pairs = append(pairs, pair{lc, nil})
+		}
+	}
+
+	// Any right still unmatched is missing on the left.
+	for j := range right {
+		if !matchedRight[j] {
+			rr := right[j]
+			pairs = append(pairs, pair{nil, &rr})
+		}
+	}
+
+	for _, p := range pairs {
+		v := comparePair(p.l, p.r, latencyRatio)
+		if v.Same {
+			result.Same++
+		} else {
+			result.Diff++
+		}
+		result.Entries = append(result.Entries, v)
+	}
+	return result
+}
+
+func comparePair(l, r *ReportCase, latencyRatio float64) EntryVerdict {
+	if l == nil && r == nil {
+		return EntryVerdict{Same: true}
+	}
+	if l == nil {
+		return EntryVerdict{ID: r.ID, Seq: r.Seq, MissingSide: "left", StatusRight: r.Status, RightMS: r.ElapsedMS.Avg}
+	}
+	if r == nil {
+		return EntryVerdict{ID: l.ID, Seq: l.Seq, MissingSide: "right", StatusLeft: l.Status, LeftMS: l.ElapsedMS.Avg}
+	}
+	v := EntryVerdict{
+		ID: l.ID, Seq: l.Seq,
+		StatusLeft: l.Status, StatusRight: r.Status,
+		LeftMS: l.ElapsedMS.Avg, RightMS: r.ElapsedMS.Avg,
+	}
+
+	// Status: both errored with the same text is treated as the same outcome,
+	// matching the legacy CompareOrdered semantics.
+	if l.Status != r.Status || l.Error != r.Error {
+		v.RowDiff = &RowDiff{Column: "status", Left: l.Status + " " + l.Error, Right: r.Status + " " + r.Error}
+		return v
+	}
+	if l.Status == "error" {
+		v.Same = true
+	} else if len(l.Rows) == 0 && len(r.Rows) == 0 && (l.RowsDigest != "" || r.RowsDigest != "") {
+		// Digest-only reports: compare the result digests.
+		if l.RowsDigest != r.RowsDigest {
+			v.RowDiff = &RowDiff{Column: "digest", Left: l.RowsDigest, Right: r.RowsDigest}
+			return v
+		}
+		v.Same = true
+	} else {
+		same, diff := compareCells(l.Columns, l.Rows, r.Columns, r.Rows)
+		if !same {
+			v.RowDiff = diff
+			return v
+		}
+		v.Same = true
+	}
+
+	if latencyRatio > 0 && l.ElapsedMS.Avg > 0 {
+		ratio := r.ElapsedMS.Avg / l.ElapsedMS.Avg
+		v.LatencyRatio = ratio
+		if ratio >= latencyRatio {
+			v.PerfNote = "right slower"
+		}
+	}
+	return v
+}
+
+// compareCells applies the ordered, case-insensitive, value-normalised cell
+// comparison to JSON round-tripped cells (string or nil).
+func compareCells(lCols []string, lRows [][]any, rCols []string, rRows [][]any) (bool, *RowDiff) {
+	if len(lCols) != len(rCols) {
+		return false, &RowDiff{Column: "column-count", Left: strconv.Itoa(len(lCols)), Right: strconv.Itoa(len(rCols))}
+	}
+	for i := range lCols {
+		if !strings.EqualFold(lCols[i], rCols[i]) {
+			return false, &RowDiff{Col: i + 1, Column: "header", Left: lCols[i], Right: rCols[i]}
+		}
+	}
+	if len(lRows) != len(rRows) {
+		return false, &RowDiff{Column: "row-count", Left: strconv.Itoa(len(lRows)), Right: strconv.Itoa(len(rRows))}
+	}
+	for ri := range lRows {
+		if len(lRows[ri]) != len(rRows[ri]) {
+			return false, &RowDiff{Row: ri + 1, Column: "col-count", Left: strconv.Itoa(len(lRows[ri])), Right: strconv.Itoa(len(rRows[ri]))}
+		}
+		for ci := range lRows[ri] {
+			lv, rv := cellString(lRows[ri][ci]), cellString(rRows[ri][ci])
+			if lv != rv {
+				col := ""
+				if ci < len(rCols) {
+					col = rCols[ci]
+				}
+				return false, &RowDiff{Row: ri + 1, Col: ci + 1, Column: col, Left: lv, Right: rv}
+			}
+		}
+	}
+	return true, nil
+}
+
+func idSeqKey(id string, seq int) string { return id + "#" + strconv.Itoa(seq) }
