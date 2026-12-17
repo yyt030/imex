@@ -245,16 +245,76 @@ func (g *Generator) asLiteral(name, value string) string {
 
 // substitutionValue returns a safe candidate for a ${...} expression. Raw
 // substitution is most often used for column names or ORDER BY direction, so
-// we pick a real column name from the sampled schema rather than a random
-// string (which would be a syntax error or an injection-shaped payload).
+// we pick a real column name or an ASC/DESC keyword from the sampled schema
+// rather than a random string (which would be a syntax error or an
+// injection-shaped payload).
+//
+// Distinguishing direction from column is important: emitting a column name
+// where a direction is expected produces "ORDER BY id name", a syntax error,
+// and emitting ASC/DESC where a column is expected is equally wrong. Names
+// with column semantics (orderBy, orderCol, col, column, field) win over
+// direction semantics; the rest are matched against a direction vocabulary
+// (dir, direction, sort, order, sortDir, ...) plus the historical asc/desc
+// suffix兼容. Anything unrecognised falls back to a column name, the safe
+// default that keeps the generated SQL parseable.
 func (g *Generator) substitutionValue(expr string) string {
-	name := strings.ToLower(strings.TrimSpace(strings.SplitN(expr, ",", 2)[0]))
-	if strings.Contains(name, "asc") || strings.Contains(name, "desc") {
+	name := normalizeSubstName(expr)
+	// Column semantics take precedence: ${orderBy} in "ORDER BY ${orderBy}"
+	// is a column, not a direction. Never turn these into ASC/DESC.
+	for _, col := range []string{"col", "column", "field", "by"} {
+		if strings.Contains(name, col) {
+			return g.randomColumnName()
+		}
+	}
+	if isDirectionName(name) {
 		if g.rng.Intn(2) == 0 {
 			return "ASC"
 		}
 		return "DESC"
 	}
+	return g.randomColumnName()
+}
+
+// normalizeSubstName lowercases a ${...} expression, drops any jdbcType-style
+// suffix after a comma and any qualifier before a dot, then strips characters
+// that cannot appear in a Go/Java identifier. So "user.sortDir,jdbcType=VARCHAR"
+// becomes "sortdir".
+func normalizeSubstName(expr string) string {
+	name := strings.TrimSpace(strings.SplitN(expr, ",", 2)[0])
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		name = name[i+1:]
+	}
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// isDirectionName reports whether a normalised substitution name carries
+// ORDER BY direction semantics.
+func isDirectionName(name string) bool {
+	// Exact vocabulary covers the common MyBatis parameter names.
+	for _, tok := range []string{
+		"asc", "desc", "ascending", "descending",
+		"dir", "direction", "sort", "order",
+		"sortdir", "orderdir", "sortorder", "orderdirection", "sortdirection",
+		"sorttype", "ordertype",
+	} {
+		if name == tok {
+			return true
+		}
+	}
+	// Historical compatibility: names ending in asc/desc (e.g. "sortAsc")
+	// were treated as directions before the vocabulary was introduced.
+	return strings.HasSuffix(name, "asc") || strings.HasSuffix(name, "desc")
+}
+
+// randomColumnName returns a real sampled column name, or "1" (a harmless
+// ordinal) when no schema is available.
+func (g *Generator) randomColumnName() string {
 	if g.sampler != nil && len(g.sampler.ColumnNames) > 0 {
 		return g.sampler.ColumnNames[g.rng.Intn(len(g.sampler.ColumnNames))]
 	}

@@ -1524,3 +1524,14 @@ done
 - **QA**：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 14 包全绿、`go build` 成；oracle sqlfuzz/gen/run/cmp 四段与二进制逐字节 MATCH；root 段仅两处历史遗留漂移（前导空行格式 + v0.65.0 `7679d9b` 起 echo-sql-values 文案代码侧改过而 oracle 从未同步），均非本轮引入，按已发布历史不可改写纪律不动。MariaDB 10.6 双库端到端取证通过（固定 seed 字节可复现/双库 SAME/DIFF/exit 3/digest/latency/deprecated 路径）。
 - **本轮回填上版真值**：v0.75.0 `release:` 提交 `a9c8bb5`（全 `a9c8bb50bad7e4630f02743f1851a3aaf91b9110`）＋轻量 tag `v0.75.0`，本地/远端四值逐项相等（远端 HEAD 穿透验证一致）。本版 `v0.76.0` 收口真值待下一轮带上。
 - **记账格式修复**：上一轮追加 268 时与 267 粘在同一行（中间 `||`），本轮拆为独立两行，并追加 269。
+
+---
+
+## 快照更新 — v0.76.1 发版轮（2026-12-17）
+
+- **指令**：用户「测试下 sqlfuzz」→ 真机发现 `${dir}` 方向占位符被当列名的缺陷 → 「修复缺陷」→「发版」。Z 档 patch `0.76.0 → 0.76.1`。
+- **缺陷与修复**：`internal/sqlfuzz/generate.go` 的 `substitutionValue()` 原仅认含 `asc`/`desc` 的 `${}` 为方向，其余返回随机列名，`ORDER BY id ${dir}` 生成 `ORDER BY id name/id`（语法错误，两侧同错故 cmp 判 SAME 掩盖问题）。修复：新增 `normalizeSubstName()` + 方向词表（dir/direction/sort/order/sortDir/...）+ 列语义词表（col/column/field/by），列语义优先保护 `${orderBy}` 列名用法，未识别回退列名，保留 asc/desc 后缀兼容。新增 3 组回归测试。
+- **五面契约（相对 v0.76.0）**：帮助面、退出码、`IMEX_*`、服务端语句、导出/导入产物字节全不变，仅 sqlfuzz 生成逻辑 bug 修复（无字节一致性契约）⇒ Z 档 patch。
+- **QA**：gofmt/vet/`go test -race ./...` 14 包全绿/build 成；MariaDB 10.6 端到端修复前 6/12 语法错误 → 修复后 12/12 全 `status:ok`、ORDER BY 全 ASC/DESC、固定 seed 三方字节可复现、cmp 12 same exit 0。
+- **交付**：单笔 `release:` 提交含代码+记账 270+README 横幅（纪律 8）；HEAD 打轻量 tag `v0.76.1`；先推 main 再推 tag（穿透验证四值逐项相等）；交叉编译打包 `/workspace/imex-v0.76.1-*`（纪律 9）。
+- **本轮回填上版真值**：v0.76.0 `release:` 提交 `846381b`（全 `846381b8f6fc6bf601bc3b20cf090c50de672d2f`）＋轻量 tag `v0.76.0`，本地/远端四值逐项相等。本版 `v0.76.1` 收口真值待下一轮带上。

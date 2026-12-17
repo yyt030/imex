@@ -93,3 +93,69 @@ func TestGenerateSubstitutionIsColumnName(t *testing.T) {
 		t.Fatalf("substitution = %q, not a safe candidate", got)
 	}
 }
+
+func TestSubstitutionDirectionNames(t *testing.T) {
+	// All common MyBatis parameter names for ORDER BY direction must yield
+	// ASC/DESC, never a column name (which would produce "ORDER BY id name").
+	directionNames := []string{
+		"dir", "direction", "sort", "order", "sortDir", "orderDir",
+		"sortOrder", "orderDirection", "sortDirection", "sortType", "orderType",
+		"asc", "desc", "ascending", "descending", "sortAsc",
+		"user.sortDir,jdbcType=VARCHAR", "SORT_DIRECTION",
+	}
+	for _, name := range directionNames {
+		gen := NewGenerator(rand.New(rand.NewSource(7)), testSampler())
+		for i := 0; i < 8; i++ {
+			got := strings.ToUpper(gen.substitutionValue(name))
+			if got != "ASC" && got != "DESC" {
+				t.Errorf("substitution %q = %q, want ASC/DESC", name, got)
+			}
+		}
+	}
+}
+
+func TestSubstitutionColumnNamesStayColumns(t *testing.T) {
+	// Column-semantics names must NOT be turned into ASC/DESC. ${orderBy} in
+	// "ORDER BY ${orderBy}" is a column; same for ${col}/${column}/${field}.
+	columnNames := []string{
+		"orderBy", "orderCol", "sortColumn", "col", "column", "field",
+		"name", "age", "id", "userName", "columnAsc",
+	}
+	cols := map[string]bool{"id": true, "name": true, "age": true}
+	for _, name := range columnNames {
+		gen := NewGenerator(rand.New(rand.NewSource(11)), testSampler())
+		for i := 0; i < 8; i++ {
+			got := gen.substitutionValue(name)
+			if !cols[got] {
+				t.Errorf("substitution %q = %q, want a column name", name, got)
+			}
+		}
+	}
+}
+
+func TestGenerateOrderByDirIsValid(t *testing.T) {
+	// End-to-end: an XML using ORDER BY id ${dir} must never emit a bare
+	// column name as the direction (the bug this fixes).
+	xml := []byte(`<mapper namespace="x"><select id="q">
+		SELECT id, name FROM users ORDER BY id ${dir}
+	</select></mapper>`)
+	m, err := ParseMapper(xml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := NewGenerator(rand.New(rand.NewSource(3)), testSampler())
+	for i := 0; i < 40; i++ {
+		sql, err := gen.Generate(m.Selects[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		up := strings.ToUpper(sql)
+		if !strings.Contains(up, "ORDER BY ID ASC") && !strings.Contains(up, "ORDER BY ID DESC") {
+			t.Fatalf("invalid ORDER BY direction in: %q", sql)
+		}
+		if strings.Contains(up, "ORDER BY ID ID") || strings.Contains(up, "ORDER BY ID NAME") ||
+			strings.Contains(up, "ORDER BY ID AGE") {
+			t.Fatalf("column name leaked into direction in: %q", sql)
+		}
+	}
+}
