@@ -1475,3 +1475,20 @@ done
 - **收口真值**：本轮 release 提交＋tag `v0.74.0` 待 push 后随下一轮回填；上版 v0.73.0 真值 `e36373901365d08bea107f99a68cf90f2a15e0cc`＋tag 本轮回填 README。
 - **QA**：gofmt 净、`git diff --check` 净、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿、`go build ./...` 成；真实库新默认(100)与旧默认(1000)产物 md5 同为 `1bab85023b37a7509001226aa10563f6` 逐字节一致。
 - **状态**：单笔 release commit + 轻量 tag，先推 main 再推 tag（穿透验证四值），同轮打包 `/workspace/imex-v0.74.0-*`（纪律 9）。
+
+## 八十五、265 轮回退快照（2026-12-17，撤销 263/264 的 batch-size 默认值下调，未 commit/tag/push）
+
+- **指令**：用户「算了 还是回退这个需求吧。还保持1000」——撤销 263/264 两轮把单线程 export `--batch-size` 默认 1000→100 的改动，回退为 1000。经确认选「新开版本回退（推荐）」而非改写已发布历史。
+- **为何新版本**：v0.74.0 已 tag＋push＋打包，按纪律「已发布历史不可改写」不删 tag/不 amend/不 force push；新开回退 commit 并新发 v0.75.0，v0.74.0 历史整体保留。
+- **代码精确还原**：`git diff v0.73.0..HEAD` 确认 263 轮只改 8 文件、4 个纯代码文件各仅该一笔 ⇒ `git checkout v0.73.0 --` 精确还原 `config.go`（删 `DefaultExportBatchSize=100`、恢复共用 `DefaultBatchSize=1000` 与注释）、`export_flags.go`、`exporter.go`、`cli_matrix_test.go`；还原后与 v0.73.0 逐字节一致，import 零改动。
+- **文档**：README export 参数表 100→1000（v0.73.0 原文）、`cli-oracle.txt` help 行 `(default 100)`→`(default 1000)`＋note 48；note 47、README v0.74.0 上版横幅、CONTEXT 八十四节、requirements 263/264 append-only 保留。
+- **契约面（相对 v0.74.0）**：仅面①帮助面变（export batch-size 默认值一行，且相对 v0.73.0 逐字节一致）；产物字节、退出码、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor 挂账 `0.74.0 → 0.75.0`。requirements 记账 265。
+
+## 八十六、v0.75.0 发版快照（2026-12-17，Y 档 minor，已 commit/tag/push）
+
+- **指令**：用户「新开版本回退（推荐）」——兑现 265 轮回退挂账（batch-size 默认 100→1000）。
+- **定级**：相对 v0.74.0 仅面①帮助面变（export batch-size 默认值一行 100→1000，相对 v0.73.0 逐字节一致，import help 不变）；产物字节、退出码、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor `0.74.0 → 0.75.0`。
+- **交付**：4 代码文件还原到 v0.73.0＋README/`cli-oracle.txt` 回退行＋记账 265/266 与 README 版本横幅并进**同一笔** `release:` 提交（纪律 8）。Makefile 版本号自动派生自 tag，免手改。
+- **收口真值**：本轮 release 提交＋tag `v0.75.0` 待 push 后随下一轮回填；上版 v0.74.0 真值 `ae425866687293d42713a01c9269238da044b59e`＋tag 本轮回填 README。
+- **QA**：gofmt 净、`git diff --check` 净、`CGO_ENABLED=0 go vet ./...` 净、`CGO_ENABLED=1 go test -race -count=1 ./...` 13 包全绿、`go build ./...` 成；export help diff vs v0.74.0 仅 1 行、vs v0.73.0 逐字节一致；import help 不变；产物字节与 v0.73.0 一致。
+- **状态**：单笔 release commit + 轻量 tag，先推 main 再推 tag（穿透验证四值），同轮打包 `/workspace/imex-v0.75.0-*`（纪律 9）。

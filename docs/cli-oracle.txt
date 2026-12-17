@@ -707,6 +707,15 @@
 # and 10000 raising peak RSS 35MB -> 47MB, so 100 is the sweet spot. import help
 # stays byte-identical. See requirements.md 263 / CONTEXT.md 八十三节 and
 # /workspace/imex_export_batch_size_bench_2026-12-16.md.
+# Re-baselined note 48 (2026-12-17): note 47's change is REVERTED. User decided
+# "still revert this, keep 1000". The `## export` Flags line goes back
+# "(default 100)" -> "(default 1000)", which is byte-identical to the v0.73.0
+# help body; import help unchanged; no other help body changes. The four code
+# files are restored exactly to v0.73.0 (shared DefaultBatchSize=1000, no
+# DefaultExportBatchSize). Per the "published history is immutable" rule,
+# v0.74.0 (tag+push+package) is kept and this is a fresh Y-档 minor v0.75.0.
+# note 47 is retained as append-only history. See requirements.md 265-266 /
+# CONTEXT.md 八十五、八十六节.
 ## compare
 Compare the structure of two tables and print their differences.
 
@@ -847,7 +856,7 @@ Aliases:
   export, exp
 
 Flags:
-      --batch-size int                  Rows per hand-off batch; with --threads>1 it is a usage error (default 100)
+      --batch-size int                  Rows per hand-off batch; with --threads>1 it is a usage error (default 1000)
       --blob-encoding string            Binary encoding (auto/hex/raw) (not with --format parquet) (default "auto")
       --char-del string                 String delimiter; empty disables it (only with --format del) (default "\"")
       --col-del string                  Column delimiter (only with --format del) (default ",")
