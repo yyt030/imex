@@ -29,10 +29,12 @@ randomly expanded SELECT shape, together with a manifest.jsonl that carries the
 stable identity of each file (id, sequence, seed, SQL SHA-256). No database is
 queried to execute the generated SQL — this command only generates files.
 
-Sample values for #{} binds and ${} substitutions come from --sample-table on
-the left connection, or from an offline --sample-file written by a previous run
-with --dump-sample. With --sample-file the left connection is not dialled at all,
-so generation is fully offline and byte-for-byte reproducible for a fixed --seed.
+Sample values for #{} binds and ${} substitutions are sampled from the left
+connection. --sample-table is optional: when omitted the tables are inferred
+from the mapper's FROM/JOIN clauses (an explicit --sample-table wins). An
+offline --sample-file written by a previous run with --dump-sample can replace
+the connection entirely, making generation byte-for-byte reproducible for a
+fixed --seed without dialling any database.
 
 MyBatis dynamics are random switches, not OGNL: <if> is a coin flip, <choose>
 picks a branch, <foreach> emits a few items and <include> expands a <sql> part.
@@ -41,9 +43,11 @@ reproducible and can be diffed or committed.
 
   imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
-    --sample-table users --iterations-per-id 10 --seed 42
+    --iterations-per-id 10 --seed 42
 
-Then run the set against each database with sqlfuzz run and compare with cmp.`,
+Tables to sample are read from the mapper's FROM/JOIN clauses; add
+--sample-table to override. Then run the set against each database with
+sqlfuzz run and compare with cmp.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -69,7 +73,7 @@ func registerSqlfuzzGenFlags(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) {
 	f.StringVar(&cfg.SampleFile, "sample-file", "", "Offline sampler snapshot (JSON); skips the DB connection when set")
 	f.StringVar(&cfg.DumpSample, "dump-sample", "", "Persist the sampler used to this JSON file (for offline replay)")
 	f.StringSliceVar(&cfg.SampleTables, "sample-table", nil,
-		"Table to sample values/columns from (repeatable or comma-separated; required unless --sample-file)")
+		"Table to sample values/columns from (repeatable or comma-separated; inferred from the mapper's FROM/JOIN when omitted)")
 	f.IntVar(&cfg.SampleRows, "sample-rows", config.DefaultSqlfuzzSampleRows, "Rows to sample per table (LIMIT)")
 	f.Int64Var(&cfg.Seed, "seed", 0, "Random seed (0 = current time; a fixed seed reproduces a run byte-for-byte)")
 	f.IntVar(&cfg.IterationsPerID, "iterations-per-id", config.DefaultSqlfuzzIterationsPerID, "Random SELECT shapes per <select id>")
@@ -126,6 +130,18 @@ func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
 		if len(statements) == 0 {
 			return common.Usagef("no <select id=%q> in mapper", cfg.SelectID)
 		}
+	}
+
+	// Sample tables: explicit --sample-table wins; otherwise infer them from
+	// the mapper's FROM/JOIN clauses. Only needed when sampling from a live DB
+	// (offline --sample-file already carries its own column pools).
+	if cfg.SampleFile == "" && len(cfg.SampleTables) == 0 {
+		inferred := sqlfuzz.ExtractSampleTables(mapper)
+		if len(inferred) == 0 {
+			return common.Usagef("no sample table given and none could be inferred from the mapper's FROM/JOIN clauses; pass --sample-table or --sample-file")
+		}
+		cfg.SampleTables = inferred
+		common.Logger.Info("sqlfuzz gen inferred sample tables from mapper", "tables", inferred)
 	}
 
 	var sampler *sqlfuzz.Sampler
@@ -189,9 +205,9 @@ func validateSqlfuzzGenConfig(cfg *config.SqlfuzzGenConfig) error {
 	if strings.TrimSpace(cfg.OutDir) == "" {
 		return common.Usagef("--out-dir is required")
 	}
-	if cfg.SampleFile == "" && len(cfg.SampleTables) == 0 {
-		return common.Usagef("--sample-table is required unless --sample-file is given")
-	}
+	// NOTE: --sample-table is optional. When absent (and not offline with
+	// --sample-file), the tables are inferred from the parsed mapper's
+	// FROM/JOIN clauses after ParseMapper; see runSqlfuzzGen.
 	if cfg.IterationsPerID < 1 {
 		return common.Usagef("--iterations-per-id must be >= 1")
 	}

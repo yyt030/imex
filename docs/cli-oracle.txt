@@ -2223,10 +2223,12 @@ randomly expanded SELECT shape, together with a manifest.jsonl that carries the
 stable identity of each file (id, sequence, seed, SQL SHA-256). No database is
 queried to execute the generated SQL — this command only generates files.
 
-Sample values for #{} binds and ${} substitutions come from --sample-table on
-the left connection, or from an offline --sample-file written by a previous run
-with --dump-sample. With --sample-file the left connection is not dialled at all,
-so generation is fully offline and byte-for-byte reproducible for a fixed --seed.
+Sample values for #{} binds and ${} substitutions are sampled from the left
+connection. --sample-table is optional: when omitted the tables are inferred
+from the mapper's FROM/JOIN clauses (an explicit --sample-table wins). An
+offline --sample-file written by a previous run with --dump-sample can replace
+the connection entirely, making generation byte-for-byte reproducible for a
+fixed --seed without dialling any database.
 
 MyBatis dynamics are random switches, not OGNL: <if> is a coin flip, <choose>
 picks a branch, <foreach> emits a few items and <include> expands a <sql> part.
@@ -2235,9 +2237,11 @@ reproducible and can be diffed or committed.
 
   imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
-    --sample-table users --iterations-per-id 10 --seed 42
+    --iterations-per-id 10 --seed 42
 
-Then run the set against each database with sqlfuzz run and compare with cmp.
+Tables to sample are read from the mapper's FROM/JOIN clauses; add
+--sample-table to override. Then run the set against each database with
+sqlfuzz run and compare with cmp.
 
 Usage:
   imex sqlfuzz gen [flags]
@@ -2260,7 +2264,7 @@ Flags:
   -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
       --sample-file string              Offline sampler snapshot (JSON); skips the DB connection when set
       --sample-rows int                 Rows to sample per table (LIMIT) (default 50)
-      --sample-table strings            Table to sample values/columns from (repeatable or comma-separated; required unless --sample-file)
+      --sample-table strings            Table to sample values/columns from (repeatable or comma-separated; inferred from the mapper's FROM/JOIN when omitted)
       --seed int                        Random seed (0 = current time; a fixed seed reproduces a run byte-for-byte)
       --select-id string                Restrict generation to the <select id=...> with this id
       --socket-read-timeout duration    Per-read socket timeout (default 5m0s)

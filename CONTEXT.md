@@ -1571,3 +1571,12 @@ done
 - **QA**：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 16 包全绿、`go build` 成；oracle 全量 19 段 MATCH（sqlfuzz 段已重基线）、21 段历史遗留漂移本轮零改动；裸 sqlfuzz 与 compare/list/show 退出码同形均 exit 2、零连库；F2 三处离线命令 help 逐字节零变化；改动 8 文件 +48/−452 行（净删重复代码）。
 - **交付**：单笔 `release:` 提交含代码+记账 278/279+README 横幅+oracle sqlfuzz 段重基线（纪律 8）；HEAD 打轻量 tag `v0.79.0`；先推 main 再推 tag（HTTP/1.1 规避 GnuTLS TLS -110，穿透验证四值逐项相等）；交叉编译打包 `/workspace/imex-v0.79.0-*`（纪律 9）。
 - **本轮回填上版真值**：v0.78.0 `release:` 提交 `6d6d531`（全 `6d6d531ae10d6dfb9f18c0610422bec9abc286ce`）＋轻量 tag `v0.78.0`，本地/远端四值逐项相等。本版 `v0.79.0` 收口真值待下一轮带上。
+
+## 快照更新 — v0.80.0（2026-12-18）
+
+- **版本**：v0.79.0 → v0.80.0（Y 档 minor）。上版收口真值 `811a1ee`（全 `811a1ee1fc340d73e3fcc11717fda95ff1f6ec75`）＋轻量 tag `v0.79.0`，本地/远端四值逐项相等。
+- **本轮改动**：`sqlfuzz gen` 的 `--sample-table` 改为可选，缺省时从 mapper 的 FROM/JOIN 自动推断。新增 `internal/sqlfuzz/tables.go`（`ExtractSampleTables` + 注释剥离 + 表名清洗），`validateSqlfuzzGenConfig` 移除必填检查，推断逻辑落到 `ParseMapper` 之后；显式优先、`--sample-file` 离线路径不变。help Long/示例/flag 说明/oracle `## sqlfuzz gen` 段同步。
+- **五面契约**：仅面①帮助面变；面②③④⑤不变 ⇒ Y 档 minor。
+- **验证**：gofmt/`git diff --check`/vet 净；`go test -race ./...` 16 包全绿（新增 3 个提取函数单测）；帮助快照 19 段 MATCH、21 段历史遗留 DIFF 零改动；真机 MariaDB10.6 自动推断产物与显式传表逐字节一致、显式优先/动态表名报错/离线不推断三边界通过。
+- **记账**：requirements 变更记录 280/281、README 版本横幅、本 CONTEXT 快照。
+- **收口真值**：待发版后回填——本版 `release:` 提交 hash＋tag `v0.80.0`，按纪律随下一轮带上。

@@ -104,7 +104,9 @@ func TestValidateSqlfuzzGenConfig(t *testing.T) {
 		{"valid", func(*config.SqlfuzzGenConfig) {}, ""},
 		{"no xml", func(c *config.SqlfuzzGenConfig) { c.XML = "" }, "--xml"},
 		{"no out-dir", func(c *config.SqlfuzzGenConfig) { c.OutDir = "" }, "--out-dir"},
-		{"no sample source", func(c *config.SqlfuzzGenConfig) { c.SampleTables = nil }, "--sample-table"},
+		// --sample-table is optional at validate time; inference happens after
+		// ParseMapper in runSqlfuzzGen, so no error is expected here.
+		{"no sample table allowed", func(c *config.SqlfuzzGenConfig) { c.SampleTables = nil }, ""},
 		{"offline ok without db", func(c *config.SqlfuzzGenConfig) {
 			c.SampleFile = "/tmp/s.json"
 			c.SampleTables = nil
