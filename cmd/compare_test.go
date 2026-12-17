@@ -42,14 +42,15 @@ func TestCompareAliasResolve(t *testing.T) {
 	}
 }
 
-// compareEnvFlags parses args the way runCompare does and hands back the flag
-// set plus the config the flags bind to, so applyToConnEnv can be exercised in
-// isolation. registerCompareFlags binds both sides on one CompareConfig.
+// compareEnvFlags parses args on the object subcommand's flag set and hands
+// back the flags plus the config they bind to, so applyToConnEnv can be
+// exercised in isolation. The connection flags are identical on every compare
+// subcommand; object is used here as the concrete carrier.
 func compareEnvFlags(t *testing.T, args ...string) (*cobra.Command, *config.CompareConfig) {
 	t.Helper()
 	cfg := config.NewCompareConfig()
-	cmd := &cobra.Command{Use: "compare"}
-	registerCompareFlags(cmd, cfg)
+	cmd := &cobra.Command{Use: "object"}
+	registerCompareFlagsScoped(cmd, cfg, "help for compare object", compareScopeObject)
 	if err := cmd.Flags().Parse(args); err != nil {
 		t.Fatalf("parse %q: %v", args, err)
 	}
@@ -270,14 +271,13 @@ func TestFailOnDiffFlag(t *testing.T) {
 			t.Error("--fail-on-diff did not set FailOnDiff")
 		}
 	})
-	// The alias must carry the same flag set: cmp resolves to the same command
-	// object, so --fail-on-diff is accepted there too.
-	leaf, _, err := rootCmd.Find([]string{"cmp", "--fail-on-diff"})
+	// The alias must reach the object subcommand, which owns --fail-on-diff.
+	leaf, _, err := rootCmd.Find([]string{"cmp", "object", "--fail-on-diff"})
 	if err != nil {
-		t.Fatalf("Find(cmp --fail-on-diff): %v", err)
+		t.Fatalf("Find(cmp object --fail-on-diff): %v", err)
 	}
 	if leaf.Flags().Lookup("fail-on-diff") == nil {
-		t.Error("cmp has no --fail-on-diff flag")
+		t.Error("cmp object has no --fail-on-diff flag")
 	}
 }
 
@@ -300,12 +300,12 @@ func TestShowSameFlag(t *testing.T) {
 			t.Error("--show-same must not touch FailOnDiff")
 		}
 	})
-	leaf, _, err := rootCmd.Find([]string{"cmp", "--show-same"})
+	leaf, _, err := rootCmd.Find([]string{"cmp", "object", "--show-same"})
 	if err != nil {
-		t.Fatalf("Find(cmp --show-same): %v", err)
+		t.Fatalf("Find(cmp object --show-same): %v", err)
 	}
 	if leaf.Flags().Lookup("show-same") == nil {
-		t.Error("cmp has no --show-same flag")
+		t.Error("cmp object has no --show-same flag")
 	}
 }
 
@@ -332,8 +332,8 @@ func TestIgnoreFlags(t *testing.T) {
 	})
 	t.Run("unknown attr is a usage error", func(t *testing.T) {
 		cfg := config.NewCompareConfig()
-		cmd := &cobra.Command{Use: "compare"}
-		registerCompareFlags(cmd, cfg)
+		cmd := &cobra.Command{Use: "object"}
+		registerCompareFlagsScoped(cmd, cfg, "help for compare object", compareScopeObject)
 		if err := cmd.Flags().Parse([]string{"--ignore-attrs", "comments"}); err != nil {
 			t.Fatalf("parse: %v", err)
 		}
@@ -342,45 +342,48 @@ func TestIgnoreFlags(t *testing.T) {
 			t.Errorf("validateCompareConfig with unknown attr = %v, want usage error", err)
 		}
 	})
-	t.Run("alias accepts both flags", func(t *testing.T) {
-		leaf, _, err := rootCmd.Find([]string{"cmp", "--ignore-columns", "id", "--ignore-attrs", "comment"})
+	t.Run("alias reaches object subcommand with both flags", func(t *testing.T) {
+		// The bare command is a pure parent now; ignore flags live on object.
+		leaf, _, err := rootCmd.Find([]string{"cmp", "object", "--ignore-columns", "id", "--ignore-attrs", "comment"})
 		if err != nil {
-			t.Fatalf("Find(cmp --ignore-*): %v", err)
+			t.Fatalf("Find(cmp object --ignore-*): %v", err)
+		}
+		if leaf.Name() != "object" {
+			t.Fatalf("resolved to %q, want object", leaf.Name())
 		}
 		for _, name := range []string{"ignore-columns", "ignore-attrs"} {
 			if leaf.Flags().Lookup(name) == nil {
-				t.Errorf("cmp has no --%s flag", name)
+				t.Errorf("cmp object has no --%s flag", name)
 			}
 		}
 	})
 	// No IMEX_* variable backs either list: an env name is deliberately absent.
 }
 
-// TestDataFlag pins --data as a full-table digest switch: registered on
-// compare (and its cmp alias), default off for backward compatibility, and
-// deliberately not wired to any IMEX_* variable.
-func TestDataFlag(t *testing.T) {
-	t.Run("default off", func(t *testing.T) {
-		_, cfg := compareEnvFlags(t)
-		if cfg.Data {
-			t.Error("Data = true by default, want false (backward compatible)")
+// TestDataFlagRemoved pins the split's core contract: the legacy --data switch
+// is gone from the whole compare family (bare command, alias and both
+// subcommands). Full-table digest comparison is now the standalone `compare
+// data` subcommand, so there is no combined path left to keep in sync.
+func TestDataFlagRemoved(t *testing.T) {
+	entries := [][]string{{"compare"}, {"cmp"}, {"compare", "object"}, {"cmp", "obj"}, {"compare", "data"}, {"cmp", "data"}}
+	for _, path := range entries {
+		leaf, _, err := rootCmd.Find(path)
+		if err != nil {
+			t.Errorf("Find(%v): %v", path, err)
+			continue
 		}
-	})
-	t.Run("explicit on", func(t *testing.T) {
-		_, cfg := compareEnvFlags(t, "--data")
-		if !cfg.Data {
-			t.Error("--data did not set Data")
+		if leaf.Flags().Lookup("data") != nil {
+			t.Errorf("%v still has a --data flag", path)
 		}
-		if cfg.FailOnDiff || cfg.ShowSame {
-			t.Error("--data must not touch other compare switches")
-		}
-	})
-	leaf, _, err := rootCmd.Find([]string{"cmp", "--data"})
-	if err != nil {
-		t.Fatalf("Find(cmp --data): %v", err)
 	}
-	if leaf.Flags().Lookup("data") == nil {
-		t.Error("cmp has no --data flag")
+	// The data comparison still exists — just as a subcommand, with its own
+	// fail-on-diff gate rather than a boolean flag on the structure report.
+	data, _, err := rootCmd.Find([]string{"compare", "data"})
+	if err != nil || data.Name() != "data" {
+		t.Fatalf("compare data did not resolve: leaf=%v err=%v", data.Name(), err)
+	}
+	if data.Flags().Lookup("fail-on-diff") == nil {
+		t.Error("compare data lost its --fail-on-diff gate")
 	}
 }
 

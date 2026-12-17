@@ -1,9 +1,35 @@
 package sqlfuzz
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// Error messages embed the database name, which necessarily differs between
+// the two sides of a cross-database comparison. Left as-is, two identical
+// errors ("Table 'db1.users' doesn't exist" vs "'db2.users' ...") would be
+// reported as DIFF. These patterns rewrite the schema qualifier of a quoted
+// identifier to a wildcard so the two sides compare equal; the error code and
+// the rest of the message are preserved, so genuinely different errors still
+// differ. Both the MySQL form ('db.table') and the separated-quote forms
+// (`db`.`table`, "db"."table") are handled.
+var (
+	dbQualifiedSameQuote = regexp.MustCompile("(['\"`])([A-Za-z0-9_$]+)[.]([A-Za-z0-9_$]+)")
+	dbQualifiedSplit     = regexp.MustCompile("(['\"`])([A-Za-z0-9_$]+)(['\"`])[.](['\"`])([A-Za-z0-9_$]+)")
+)
+
+// normaliseError collapses pieces of an error message that vary purely
+// because the two sides use different database names.
+func normaliseError(err string) string {
+	if err == "" {
+		return err
+	}
+	// Separated-quote form first: `db`.`table` -> `*.`table`
+	s := dbQualifiedSplit.ReplaceAllString(err, "$1*.$3$4$5")
+	// Then same-quote form: 'db.table' -> '*.table'
+	return dbQualifiedSameQuote.ReplaceAllString(s, "$1*.$3$1")
+}
 
 // CompareResult is the full result of a `sqlfuzz cmp` run: the aligned verdicts
 // plus same/diff counts.
@@ -126,8 +152,10 @@ func comparePair(l, r *ReportCase, latencyRatio float64) EntryVerdict {
 	}
 
 	// Status: both errored with the same text is treated as the same outcome,
-	// matching the legacy CompareOrdered semantics.
-	if l.Status != r.Status || l.Error != r.Error {
+	// matching the legacy CompareOrdered semantics. Error text is normalised
+	// first so a schema-qualified identifier (e.g. 'db1.t' vs 'db2.t') does not
+	// turn the same error into a false DIFF across two differently-named DBs.
+	if l.Status != r.Status || normaliseError(l.Error) != normaliseError(r.Error) {
 		v.RowDiff = &RowDiff{Column: "status", Left: l.Status + " " + l.Error, Right: r.Status + " " + r.Error}
 		return v
 	}

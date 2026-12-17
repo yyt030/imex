@@ -93,6 +93,26 @@ func Render(w io.Writer, rep Report, showSame bool) error {
 	return err
 }
 
+// RenderData writes a data-only digest report for `compare data`. It reuses
+// renderData's block so the layout matches the data section of the combined
+// `compare --data` report, but omits the structural field table and its
+// summary: a data-only run never claims anything about structure. The verdict
+// line is the only summary, mirroring "Data digests match/differ." in Render.
+func RenderData(w io.Writer, left, right Table, d DataComparison) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "compare data %s/%s  vs  %s/%s\n",
+		left.Engine, qualified(left.Schema, left.Name),
+		right.Engine, qualified(right.Schema, right.Name))
+	renderData(&b, d)
+	if d.Same {
+		b.WriteString("\nData digests match.\n")
+	} else {
+		b.WriteString("\nData digests differ.\n")
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
 // renderData appends the full-table digest block. The digest is
 // order-independent, so the report prints rows and fingerprint for each side
 // and lets the reader see a count-only difference at a glance. No header row:

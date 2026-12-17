@@ -1535,3 +1535,13 @@ done
 - **QA**：gofmt/vet/`go test -race ./...` 14 包全绿/build 成；MariaDB 10.6 端到端修复前 6/12 语法错误 → 修复后 12/12 全 `status:ok`、ORDER BY 全 ASC/DESC、固定 seed 三方字节可复现、cmp 12 same exit 0。
 - **交付**：单笔 `release:` 提交含代码+记账 270+README 横幅（纪律 8）；HEAD 打轻量 tag `v0.76.1`；先推 main 再推 tag（穿透验证四值逐项相等）；交叉编译打包 `/workspace/imex-v0.76.1-*`（纪律 9）。
 - **本轮回填上版真值**：v0.76.0 `release:` 提交 `846381b`（全 `846381b8f6fc6bf601bc3b20cf090c50de672d2f`）＋轻量 tag `v0.76.0`，本地/远端四值逐项相等。本版 `v0.76.1` 收口真值待下一轮带上。
+
+## 快照更新 — v0.77.0 发版轮（2026-12-17）
+
+- **指令**：用户「cmp 下的功能要拆分到子命令下面」→ 确认卡拍板裸命令改纯父命令、不纳入 sqlfuzz cmp →「先发版，这次和上一轮一起提交」→ 确认卡拍板 sqlfuzz 两缺陷修复一并纳入。三批改动合成一笔 release 提交，Y 档 minor `0.76.1 → 0.77.0`。
+- **改动一（sqlfuzz 两缺陷修复，补记 271）**：10 个真实 Java 开源 MyBatis mapper 测试后发现并修复——缺陷 A 动态 refid `<include refid="${...}">` 无法展开（`generate.go` 按 seed 从 `<sql id>` 池稳定选片段展开）；缺陷 B 跨库名同错误判 DIFF（`compare_reports.go` 新增 `normaliseError()` 归一库名限定符，保留错误码与主体）。新增 9 个回归测试。10 mapper 真机重跑：07 mapper 30 SQL 零残留、01 从 24/3→27/0、09 从 18/12→30/0、真数据差异仍 DIFF exit 3、固定 seed 字节一致。
+- **改动二（compare 命令族拆分，补记 272）**：先拆 `compare object`（别名 obj，仅结构）与 `compare data`（仅数据摘要，独立 MATCH/DIFFER），抽 `openCompareSession` 共享连接、加 `RenderData` 独立渲染、flag 按 scope 收窄；再把裸 `compare` 改纯父命令——裸调用 exit 2 只报用法提示、删除死代码 `runCompare`、`--data` 开关与 `config.CompareConfig.Data` 字段整体移除、父命令零比对 flag。命令树 `compare`/`cmp` → `object`/`obj` + `data`。
+- **五面契约（相对 v0.76.1）**：面①帮助面变（compare 叶→父 + 两子命令 + root 描述 + oracle 三段）、面③退出码面变（裸 compare 由比对变 usage exit 2、`--data` 移除、data 子命令独立 fail-on-diff）；面②导出/导入产物字节不变（sqlfuzz 无字节一致性契约）、面④ `IMEX_*` 不变、面⑤服务端语句不变 ⇒ Y 档 minor。
+- **QA**：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 全绿、`go build` 成；oracle compare/compare object/compare data 三段与二进制逐字节 MATCH；命令树 8 路径单测全过、端到端越界 flag/裸调用/未知子命令均 exit 2。
+- **交付**：单笔 `release:` 提交含两批代码+记账 271/272/273+README 横幅（纪律 8）；HEAD 打轻量 tag `v0.77.0`；先推 main 再推 tag（穿透验证四值逐项相等）；交叉编译打包 `/workspace/imex-v0.77.0-*`（纪律 9）。
+- **本轮回填上版真值**：v0.76.1 `release:` 提交 `94cce77`（全 `94cce77e80d91a8fe22bb4be403966438f5d60c9`）＋轻量 tag `v0.76.1`，本地/远端四值逐项相等。本版 `v0.77.0` 收口真值待下一轮带上。

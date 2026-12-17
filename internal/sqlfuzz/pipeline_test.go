@@ -4,6 +4,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -207,5 +208,119 @@ func TestIDSeqFromFileName(t *testing.T) {
 		if id != tc.id || seq != tc.seq {
 			t.Errorf("%s -> (%q,%d), want (%q,%d)", tc.name, id, seq, tc.id, tc.seq)
 		}
+	}
+}
+
+// --- Regression: dynamic <include refid="${...}"> (defect A) ---
+
+func TestGenerateDynamicRefidExpandsToRealFragment(t *testing.T) {
+	// A mapper whose <sql> fragment is included via a variable refid. MyBatis
+	// resolves the id at runtime; sqlfuzz must expand one of the real <sql> ids
+	// instead of failing the whole mapper with "not found".
+	xml := []byte(`<mapper namespace="x">
+		<sql id="cols">id, name, age</sql>
+		<select id="q">SELECT <include refid="${sqlToInclude}"/> FROM users</select>
+	</mapper>`)
+	m, err := ParseMapper(xml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := NewGenerator(rand.New(rand.NewSource(42)), testSampler())
+	for i := 0; i < 40; i++ {
+		sql, err := gen.Generate(m.Selects[0])
+		if err != nil {
+			t.Fatalf("generate %d: %v", i, err)
+		}
+		if !strings.Contains(sql, "id, name, age") {
+			t.Fatalf("dynamic refid did not expand a real fragment: %q", sql)
+		}
+		if strings.Contains(sql, "${") || strings.Contains(sql, "#{") {
+			t.Fatalf("unresolved placeholder: %q", sql)
+		}
+	}
+}
+
+func TestGenerateDynamicRefidDeterministic(t *testing.T) {
+	xml := []byte(`<mapper namespace="x">
+		<sql id="a">id</sql><sql id="b">name</sql><sql id="c">age</sql>
+		<select id="q">SELECT <include refid="${which}"/> FROM users</select>
+	</mapper>`)
+	m, _ := ParseMapper(xml)
+	genA := NewGenerator(rand.New(rand.NewSource(9)), testSampler())
+	genB := NewGenerator(rand.New(rand.NewSource(9)), testSampler())
+	for i := 0; i < 20; i++ {
+		a, errA := genA.Generate(m.Selects[0])
+		b, errB := genB.Generate(m.Selects[0])
+		if errA != nil || errB != nil || a != b {
+			t.Fatalf("seed not deterministic at %d: A=%q (%v) B=%q (%v)", i, a, errA, b, errB)
+		}
+	}
+}
+
+func TestDynamicRefidNoFragmentFailsCleanly(t *testing.T) {
+	// No <sql> fragment at all: dynamic refid cannot expand, must return a
+	// clear error rather than panic or emitting "${...}" into SQL.
+	xml := []byte(`<mapper namespace="x">
+		<select id="q">SELECT <include refid="${which}"/> FROM users</select>
+	</mapper>`)
+	m, _ := ParseMapper(xml)
+	gen := NewGenerator(rand.New(rand.NewSource(1)), testSampler())
+	if _, err := gen.Generate(m.Selects[0]); err == nil {
+		t.Fatal("expected error when no fragment can satisfy dynamic refid")
+	}
+}
+
+// --- Regression: cross-database error normalisation (defect B) ---
+
+func TestCompareReportsCrossDBSameError(t *testing.T) {
+	cases := []struct {
+		name  string
+		left  string
+		right string
+		want  string // "same" or "diff"
+	}{
+		{
+			name:  "mysql single-quoted db.table",
+			left:  "Error 1146 (42S02): Table 'fuzzleft.users' doesn't exist",
+			right: "Error 1146 (42S02): Table 'fuzzright.users' doesn't exist",
+			want:  "same",
+		},
+		{
+			name:  "backtick separated db.table",
+			left:  "Error 1146: Table `fuzzleft`.`users` doesn't exist",
+			right: "Error 1146: Table `fuzzright`.`users` doesn't exist",
+			want:  "same",
+		},
+		{
+			name:  "pg double-quoted db.table",
+			left:  `ERROR: relation "fuzzleft.users" does not exist`,
+			right: `ERROR: relation "fuzzright.users" does not exist`,
+			want:  "same",
+		},
+		{
+			name:  "different table still diff",
+			left:  "Error 1146: Table 'fuzzleft.users' doesn't exist",
+			right: "Error 1146: Table 'fuzzright.orders' doesn't exist",
+			want:  "diff",
+		},
+		{
+			name:  "different error code still diff",
+			left:  "Error 1146: Table 'fuzzleft.users' doesn't exist",
+			right: "Error 1064: syntax error near 'fuzzright.users'",
+			want:  "diff",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := []ReportCase{{ID: "a", Seq: 1, Status: "error", Error: tc.left}}
+			right := []ReportCase{{ID: "a", Seq: 1, Status: "error", Error: tc.right}}
+			res := CompareReports(left, right, 0)
+			if tc.want == "same" && (res.Same != 1 || res.Diff != 0) {
+				t.Fatalf("expected same, got same=%d diff=%d (%+v)", res.Same, res.Diff, res.Entries[0])
+			}
+			if tc.want == "diff" && res.Diff != 1 {
+				t.Fatalf("expected diff, got same=%d diff=%d (%+v)", res.Same, res.Diff, res.Entries[0])
+			}
+		})
 	}
 }

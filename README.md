@@ -2,7 +2,8 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.76.1`**（2026-12-17，**Z 档 patch：修复 `sqlfuzz gen` 的 `${dir}` 类方向占位符被误当列名**）。兑现变更记录 270 挂账——测试中发现的真实缺陷：`substitutionValue()` 原只把名字含 `asc`/`desc` 的 `${}` 占位符识别为排序方向，其余一律替换为随机列名，导致 `ORDER BY id ${dir}` 生成 `ORDER BY id name/id` 语法错误。① **修复**：`internal/sqlfuzz/generate.go` 引入归一化（去 jdbcType 逗号后缀与点号限定前缀）+ 方向词表（`dir`/`direction`/`sort`/`order`/`sortDir`/`orderDir`/`asc`/`desc` 等）与列语义词表（`orderBy`/`orderCol`/`col`/`column`/`field`）——**列语义优先**（`${orderBy}` 仍是列名，不破坏既有测试），未识别名字回退列名作安全默认，保留 asc/desc 后缀历史兼容。② **验证**：新增 3 组回归测试（方向词表/列语义保持/端到端 `${dir}`）；全量 QA 全绿（gofmt/vet/`go test -race` 14 包/build）；MariaDB 10.6 端到端——修复前 12 条中 6 条语法错误，修复后 12 条全 `status:ok`、生成的 ORDER BY 全为 `ASC/DESC`，固定 seed 三方字节可复现，cmp 12 same exit 0。③ **五面契约（相对 v0.76.0）**：帮助面、退出码、`IMEX_*`、服务端语句、导出/导入产物字节全不变（sqlfuzz 输出无字节一致性契约）⇒ Z 档 patch `0.76.0 → 0.76.1`。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.76.1`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.76.0 真值 `846381b`（全 `846381b8f6fc6bf601bc3b20cf090c50de672d2f`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」270。
+> **当前版本 `v0.77.0`**（2026-12-17，**Y 档 minor：`compare` 拆成 object/data 子命令族 + 裸命令改纯父命令，并修复 sqlfuzz 两缺陷**）。兑现变更记录 271/272 两轮挂账。① **compare 命令族**：裸 `compare`（含 `cmp`）由叶命令变**纯父命令**——裸调用不连库、只报用法提示（exit 2）；比较能力全在 `compare object`（别名 `obj`，仅结构）与 `compare data`（仅全表数据摘要、独立 `MATCH`/`DIFFER`）两个子命令里；旧的 `--data` 开关与 `config.CompareConfig.Data` 字段整体移除，删除死代码 `runCompare`，父命令零比对 flag，flag 按 scope 精确收窄（越界报 unknown flag）。② **sqlfuzz 两缺陷修复**：动态 refid `<include refid="${...}">` 按 seed 从 `<sql id>` 池稳定选片段展开；跨库名「同错」经 `normaliseError()` 归一库名限定符后不再误判 DIFF。③ **五面契约（相对 v0.76.1）**：面①帮助面变（compare 叶→父 + 两子命令 + root 描述 + oracle 三段）、面③退出码面变（裸 compare 变 usage exit 2、`--data` 移除、data 独立 fail-on-diff）；产物字节、`IMEX_*`、服务端语句不变 ⇒ Y 档 minor `0.76.1 → 0.77.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 全绿、`go build` 成；oracle 三段逐字节 MATCH、命令树 8 路径与端到端退出码全验证、sqlfuzz 10 mapper 两缺陷回归通过。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.77.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.76.1 真值 `94cce77`（全 `94cce77e80d91a8fe22bb4be403966438f5d60c9`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」271–273。
+> **上版 `v0.76.1`**（2026-12-17，**Z 档 patch：修复 `sqlfuzz gen` 的 `${dir}` 类方向占位符被误当列名**）。兑现变更记录 270 挂账——测试中发现的真实缺陷：`substitutionValue()` 原只把名字含 `asc`/`desc` 的 `${}` 占位符识别为排序方向，其余一律替换为随机列名，导致 `ORDER BY id ${dir}` 生成 `ORDER BY id name/id` 语法错误。① **修复**：`internal/sqlfuzz/generate.go` 引入归一化（去 jdbcType 逗号后缀与点号限定前缀）+ 方向词表（`dir`/`direction`/`sort`/`order`/`sortDir`/`orderDir`/`asc`/`desc` 等）与列语义词表（`orderBy`/`orderCol`/`col`/`column`/`field`）——**列语义优先**（`${orderBy}` 仍是列名，不破坏既有测试），未识别名字回退列名作安全默认，保留 asc/desc 后缀历史兼容。② **验证**：新增 3 组回归测试（方向词表/列语义保持/端到端 `${dir}`）；全量 QA 全绿（gofmt/vet/`go test -race` 14 包/build）；MariaDB 10.6 端到端——修复前 12 条中 6 条语法错误，修复后 12 条全 `status:ok`、生成的 ORDER BY 全为 `ASC/DESC`，固定 seed 三方字节可复现，cmp 12 same exit 0。③ **五面契约（相对 v0.76.0）**：帮助面、退出码、`IMEX_*`、服务端语句、导出/导入产物字节全不变（sqlfuzz 输出无字节一致性契约）⇒ Z 档 patch `0.76.0 → 0.76.1`。**收口真值（v0.77.0 轮回填）**：`release:` 提交 `94cce77`（全 `94cce77e80d91a8fe22bb4be403966438f5d60c9`）＋轻量 tag `v0.76.1`，本地/远端四值逐项相等；上版 v0.76.0 真值 `846381b`（全 `846381b8f6fc6bf601bc3b20cf090c50de672d2f`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」270。
 > **上版 `v0.76.0`**（2026-12-17，**Y 档 minor：`sqlfuzz` 按 Unix 编程艺术改造为三段可组合管道 `gen|run|cmp`**）。兑现变更记录 267（新增单体 `sqlfuzz`）与 268（三段管道化改造）两轮挂账。① **命令族**：`sqlfuzz` 由叶命令变父命令，`gen`/`run`/`cmp` 三段独立、以纯文本文件衔接——`gen` 解析单个 MyBatis XML、采样、按 seed 随机展开生成 `<id>.<seq>.sql` 文件集 + `manifest.jsonl`（固定 seed 整目录字节可复现，`--dedup` 去重，`--dump-sample`/`--sample-file` 离线快照）；`run` 只连一个库、每条 SQL `--warmup` + `--repeat` 统计 avg/min/max/p95 毫秒、产出 JSONL 报告（`--digest-only`/`--fail-fast`）；`cmp` 读两份报告按 `(id,seq)`/SHA 对齐、逐行有序比对、`--show-same`/`--latency-ratio`/`--fail-on-diff`（差异 exit 3）。无子命令的旧 `sqlfuzz` 保留并打 WARN 迁移提示。② **工件全为纯文本**（SQL/manifest.jsonl/report.jsonl），可用 head/grep/wc/jq 直接审查；新增 `internal/sqlfuzz` 的 artifact/repeated/compare_reports/generate_files 模块，`internal/config` 拆 Gen/Run/Cmp 三份配置。③ **五面契约（相对 v0.75.0）**：面①帮助面变（sqlfuzz 叶→父 + 三子命令 + root 两处命令描述）、面③退出码面变（cmp 新增 exit 3 路径）；产物字节、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor `0.75.0 → 0.76.0`。验证：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 14 包全绿、`go build` 成；oracle `sqlfuzz`/`gen`/`run`/`cmp` 四段与二进制 `--help` 逐字节 MATCH；MariaDB 10.6 双库端到端——固定 seed 在线/离线/重跑三方 SQL 逐字节相同，gen 10 条→双库 run→cmp 相同数据 10 SAME exit 0，改右库一行精确报 `row=2 col=2 (name) left=alice right=CHANGED` 且 `--fail-on-diff` exit 3，digest-only 与 latency-ratio 均通过。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.76.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.75.0 真值 `a9c8bb5`（全 `a9c8bb50bad7e4630f02743f1851a3aaf91b9110`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」267–268。 **收口真值（v0.76.1 轮回填）**：`release:` 提交 `846381b`（全 `846381b8f6fc6bf601bc3b20cf090c50de672d2f`）＋轻量 tag `v0.76.0`，本地/远端四值逐项相等。
 > **上版 `v0.75.0`**（2026-12-17，**Y 档 minor：回退单线程导出 `--batch-size` 默认值 100→1000**）。兑现变更记录 265 回退轮：用户裁定「算了还是回退这个需求，还保持 1000」，撤销 263/264 两轮的默认值下调。因 v0.74.0 已经 tag＋push＋打包，按纪律「已发布历史不可改写」不改写旧 tag/commit，而是新开一笔回退提交、帮助面从 `default 100` 修回 `default 1000` 并新发 v0.75.0。① **代码**：4 个纯代码文件（`config.go`、`export_flags.go`、`exporter.go`、`cli_matrix_test.go`）精确还原到 v0.73.0 状态——删除 `DefaultExportBatchSize=100`、恢复共用 `DefaultBatchSize=1000`、export 侧 5 处引用回指它、import 侧零改动、at-default 用例 100 回改 1000。② **文档**：README export 参数表默认值 100→1000、`cli-oracle.txt` export help 行 `(default 100)`→`(default 1000)` 并追加 note 48；v0.74.0 的 append-only 记账（README 上版横幅、CONTEXT 八十四节、requirements 263/264、oracle note 47）全部保留不删。③ **五面契约（相对 v0.74.0）**：仅面①帮助面变（export batch-size 默认值一行 100→1000，且相对 v0.73.0 逐字节一致）；产物字节、退出码、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor `0.74.0 → 0.75.0`。验证：gofmt/`git diff --check`/`go vet ./...` 净、`go test -race ./...` 13 包全绿、`go build` 成；export help diff vs v0.74.0 仅 1 行、vs v0.73.0 逐字节一致；import help 不变；产物字节与 v0.73.0 一致。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.75.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.74.0 真值 `ae42586`（全 `ae425866687293d42713a01c9269238da044b59e`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」265–266。 **收口真值（v0.76 轮回填）**：`release:` 提交 `a9c8bb5`（全 `a9c8bb50bad7e4630f02743f1851a3aaf91b9110`）＋轻量 tag `v0.75.0`，本地/远端四值逐项相等。
 > **上版 `v0.74.0`**（2026-12-16，**Y 档 minor：单线程导出 `--batch-size` 默认值 1000→100**）。兑现变更记录 263 代码轮。承接基准评估（`/workspace/imex_export_batch_size_bench_2026-12-16.md`）：v0.73.0 + MariaDB 10.6 `bench_lay` 209 万行 DEL 192MB、单线程 6 轮交错中位数——batch=1 为 1.99s/34.6MB、100 为 1.58s/34.3MB（1.26×）、1000 为 1.60s/34.9MB、10000 为 1.60s/47.0MB；100/1000/10000 落在同一噪声带、10000 白抬 35% 内存，故取甜点 100（另单独复测 10000 十轮无离群，确认首轮 2.87s 系环境噪声）。① **常量隔离**：`config.go` 拆分出 `DefaultExportBatchSize=100` 专供 export，`DefaultBatchSize=1000` 保留给 import（决定 INSERT 批大小、进产物语义，不得联动）；改动前核对全部引用点（export 5 处、import 2 处），export 全改指新常量、import 零改。② **改点**：`export_flags.go`、`NewExportConfig`、`exporter.go` 兜底与 `pipelineOptionsIgnoredByParallel`、`cli_matrix_test.go` at-default 用例、README export 参数表、`cli-oracle.txt`（help 行 + note 47）。③ **五面契约（相对 v0.73.0）**：仅面①帮助面变（export batch-size 默认值一行，import help 逐字节不变）；产物字节、退出码、`IMEX_*`、服务端语句全不变 ⇒ Y 档 minor `0.73.0 → 0.74.0`。验证：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 13 包全绿、`go build` 成；export help diff vs v0.73.0 二进制仅 1 行、import help 0 行；真实库新默认(100)与旧默认(1000)产物 md5 同为 `1bab85023b37a7509001226aa10563f6`、逐字节一致。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.74.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.73.0 真值 `e363739`（全 `e36373901365d08bea107f99a68cf90f2a15e0cc`）随本轮回填。 **收口真值（v0.75 轮回填）**：`release:` 提交 `ae42586`（全 `ae425866687293d42713a01c9269238da044b59e`）＋轻量 tag `v0.74.0`，本地/远端四值逐项相等。完整理由见 `docs/requirements.md` 十四节「变更记录」263–264。
@@ -576,14 +577,20 @@ imex show tab users -D mydb | imex exec -D otherdb                    # 重放 s
 
 例程定义体内自带 `;` 者须用带 `DELIMITER` 指令的脚本经 `-f` 执行——体内裸 `;` 会被读成语句结束。完整帮助见 `imex exec --help`，逐字节契约见 `docs/cli-oracle.txt` 的 `## exec` 段；设计与取证见需求文档 2.7。
 
-### compare - 表结构比较
+### compare - 两表比较（object 结构 / data 摘要）
 
-自 `v0.53.0`。`compare` 读取两个表的系统目录元数据，比较**表级属性（字符集/排序规则/注释）、字段、键与索引**的结构差异，两侧可在同库、不同库或不同引擎（五引擎任意组合）；加 `--data` 后还会全表扫描比较**数据摘要**。命令简称 **`cmp`**（与 `export`/`exp`、`import`/`imp` 同形，`imex cmp ...` 与 `imex compare ...` 完全等价）：
+自 `v0.53.0`，自本版起拆为**纯父命令**：`compare` 本身不再直接比较、也不连库，裸调用只给出用法提示（exit 2）；两种比较各自是一个子命令，必须显式选择：
+
+- **`compare object`**（简称 **`obj`**）读取两个表的系统目录元数据，比较**表级属性（字符集/排序规则/注释）、字段、键与索引**的结构差异。
+- **`compare data`** 全表扫描两表，比较**规范编码、顺序无关的数据摘要**。
+
+两侧可在同库、不同库或不同引擎（五引擎任意组合）。整个命令族简称 **`cmp`**（与 `export`/`exp`、`import`/`imp` 同形，`imex cmp object ...` 与 `imex compare object ...` 完全等价）：
 
 ```bash
-imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
+imex compare object -E mysql -h 127.0.0.1 -D db1 -t users \
   --to-engine pg --to-host 127.0.0.1 --to-port 5432 \
   --to-user u --to-password pw --to-database db2 --to-table users
+imex compare data -E mysql -D db1 -t users --to-engine pg --to-database db2 --to-table users
 ```
 
 左表沿用全套连接选项（`-E/-h/-P/-u/-p/-D` 与 `IMEX_*`），以 `-t/--table` 指表；右表用对称的 `--to-*` 选项，并可改由专属环境变量 `IMEX_TO_ENGINE/HOST/PORT/USER/PASSWORD/DATABASE/TABLE` 提供（**不继承**左侧的 `IMEX_*`，两套变量互不串台，跨引擎比较必须拨向两个独立端点）。优先级与左表一致：**显式 flag > 环境变量 > 默认值**。两侧引擎/主机/端口/库全同时共用一次连接。
@@ -598,7 +605,8 @@ imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
 | `--show-same` | — | 报告也列出匹配项（默认只列差异）；只改展示，不影响摘要计数与 `--fail-on-diff` |
 | `--ignore-columns` | — | 按列名跳过整列（大小写不敏感，逗号分隔或可重复） |
 | `--ignore-attrs` | — | 按属性名跨对象跳过：`charset,collation,comment,default,extra,key,name,nullable,type`；未知名字报用法错误 |
-| `--data` | — | 全表扫描并比较数据摘要（规范编码、顺序无关、默认全量）；双侧各一次全表读，数据不同也触发 `--fail-on-diff` |
+
+上表整体适用于 `compare object`；`compare data` 只接受其中的连接/`-t`/`--to-*`/`-o`/`-m`/`--fail-on-diff`/`--show-same`/`--ignore-columns`，不含 `--header`/`--ignore-attrs`。
 
 `--to-port` 与 `IMEX_TO_PORT` 都支持逗号分隔的多地址形式（如 `5432,5433` 配 `IMEX_TO_HOST=h1,h2`）；仅当两者都未指定时，端口才取右引擎的默认值。生效的环境变量名会记入日志（`connection values supplied by environment`），与左表同款，且只记名字不记值。
 
@@ -606,7 +614,22 @@ imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
 
 例：同构跨引擎表报 `N same, M word, 0 diff`，真实差异表逐项列出 `LEVEL/OBJECT/NAME/ATTRIBUTE/LEFT vs RIGHT`；加 `--show-same` 后匹配项也以 `SAME` 行列出（`DIFF`/`WORD` 在前、`SAME` 在后），便于逐字段审计——该开关只改展示，摘要计数与 `--fail-on-diff` 判定完全不变。已知无害的差异可用 `--ignore-columns` / `--ignore-attrs` 跳过：被跳过的字段从报告与计数中一并移除（因此也不会触发 `--fail-on-diff`），未知属性名报 exit 2，生效的忽略清单会以 WARN 记入日志，避免 CI 门禁被静默削弱。
 
-加 `--data` 时在结构报告之后追加一段数据摘要：两侧各自全表扫描，按列名（大小写不敏感）配对共有列、按类型族做规范编码（整数/小数/浮点/布尔/文本/二进制/时间；`NULL` 与空串区分），逐行哈希后以可交换累加器汇总，因此**不需要主键、`ORDER BY` 或依赖引擎排序规则**，跨引擎同一批数据得到相同摘要。报告打印两侧的 `行数 + 摘要` 与 `MATCH`/`DIFFER` 判定；行数不同直接判差异。`--ignore-columns` 同时从摘要中剔除相应列；数据不同同样计入 `--fail-on-diff`（exit 3）。这是全量精确比较、无采样，代价是双侧各一次全表读，且非同一快照的活跃写入表可能出现假差异。完整帮助见 `imex compare --help`，逐字节契约见 `docs/cli-oracle.txt` 的 `## compare` 段。
+**`compare data`** 的两侧各自全表扫描，按列名（大小写不敏感）配对共有列、按类型族做规范编码（整数/小数/浮点/布尔/文本/二进制/时间；`NULL` 与空串区分），逐行哈希后以可交换累加器汇总，因此**不需要主键、`ORDER BY` 或依赖引擎排序规则**，跨引擎同一批数据得到相同摘要。报告打印两侧的 `行数 + 摘要` 与 `MATCH`/`DIFFER` 判定；行数不同直接判差异。`--ignore-columns` 同时从摘要中剔除相应列；数据不同或行数不同都计入 `--fail-on-diff`（exit 3）。这是全量精确比较、无采样，代价是双侧各一次全表读，且非同一快照的活跃写入表可能出现假差异。
+
+**两个子命令**：裸 `compare`（含 `cmp`）已是纯父命令——不带子命令时只报用法提示（exit 2），不连任何数据库；比较能力全在两个子命令里，连接/env/密码/目录读取语义与旧版裸命令一致，只是入口从"一个命令加开关"变成"两个明确的子命令"。
+
+```bash
+imex compare obj -E mysql -D db1 -t users --to-engine pg --to-database db2 --to-table users   # obj = object，只比结构
+imex compare data -E mysql -D db1 -t users --to-engine pg --to-database db2 --to-table users  # 只比数据摘要
+imex cmp obj ...        # cmp 别名下同样可用
+```
+
+| 子命令 | 别名 | 报告内容 | `--fail-on-diff` 依据 |
+|--------|------|----------|------------------------|
+| `compare object` | `obj` | 仅表级属性/列/键/索引的结构差异 | 结构 `diff` |
+| `compare data` | — | 仅全表数据摘要段，独立给出 `MATCH`/`DIFFER` 判定 | 摘要不等或行数不同 |
+
+flag 按用途收窄，且**全部挂在子命令上**（父命令没有任何比较 flag）：`data` 只保留连接、`--table`/`--to-*`、`--ignore-columns`（用于挑选参与摘要的列）、`--fail-on-diff`、`--show-same` 与输出选项，不带 `--header`/`--ignore-attrs`——越界的 flag 直接报 unknown flag，不做静默忽略。旧的 `--data` 开关已整体移除。父子三段的 `--help` 正文见 `docs/cli-oracle.txt` 的 `## compare` / `## compare object` / `## compare data` 段。
 
 ### sqlfuzz - MyBatis 随机 SQL 双库比对
 
@@ -635,7 +658,7 @@ imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl \
 
 **MyBatis 动态标签按随机开关处理，不求值 OGNL**：`<if>` 抛硬币决定取舍、`<choose>` 随机选一个分支、`<foreach>` 生成 1～5 个元素、`<include>` 展开 `<sql>` 片段；`#{...}` 绑定一个从采样真实数据取到的值（按列类型族决定是否加引号），`${...}` 替换为真实列名或 `ASC/DESC` 安全候选。只处理 `<select>` 语句体，`<insert>/<update>/<delete>` 忽略。`--dedup` 可去掉同一 id 内重复的 SQL 形态。
 
-比对是**逐行有序**的（列头大小写不敏感、数值与时间跨引擎规范化、`NULL` 与空串区分），因此行序变化也会被判为差异——这与 `compare --data` 的顺序无关摘要互补。两侧都报同一个 SQL 错误视为相同，一侧成功一侧报错视为差异。`cmp` 默认 exit 0（差异只写进报告），加 `--fail-on-diff` 后有差异 exit 3，便于 CI 门禁；`--latency-ratio N` 把右侧耗时≥左侧 N 倍的语句标为性能提示（不改变 SAME/DIFF 判定）。
+比对是**逐行有序**的（列头大小写不敏感、数值与时间跨引擎规范化、`NULL` 与空串区分），因此行序变化也会被判为差异——这与 `compare data` 的顺序无关摘要互补。两侧都报同一个 SQL 错误视为相同，一侧成功一侧报错视为差异。`cmp` 默认 exit 0（差异只写进报告），加 `--fail-on-diff` 后有差异 exit 3，便于 CI 门禁；`--latency-ratio N` 把右侧耗时≥左侧 N 倍的语句标为性能提示（不改变 SAME/DIFF 判定）。
 
 **子命令参数**：
 

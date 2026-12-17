@@ -3,6 +3,7 @@ package sqlfuzz
 import (
 	"fmt"
 	"math/rand"
+	"sort"
 	"strings"
 )
 
@@ -56,6 +57,18 @@ func (g *Generator) render(b *strings.Builder, n *Node, refs map[string]*Node, d
 		b.WriteString(g.substitutionValue(n.Text))
 	case "include":
 		refid := strings.TrimSpace(n.Attrs["refid"])
+		// A dynamic refid (e.g. <include refid="${sqlToInclude}">) cannot be
+		// resolved statically: the id comes from a runtime MyBatis variable.
+		// Treat it as a random switch and expand one of the real <sql> ids so
+		// the statement still generates valid SQL instead of failing the whole
+		// mapper. Candidates are sorted so a fixed seed stays reproducible.
+		if isDynamicRefid(refid) {
+			resolved, ok := g.resolveDynamicRefid(refs)
+			if !ok {
+				return fmt.Errorf("<include refid=%q> has no <sql> fragment to expand", refid)
+			}
+			refid = resolved
+		}
 		frag, ok := refs[refid]
 		if !ok {
 			return fmt.Errorf("<include refid=%q> not found", refid)
@@ -241,6 +254,31 @@ func (g *Generator) asLiteral(name, value string) string {
 	default:
 		return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 	}
+}
+
+// isDynamicRefid reports whether an <include refid="..."> value is a
+// substitution/placeholder expression rather than a literal <sql> id. MyBatis
+// allows the refid itself to come from a variable, e.g. "${sqlToInclude}".
+func isDynamicRefid(refid string) bool {
+	return strings.Contains(refid, "${") || strings.Contains(refid, "#{")
+}
+
+// resolveDynamicRefid picks one of the mapper's real <sql> fragment ids to
+// stand in for a dynamic refid. It excludes the empty id and sorts candidates
+// so the choice is deterministic for a fixed seed. Returns ok=false when the
+// mapper defines no usable fragment (nothing can be expanded).
+func (g *Generator) resolveDynamicRefid(refs map[string]*Node) (string, bool) {
+	candidates := make([]string, 0, len(refs))
+	for id := range refs {
+		if strings.TrimSpace(id) != "" {
+			candidates = append(candidates, id)
+		}
+	}
+	if len(candidates) == 0 {
+		return "", false
+	}
+	sort.Strings(candidates)
+	return candidates[g.rng.Intn(len(candidates))], true
 }
 
 // substitutionValue returns a safe candidate for a ${...} expression. Raw

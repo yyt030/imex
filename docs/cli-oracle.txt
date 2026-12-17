@@ -717,16 +717,15 @@
 # note 47 is retained as append-only history. See requirements.md 265-266 /
 # CONTEXT.md 八十五、八十六节.
 ## compare
-Compare the structure of two tables and print their differences.
+Compare two tables with a dedicated subcommand for each kind of check.
 
-The left table is named by -E/-h/-P/-u/-p/-D plus -t/--table, exactly like the
-other read commands; the right table uses the matching --to-* flags. The two
-tables may live on the same server, in different databases, or on different
-engines entirely.
+  imex compare object   compare structure: table attributes, columns, keys, indexes
+  imex compare data     compare full-table row digests (canonical, order-independent)
 
-  imex compare -E mysql -h 127.0.0.1 -D db1 -t users \
-    --to-engine pg --to-host 127.0.0.1 --to-port 5432 \
-    --to-user u --to-password pw --to-database db2 --to-table users
+Each subcommand takes two tables. The left table is named by -E/-h/-P/-u/-p/-D
+plus -t/--table, exactly like the other read commands; the right table uses the
+matching --to-* flags. The two tables may live on the same server, in different
+databases, or on different engines entirely.
 
 Every --to-* option can also be supplied by an IMEX_TO_* variable (IMEX_TO_ENGINE,
 IMEX_TO_HOST, IMEX_TO_PORT, IMEX_TO_USER, IMEX_TO_PASSWORD, IMEX_TO_DATABASE,
@@ -734,60 +733,62 @@ IMEX_TO_TABLE), with the same explicit-flag > env > default rule as the left
 side. The two env sets are independent: a right-side variable never falls back
 to its left-side counterpart.
 
-Table-level charset, collation and comment are compared first. Each engine
-reports a different subset, so a blank or a cross-engine difference in these
-attributes is graded "word", while two different values on the same engine
-are a real "diff".
-
-Columns are paired by name; types are compared strictly (family, sub-type and
-declared width must all agree). Each difference is graded: "diff" is a real
-structural change, "word" is the same concept spelled differently by the two
-engines (MySQL INT against PG integer). Under the strict contract both count
-as differences. Index key columns are compared in order.
-
-The report goes to stdout, or to --output when named. --messages only takes
-the command log and the errors, never the report.
-
-The report lists differences only by default. With --show-same it also lists
-the fields that match, so the whole comparison can be audited field by field;
-the summary counts and the --fail-on-diff decision are unchanged either way.
-
-Known harmless differences can be hidden with --ignore-columns (a column name,
-case-insensitive; the whole column is skipped) or --ignore-attrs (charset,
-collation, comment, default, extra, key, name, nullable, type; skipped on
-every object). Ignored fields leave the counts and --fail-on-diff decision too,
-so a typo in an attribute name is a usage error and the active lists are
-logged at WARN.
-
-With --data the command additionally scans both tables in full and compares a
-canonical, order-independent digest of every row: columns are paired by name,
-values normalised by type family (integer, decimal, float, bool, text, binary,
-temporal) so equivalent values in different engines hash alike, and NULL is
-kept distinct from empty. It needs no ORDER BY or primary key and does not
-depend on engine collation. Only columns present on both sides take part;
---ignore-columns drops a column from the digest too. This reads rows, not just
-the catalogue, so it costs a full scan on each side.
-
-By default the command exits 0 whether or not differences are found. With
---fail-on-diff it exits 3 when the report contains at least one real "diff"
-(row-level spelling "word" differences alone never trigger it), so a CI job
-can gate on structural drift. The report is still written in full.
+Running "imex compare" without a subcommand prints this hint and does not
+connect to either database. Pick object or data to run a comparison.
 
 Usage:
   imex compare [flags]
+  imex compare [command]
 
 Aliases:
   compare, cmp
 
+Available Commands:
+  data        Compare two tables' full-table data digests (order-independent)
+  object      Compare two tables' structure (attributes, columns, keys, indexes)
+
+Flags:
+  -h, --help   help for compare
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+Use "imex compare [command] --help" for more information about a command.
+
+## compare object
+Compare the structure of two tables and print their differences — the
+structural half of `imex compare`, with no data digest.
+
+The left table is named by -E/-h/-P/-u/-p/-D plus -t/--table; the right by the
+matching --to-* flags (also IMEX_TO_*, with the same explicit-flag > env > default
+rule). The two tables may live on the same server, different databases, or
+different engines.
+
+Columns are paired by name; types are compared strictly (family, sub-type and
+width). Each difference is graded diff (a real structural change) or word (the
+same concept spelled differently across engines). --show-same adds matching
+fields to the view; --ignore-columns and --ignore-attrs hide known harmless
+fields and leave the counts and --fail-on-diff decision too. With --fail-on-diff
+a report containing a real diff exits 3 for CI gating.
+
+The report goes to stdout, or --output when named.
+
+Usage:
+  imex compare object [flags]
+
+Aliases:
+  object, obj
+
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
-      --data                            Also compare full-table data digests (canonical, order-independent)
   -D, --database string                 Database of the left table (also IMEX_DATABASE)
       --default-charset string          Connection charset for the left table (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --fail-on-diff                    Exit with code 3 when real structural diffs are found (word-level spelling differences do not count)
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for compare
+  -?, --help                            help for compare object
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --ignore-attrs strings            Skip attrs: charset,collation,comment,default,extra,key,name,nullable,type
       --ignore-columns strings          Skip columns (case-insensitive, comma-separated or repeatable)
@@ -813,7 +814,63 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## compare data
+Compare the full-table data of two tables via canonical, order-independent
+row digests — the data half of `imex compare --data`, as a standalone report.
+
+The left table is named by -E/-h/-P/-u/-p/-D plus -t/--table; the right by the
+matching --to-* flags (also IMEX_TO_*, with the same explicit-flag > env > default
+rule). The two tables may live on different engines.
+
+Both tables are scanned in full. Columns are paired by name and values are
+normalised by type family (integer, decimal, float, bool, text, binary,
+temporal) so equivalent values hash alike across engines; NULL stays distinct
+from empty. No ORDER BY or primary key is needed and collation cannot create a
+false diff. Only columns present on both sides take part; --ignore-columns drops
+a column from the digest. This reads rows, so it costs a full scan on each side.
+
+With --fail-on-diff unequal digests (or a row-count change) exit 3 for CI gating.
+The report goes to stdout, or --output when named.
+
+Usage:
+  imex compare data [flags]
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database of the left table (also IMEX_DATABASE)
+      --default-charset string          Connection charset for the left table (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-on-diff                    Exit with code 3 when the data digests differ (or row counts differ)
+  -?, --help                            help for compare data
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --ignore-columns strings          Skip columns (case-insensitive, comma-separated or repeatable)
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --show-same                       Also list fields that match (default: differences only)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -t, --table string                    Left table to compare
+      --to-database string              Database of the right table (required; also IMEX_TO_DATABASE)
+      --to-default-charset string       Connection charset for the right table (default "utf8mb4")
+      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right table (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right table (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
+      --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
+      --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 ## export
