@@ -125,12 +125,6 @@ const (
 const (
 	DefaultBatchSize      = 1000
 	DefaultPipelineBuffer = 10
-	// DefaultShardBufferMB is the default total look-ahead budget (in MiB)
-	// shared by all shard pipes in a parallel export. A larger budget lets a
-	// producer run further ahead of the single stream writer; the memory is
-	// actually held only while data is in flight. See export's
-	// shardStreamQueueBlocks.
-	DefaultShardBufferMB = 256
 	// DefaultShardRows is the target rows per shard of a parallel export.
 	// EXPLAIN estimates the filtered result size and the range count is
 	// ceil(estimate / this value), so this is the shard step, not a minimum.
@@ -200,19 +194,6 @@ func ValidCompression(s string) bool {
 // break Stat/Seek.
 func CompressFile(s string) bool {
 	return s == CompressionZstd || s == CompressionSnappy
-}
-
-// CompressionExt maps a --compress codec to the conventional suffix for a
-// compressed dump; the import side falls back to these when --compress is not
-// given explicitly. An unrecognised codec has no suffix.
-func CompressionExt(codec string) string {
-	switch codec {
-	case CompressionZstd:
-		return ".zst"
-	case CompressionSnappy:
-		return ".snz"
-	}
-	return ""
 }
 
 // CompressedExts are the suffixes the import auto path recognises, paired with
@@ -371,7 +352,6 @@ type ExportConfig struct {
 	// Parallel export options
 	Threads        int    // number of parallel export workers (1 = no parallelism); bounds concurrency, never decides the range count
 	ShardKey       string // column name for sharding (auto-detect primary key if empty; only exportParallel reads it — a single-threaded run warns that it is ignored)
-	ShardBufferMB  int    // total look-ahead budget in MiB across all shard pipes (only exportParallel reads it)
 	ShardRows      int64  // target rows per shard (the probe step); 0 = use DefaultShardRows
 	MaxShardRanges int    // hard cap on range count; 0 = use DefaultMaxShardRanges
 
@@ -482,7 +462,6 @@ func NewExportConfig() *ExportConfig {
 		Threads:        1,
 		BatchSize:      DefaultBatchSize,
 		PipelineBuffer: DefaultPipelineBuffer,
-		ShardBufferMB:  DefaultShardBufferMB,
 		ShardRows:      DefaultShardRows,
 		MaxShardRanges: DefaultMaxShardRanges,
 	}

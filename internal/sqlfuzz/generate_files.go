@@ -8,15 +8,6 @@ import (
 	"strings"
 )
 
-// GeneratedFile is one SQL file produced by GenerateFiles, paired with the
-// statement id and sequence it belongs to.
-type GeneratedFile struct {
-	ID   string
-	Seq  int
-	SQL  string
-	Path string
-}
-
 // GenerateFiles expands each selected statement IterationsPerID times with the
 // seeded RNG and writes one <id>.<seq>.sql file per shape. It returns the
 // manifest entries (with SHA-256 of the SQL text) so the caller persists them.

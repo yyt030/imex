@@ -42,7 +42,7 @@ var (
 		// --compress is one option for every format: a file-level frame for
 		// DEL/SQL, a page codec for Parquet, so the record always carries it.
 		"output", "format", "compress", "query", "no_overwrite",
-		"threads", "shard_key", "shard_buffer_mb", "shard_rows", "max_shard_ranges", "batch_size", "pipeline_buffer", "snapshot_consistency",
+		"threads", "shard_key", "shard_rows", "max_shard_ranges", "batch_size", "pipeline_buffer", "snapshot_consistency",
 		"default_charset",
 		"log_level", "progress_interval",
 	}

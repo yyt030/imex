@@ -134,7 +134,6 @@ func exportConfigFields(cfg *config.ExportConfig) []interface{} {
 		// Parallelism and hand-off
 		{"threads", "threads", cfg.Threads},
 		{"shard-key", "shard_key", cfg.ShardKey},
-		{"shard-buffer-mb", "shard_buffer_mb", cfg.ShardBufferMB},
 		{"shard-rows", "shard_rows", cfg.ShardRows},
 		{"max-shard-ranges", "max_shard_ranges", cfg.MaxShardRanges},
 		{"batch-size", "batch_size", cfg.BatchSize},

@@ -214,14 +214,6 @@ func argTypeTag(v interface{}) string {
 	}
 }
 
-// truncateSQL clips a preview string to MaxSQLErrorPreview at a whitespace
-// boundary while preserving single-quote parity, so a truncated preview
-// never leaves a dangling half-open literal that would confuse a reader
-// parsing the SQL.
-func truncateSQL(s string) string {
-	return truncateSQLTo(s, MaxSQLErrorPreview)
-}
-
 // truncateSQLTo applies the same clipping rule at a caller-chosen byte limit.
 // Both preview sizes go through here so they cut on the same boundary and append
 // the same marker.

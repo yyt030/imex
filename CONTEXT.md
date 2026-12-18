@@ -1580,3 +1580,12 @@ done
 - **验证**：gofmt/`git diff --check`/vet 净；`go test -race ./...` 16 包全绿（新增 3 个提取函数单测）；帮助快照 19 段 MATCH、21 段历史遗留 DIFF 零改动；真机 MariaDB10.6 自动推断产物与显式传表逐字节一致、显式优先/动态表名报错/离线不推断三边界通过。
 - **记账**：requirements 变更记录 280/281、README 版本横幅、本 CONTEXT 快照。
 - **收口真值**：待发版后回填——本版 `release:` 提交 hash＋tag `v0.80.0`，按纪律随下一轮带上。
+
+## 快照更新 — v0.81.0（2026-12-18）
+
+- **触发**：用户指令「清理无用或多余的代码」。静态勘查（自写 token 扫描 + 逐符号 grep 过滤注释行，staticcheck/golangci-lint 因 Go 1.26 过新 typecheck 失败不可用）收敛出死代码清单，AskUserQuestion 确认「全部清理（A+B）」。
+- **A 类纯内部死代码（6 处，零行为变化）**：删 `internal/sqlfuzz/fuzz.go` 整文件（`RunSQL`/`CompareOrdered` 为 v0.79.0 删裸 sqlfuzz 单体命令的 internal 层遗留；保留 `Result`/`RowDiff` 类型——仍被 `render.go`/`compare_reports.go` 使用）；`fuzz_test.go` 删 5 个 `TestCompareOrdered*`、保留 2 个测活代码的用例；删 `GeneratedFile` 类型、`CompressionExt`（被 `CompressedExts` 取代）、`truncateSQL`（被 `truncateSQLTo` 取代）。
+- **B 类死 CLI flag**：删 `--shard-buffer-mb` 整套（注册/字段/常量/校验/configlog/2 测试/README 活文档条目）。自 v0.72.0 起 reserved-unused，全库无业务逻辑读取。
+- **定级**：面①帮助面变（export help 去一行 flag）、面③退出码面变（该 flag 由 usage exit 2 变 unknown flag）；面②③④⑤不变 ⇒ Y 档 minor `0.80.0 → 0.81.0`。
+- **验证**：gofmt/`git diff --check`/vet 净、`go build` 成、`go test -race ./...` 16 包全绿；帮助快照 19 MATCH/21 历史遗留 DIFF 不变（oracle 本不含该 flag，删除零新增 DIFF、无需重基线）；正式二进制 export help 已无该 flag、shard-rows/shard-key 仍在；12 文件 +1/−268 行。
+- **状态**：代码轮 282 + 发版轮 283 随本版单笔 release 收口；收口真值待 push 后随下轮回填；上版 v0.80.0 真值 `c059ab2` 本轮回填 README。
