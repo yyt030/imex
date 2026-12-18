@@ -1610,3 +1610,12 @@ done
 - **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；oracle 重基线 28 段+新增 2 段（MATCH 20→40、段 42→44、历史 DIFF 21→3，export/import/exec 与冻结 version 不动）；真机 MariaDB10.6 三族新简称解析与旧简称退役、五引擎查询路径 parity。
 - **记账**：requirements 变更记录 286–294（代码轮）/295（发版轮）、README 版本横幅与命令表简称、oracle note 50、CONTEXT 本快照。
 - **状态**：代码轮 286–294 随本版单笔 release 收口；上版 v0.82.0 真值 `b7163fd` 本轮回填 README/CONTEXT。收口真值（本版 release hash 与 tag）待 push 后随下一轮带上。
+
+## 快照更新 — v0.83.1（2026-12-18）
+
+- **指令**：用户「发版」经确认卡选「Z 档发 v0.83.1」——本轮无功能／代码变化，唯一内容是把上一轮按纪律「随下一轮带上」的 v0.83.0 收口真值回填落盘并补齐记账。
+- **档位**：Z 档 patch——五面全不变（`cmd/` 零改动、帮助面零变、产物字节／退出码／`IMEX_*` 环境变量／服务端语句均不变），旧版 `v0.52.1`／`v0.57.1`／`v0.61.2` 同类纯文档收口先例；patch `0.83.0 → 0.83.1`。
+- **交付**：README 新增 v0.83.1 横幅（Z 档文案）、v0.83.0 横幅回填本轮兑现真值并降级为「上版」；requirements 追加变更记录 296 行；CONTEXT 新增本节。三份文档落在该笔 `release:` 提交；轻量 tag `v0.83.1` 打在该 HEAD。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 16 包全 ok（无代码改动，复跑确认）。
+- **本轮回填上版真值**：v0.83.0 `release:` 提交 `0d6f1cf`（全 `0d6f1cffa4fce1fc310f00841cb9272c61a5f77e`）＋轻量 tag `v0.83.0`，本地/远端四值逐项相等。
+- **收口真值**：待 push 后回填——本版 `release:` 提交 hash＋轻量 tag `v0.83.1`，本地/远端四值逐项相等，`git describe`=`v0.83.1`、`imex version`=`0.83.1`，按纪律随下一轮带上。
