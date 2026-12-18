@@ -32,15 +32,16 @@ side erroring and the other not is a difference.
 
 Performance is reported per statement. --latency-ratio flags statements where
 the right side took at least N times the left side as a perf note; it does not
-by itself change the same/diff verdict. --perf-report writes a structured JSON
-performance report (per-statement left/right milliseconds and their ratio) to a
-separate file. It is off by default and never affects the exit code.
+by itself change the same/diff verdict. --perf-report writes a CSV performance
+report (one row per aligned statement: id, seq, left_ms, right_ms, ratio,
+result_same, flagged_slower, note) to a separate file, ready to open in Excel.
+It is off by default and never affects the exit code.
 
   imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl \
     --show-same --fail-on-diff
 
   imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl \
-    --latency-ratio 1.5 --perf-report ./perf.json
+    --latency-ratio 1.5 --perf-report ./perf.csv
 
 With --fail-on-diff the command exits 3 when any difference is found (a CI
 gate); otherwise it exits 0 and only writes the analysis.`,
@@ -64,7 +65,7 @@ func registerSqlfuzzCmpFlags(cmd *cobra.Command, cfg *config.SqlfuzzCmpConfig) {
 	f.BoolVar(&cfg.ShowSame, "show-same", false, "List matching statements too, not just differences")
 	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false, "Exit 3 when any difference is found (CI gate)")
 	f.Float64Var(&cfg.LatencyRatio, "latency-ratio", 0, "Flag statements where right took >= N times left as a perf note (0 = off)")
-	f.StringVar(&cfg.PerfReport, "perf-report", "", "Write a JSON performance comparison report (per-statement timing) to this file (default: off)")
+	f.StringVar(&cfg.PerfReport, "perf-report", "", "Write a CSV performance comparison report (per-statement timing, Excel-friendly) to this file (default: off)")
 	registerOfflineLogFlags(f, "analysis")
 }
 

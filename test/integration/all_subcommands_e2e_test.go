@@ -300,7 +300,7 @@ func TestE2ESqlfuzzPipeline(t *testing.T) {
 		"--right-report", rightReport, "--show-same", "--fail-on-diff"}
 	stdout, stderr, code = runIMEXSplit(t, args)
 	mustExit0(t, args, stdout, stderr, code)
-	if !strings.Contains(stdout, "0 different") || !strings.Contains(stdout, "summary:") {
+	if !strings.Contains(stdout, "0 差异") || !strings.Contains(stdout, "汇总：") {
 		t.Errorf("cmp did not report zero differences:\n%s", stdout)
 	}
 

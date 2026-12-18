@@ -53,46 +53,66 @@ func RenderReport(out io.Writer, reports []CaseReport, seed int64) error {
 // controls whether matching statements are listed.
 func RenderCompare(out io.Writer, res CompareResult, showSame bool) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "sqlfuzz cmp: %d statements\n", len(res.Entries))
+	fmt.Fprintf(&b, "sqlfuzz cmp：共 %d 条语句\n", len(res.Entries))
 	b.WriteString(strings.Repeat("=", 72))
 	b.WriteByte('\n')
 
 	for _, v := range res.Entries {
-		label := "SAME"
+		label := "相同"
 		switch {
 		case v.MissingSide != "":
-			label = "MISSING(" + v.MissingSide + ")"
+			label = "缺失(" + localizeSide(v.MissingSide) + ")"
 		case !v.Same:
-			label = "DIFF"
+			label = "差异"
 		}
 		if v.Same && !showSame {
 			continue
 		}
-		fmt.Fprintf(&b, "[%s.%d] %s  left=%.3fms right=%.3fms\n", v.ID, v.Seq, label, v.LeftMS, v.RightMS)
+		fmt.Fprintf(&b, "[%s.%d] %s  左=%.3f毫秒 右=%.3f毫秒\n", v.ID, v.Seq, label, v.LeftMS, v.RightMS)
 		if !v.Same {
 			if v.MissingSide != "" {
-				fmt.Fprintf(&b, "  %s: statement present on one side only\n", v.MissingSide)
+				fmt.Fprintf(&b, "  %s：语句仅存在于一侧\n", localizeSide(v.MissingSide))
 			} else if v.RowDiff != nil {
 				if v.RowDiff.Row > 0 {
-					fmt.Fprintf(&b, "  first diff: row=%d col=%d (%s) left=%q right=%q\n",
+					fmt.Fprintf(&b, "  首个差异：行=%d 列=%d（%s）左=%q 右=%q\n",
 						v.RowDiff.Row, v.RowDiff.Col, v.RowDiff.Column, v.RowDiff.Left, v.RowDiff.Right)
 				} else {
-					fmt.Fprintf(&b, "  %s: left=%q right=%q\n",
+					fmt.Fprintf(&b, "  %s：左=%q 右=%q\n",
 						v.RowDiff.Column, v.RowDiff.Left, v.RowDiff.Right)
 				}
 			}
 		}
 		if v.PerfNote != "" {
-			fmt.Fprintf(&b, "  perf: %s (right/left=%.2fx)\n", v.PerfNote, v.LatencyRatio)
+			fmt.Fprintf(&b, "  性能：%s（右/左=%.2f 倍）\n", v.PerfNote, v.LatencyRatio)
 		}
 	}
 
 	b.WriteByte('\n')
 	b.WriteString(strings.Repeat("=", 72))
 	b.WriteByte('\n')
-	fmt.Fprintf(&b, "summary: %d same, %d different, %d total\n", res.Same, res.Diff, len(res.Entries))
+	fmt.Fprintf(&b, "汇总：%d 相同，%d 差异，共 %d 条\n", res.Same, res.Diff, len(res.Entries))
 	_, err := io.WriteString(out, b.String())
 	return err
+}
+
+// localizeSide maps the canonical left/right side names to Chinese for the
+// cmp report and CSV performance report. Unknown values pass through unchanged.
+func localizeSide(side string) string {
+	switch side {
+	case "left":
+		return "左"
+	case "right":
+		return "右"
+	default:
+		return side
+	}
+}
+
+func cnBool(v bool) string {
+	if v {
+		return "是"
+	}
+	return "否"
 }
 
 func oneLine(s string) string {

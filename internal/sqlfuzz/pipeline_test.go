@@ -2,10 +2,11 @@ package sqlfuzz
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/csv"
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -373,26 +374,60 @@ func TestBuildPerfReport(t *testing.T) {
 	}
 }
 
-// TestRenderPerfReportJSON checks the on-disk shape is valid indented JSON
-// with the documented keys, so external CI tooling can parse it.
-func TestRenderPerfReportJSON(t *testing.T) {
-	left := []ReportCase{{ID: "q", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 2}}}
+// TestRenderPerfReportCSV checks the on-disk shape is a CSV table with a
+// header row and one row per statement, so it opens directly in Excel. It also
+// verifies that a note containing a comma is quoted and round-trips intact.
+func TestRenderPerfReportCSV(t *testing.T) {
+	left := []ReportCase{
+		{ID: "q", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 2}},
+		{ID: "missing", Seq: 2, Status: "ok"},
+	}
 	right := []ReportCase{{ID: "q", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 6}}}
 	rep := BuildPerfReport(CompareReports(left, right, 2), 2)
+	// Force a note with a comma to exercise encoding/csv quoting.
+	rep.Statements[0].Note = "偏慢，需复查,slow"
+
 	var buf bytes.Buffer
 	if err := RenderPerfReport(&buf, rep); err != nil {
 		t.Fatal(err)
 	}
-	var got PerfReport
-	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
-		t.Fatalf("perf report is not valid JSON: %v\n%s", err, buf.String())
+	rows, err := csv.NewReader(strings.NewReader(buf.String())).ReadAll()
+	if err != nil {
+		t.Fatalf("perf report is not valid CSV: %v\n%s", err, buf.String())
 	}
-	if got.Total != 1 || len(got.Statements) != 1 || got.Statements[0].Ratio != 3 {
-		t.Fatalf("round-trip mismatch: %+v", got)
+	wantHeader := []string{"语句ID", "序号", "左侧毫秒", "右侧毫秒", "耗时比", "结果相同", "标记偏慢", "备注"}
+	if len(rows) == 0 || !equalStrings(rows[0], wantHeader) {
+		t.Fatalf("bad header: got %v, want %v", rows[0], wantHeader)
 	}
-	for _, key := range []string{"latency_threshold", "flagged_slower", "total", "statements", "left_ms", "right_ms", "ratio", "result_same"} {
-		if !strings.Contains(buf.String(), `"`+key+`"`) {
-			t.Errorf("perf report JSON missing key %q", key)
+	if len(rows) != len(rep.Statements)+1 {
+		t.Fatalf("want %d data rows, got %d", len(rep.Statements), len(rows)-1)
+	}
+	// First statement: 2 -> 6 ms, ratio 3 >= threshold 2 so flagged.
+	r1 := rows[1]
+	if r1[0] != "q" || r1[1] != "1" || r1[2] != "2.0000" || r1[3] != "6.0000" || r1[4] != "3.0000" {
+		t.Errorf("statement row wrong: %v", r1)
+	}
+	if r1[5] != "是" || r1[6] != "是" || r1[7] != "偏慢，需复查,slow" {
+		t.Errorf("flags/note wrong (comma must round-trip): %v", r1)
+	}
+	// Second statement has no left timing and is missing on the right.
+	r2 := rows[2]
+	if r2[0] != "missing" || r2[6] != "否" || r2[7] != "右侧缺失" {
+		t.Errorf("missing-side row wrong: %v", r2)
+	}
+	if _, err := strconv.ParseFloat(r2[4], 64); err != nil {
+		t.Errorf("ratio column must be numeric even when zero: %q", r2[4])
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
 		}
 	}
+	return true
 }

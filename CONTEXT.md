@@ -1636,3 +1636,29 @@ done
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 16 包全 ok。
 - **本轮回填上版真值**：v0.83.1 `release:` 提交 `a3c62b7`（全 `a3c62b741c397d2262642a90e2aee06e3ceb77c4`）＋轻量 tag `v0.83.1`，本地/远端四值逐项相等。
 - **收口真值**：待 push 后回填——本版 `release:` 提交 hash＋轻量 tag `v0.84.0`，本地/远端四值逐项相等，`git describe`=`v0.84.0`、`imex version`=`0.84.0`，按纪律随下一轮带上。
+
+## 快照更新 — v0.85.0 代码轮（2026-12-18，cmp 性能报告 JSON→CSV）
+
+- **触发**：用户「cmp 的性能报告格式不行，要默认成 csv 格式，容易导入到 Excel 中」。确认卡选「CSV 替换 JSON（不新增 flag、不保留 JSON 可选）」。
+- **实现**：`internal/sqlfuzz/compare_reports.go` 的 `RenderPerfReport` 从缩进 JSON 改为 `encoding/csv`——首行表头 `id,seq,left_ms,right_ms,ratio,result_same,flagged_slower,note`，每条语句一行（毫秒/ratio 固定 4 位小数、布尔 true/false、note 含逗号自动加引号）；移除结构体 json tag。`BuildPerfReport`、阈值语义、`--latency-ratio` 不变，CSV 仍是纯旁路（不进 same/diff、不改退出码、不给 flag 零产物）。
+- **帮助面**：`cmd/sqlfuzz_cmp.go` Long/示例（`perf.json`→`perf.csv`）、flag 描述（JSON→CSV、Excel-friendly）、`config` 注释同步；oracle 重取 `## sqlfuzz cmp` 段（2752→2824 字节）。
+- **验证**：`TestRenderPerfReportJSON`→`TestRenderPerfReportCSV`（表头、行序、4 位小数、note 逗号转义 round-trip、缺失侧行）；gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；真机 MariaDB10.6 全链路产出 3 行 CSV、Python csv 解析数值/布尔列全通过（等同 Excel 导入）、exit 0。
+- **状态**：代码轮 299 随本版单笔 `release:` 收口；oracle `## sqlfuzz cmp` 帮助段已于本轮重取并逐字节 MATCH。
+
+## 快照更新 — v0.85.0 代码轮（2026-12-18，cmp 报告中文化）
+
+- **触发**：用户「报告修改中文」，确认卡选「两处都改（cmp 终端输出 + CSV 性能报告）」+「CSV 纯中文表头」。
+- **实现**：`render.go` 的 `RenderCompare` 全量中文——标题「共 N 条语句」、判定「相同/差异/缺失(左/右)」、耗时「左/右=…毫秒」、差异定位「首个差异：行/列…左/右=…」、性能「性能：右侧较慢（右/左=X 倍）」、汇总「汇总：N 相同，N 差异，共 N 条」；新增 `localizeSide`/`cnBool`。`compare_reports.go`：`PerfNote`「右侧较慢」、note「左/右侧缺失」「左侧无耗时数据」、CSV 表头「语句ID,序号,左侧毫秒,右侧毫秒,耗时比,结果相同,标记偏慢,备注」+布尔「是/否」。
+- **不变**：`RenderReport`（run 输出）、帮助面、oracle 段不动；退出码契约（差异 exit 3）、CSV 纯旁路（不进 same/diff、不改退出码）均不变。
+- **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；真机 MariaDB10.6 全链路产出中文 cmp 输出（全相同 4 条 + 篡改后 2 差异 2 相同 exit 3）与纯中文表头 CSV。
+- **状态**：代码轮 300 随本版单笔 `release:` 收口；上版 v0.84.0 真值 `4044513` 本轮回填 README/CONTEXT。收口真值（本版 release hash 与 tag）待 push 后随下一轮带上。
+
+
+## 快照更新 — v0.85.0 发版轮（2026-12-18）
+
+- **指令**：用户「发版」——兑现 299（CSV 改造）+ 300（报告中文化）两笔代码轮挂账。Y 档 minor `0.84.0 → 0.85.0`（面②产物字节变：stdout 报告 + CSV 表头/布尔/文案；面①帮助面 299 时已重取、本轮未再变）。
+- **内容**：`sqlfuzz cmp --perf-report` 输出纯中文表头 CSV（`语句ID,序号,左侧毫秒,右侧毫秒,耗时比,结果相同,标记偏慢,备注`，布尔「是/否」，Excel 可直接导入）；cmp 终端分析输出全中文（共 N 条语句 / 相同·差异·缺失 / 左·右毫秒 / 首个差异 / 性能：右侧较慢 / 汇总）。`RenderReport`（run）、帮助面、oracle 段不动；退出码契约与 CSV 纯旁路不变。
+- **交付**：README 新增 v0.85.0 横幅、v0.84.0 降级「上版」并回填真值 `4044513`、说明与参数表改中文 CSV 表头；requirements 298 行回填 v0.84.0 真值并追加 301 发版轮行；CONTEXT 新增本节。三份文档落在该笔 `release:` 提交；轻量 tag `v0.85.0` 打在该 HEAD。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 16 包全 ok。
+- **本轮回填上版真值**：v0.84.0 `release:` 提交 `4044513`（全 `40445139e8d39f28f4403d5104c9d842106756bb`）＋轻量 tag `v0.84.0`，本地/远端四值逐项相等。
+- **收口真值**：待 push 后回填——本版 `release:` 提交 hash＋轻量 tag `v0.85.0`，本地/远端四值逐项相等，`git describe`=`v0.85.0`、`imex version`=`0.85.0`，按纪律随下一轮带上。

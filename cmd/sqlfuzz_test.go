@@ -247,7 +247,7 @@ func TestValidateSqlfuzzCmpConfig(t *testing.T) {
 	// A distinct perf-report path is accepted.
 	c = base()
 	c.Output = "/tmp/analysis.json"
-	c.PerfReport = "/tmp/perf.json"
+	c.PerfReport = "/tmp/perf.csv"
 	if err := validateSqlfuzzCmpConfig(c); err != nil {
 		t.Fatalf("valid distinct perf-report rejected: %v", err)
 	}

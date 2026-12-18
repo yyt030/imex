@@ -1,7 +1,7 @@
 package sqlfuzz
 
 import (
-	"encoding/json"
+	"encoding/csv"
 	"io"
 	"regexp"
 	"strconv"
@@ -183,7 +183,7 @@ func comparePair(l, r *ReportCase, latencyRatio float64) EntryVerdict {
 		ratio := r.ElapsedMS.Avg / l.ElapsedMS.Avg
 		v.LatencyRatio = ratio
 		if ratio >= latencyRatio {
-			v.PerfNote = "right slower"
+			v.PerfNote = "右侧较慢"
 		}
 	}
 	return v
@@ -228,10 +228,10 @@ func idSeqKey(id string, seq int) string { return id + "#" + strconv.Itoa(seq) }
 // correctness analysis: a slower right-hand side is reported, never failed.
 // All timing values are wall-clock milliseconds taken from the run reports.
 type PerfReport struct {
-	LatencyThreshold float64         `json:"latency_threshold"` // the --latency-ratio value in effect (0 = off)
-	FlaggedSlower    int             `json:"flagged_slower"`    // statements at or above the threshold
-	Total            int             `json:"total"`             // aligned statements
-	Statements       []PerfStatement `json:"statements"`
+	LatencyThreshold float64 // the --latency-ratio value in effect (0 = off)
+	FlaggedSlower    int     // statements at or above the threshold
+	Total            int     // aligned statements
+	Statements       []PerfStatement
 }
 
 // PerfStatement is one aligned pair's performance view. Ratio is right/left;
@@ -239,14 +239,14 @@ type PerfReport struct {
 // ResultSame carries the correctness verdict for context only — performance is
 // never part of the same/diff decision.
 type PerfStatement struct {
-	ID            string  `json:"id"`
-	Seq           int     `json:"seq"`
-	LeftMS        float64 `json:"left_ms"`
-	RightMS       float64 `json:"right_ms"`
-	Ratio         float64 `json:"ratio"`
-	ResultSame    bool    `json:"result_same"`
-	FlaggedSlower bool    `json:"flagged_slower"`
-	Note          string  `json:"note,omitempty"` // missing side, etc.
+	ID            string
+	Seq           int
+	LeftMS        float64
+	RightMS       float64
+	Ratio         float64
+	ResultSame    bool
+	FlaggedSlower bool
+	Note          string // missing side, etc.
 }
 
 // BuildPerfReport derives a self-contained performance report from an aligned
@@ -271,19 +271,39 @@ func BuildPerfReport(res CompareResult, threshold float64) PerfReport {
 			rep.FlaggedSlower++
 		}
 		if e.MissingSide != "" {
-			st.Note = "missing on " + e.MissingSide
+			st.Note = localizeSide(e.MissingSide) + "侧缺失"
 		} else if st.Ratio == 0 {
-			st.Note = "no left timing"
+			st.Note = "左侧无耗时数据"
 		}
 		rep.Statements = append(rep.Statements, st)
 	}
 	return rep
 }
 
-// RenderPerfReport writes the performance report as indented JSON. It is a
-// pure serialisation of BuildPerfReport and never affects the exit verdict.
+// RenderPerfReport writes the performance report as a CSV table. It is a pure
+// serialisation of BuildPerfReport and never affects the exit verdict. The
+// first row is a header so the file opens directly in Excel / other
+// spreadsheets; note fields containing commas are quoted by encoding/csv.
 func RenderPerfReport(out io.Writer, rep PerfReport) error {
-	enc := json.NewEncoder(out)
-	enc.SetIndent("", "  ")
-	return enc.Encode(rep)
+	w := csv.NewWriter(out)
+	if err := w.Write([]string{"语句ID", "序号", "左侧毫秒", "右侧毫秒", "耗时比", "结果相同", "标记偏慢", "备注"}); err != nil {
+		return err
+	}
+	for _, st := range rep.Statements {
+		row := []string{
+			st.ID,
+			strconv.Itoa(st.Seq),
+			strconv.FormatFloat(st.LeftMS, 'f', 4, 64),
+			strconv.FormatFloat(st.RightMS, 'f', 4, 64),
+			strconv.FormatFloat(st.Ratio, 'f', 4, 64),
+			cnBool(st.ResultSame),
+			cnBool(st.FlaggedSlower),
+			st.Note,
+		}
+		if err := w.Write(row); err != nil {
+			return err
+		}
+	}
+	w.Flush()
+	return w.Error()
 }
