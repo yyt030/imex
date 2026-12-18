@@ -24,12 +24,15 @@ type ManifestEntry struct {
 }
 
 // ElapsedStats is the timing summary run records for one statement over its
-// timed repeats, in milliseconds. Avg/Min/Max/P95 are all wall-clock ms.
+// timed repeats, in milliseconds. Avg/Min/Median/Max/P95 are all wall-clock ms.
+// Median is the 50th percentile: for an even sample count it is the mean of the
+// two middle values.
 type ElapsedStats struct {
-	Avg float64 `json:"avg"`
-	Min float64 `json:"min"`
-	Max float64 `json:"max"`
-	P95 float64 `json:"p95"`
+	Avg    float64 `json:"avg"`
+	Min    float64 `json:"min"`
+	Median float64 `json:"median"`
+	Max    float64 `json:"max"`
+	P95    float64 `json:"p95"`
 }
 
 // ReportCase is one line of a *.report.jsonl produced by `sqlfuzz run`.
@@ -163,11 +166,16 @@ func statsFromDurations(ms []float64) ElapsedStats {
 	if p95idx >= len(sorted) {
 		p95idx = len(sorted) - 1
 	}
+	median := sorted[len(sorted)/2]
+	if len(sorted)%2 == 0 {
+		median = (sorted[len(sorted)/2-1] + sorted[len(sorted)/2]) / 2
+	}
 	return ElapsedStats{
-		Avg: sum / float64(len(sorted)),
-		Min: sorted[0],
-		Max: sorted[len(sorted)-1],
-		P95: sorted[p95idx],
+		Avg:    sum / float64(len(sorted)),
+		Min:    sorted[0],
+		Median: median,
+		Max:    sorted[len(sorted)-1],
+		P95:    sorted[p95idx],
 	}
 }
 

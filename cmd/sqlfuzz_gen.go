@@ -35,6 +35,11 @@ offline --sample-file written by a previous run with --dump-sample can replace
 the connection entirely, making generation byte-for-byte reproducible for a
 fixed --seed without dialling any database.
 
+--stratify-by turns on stratified sampling for a live database: each named
+column's distinct values are sampled in turn, so small accounts are not drowned
+out by large ones. It is rejected together with --sample-file, because an
+offline snapshot already carries the final pools.
+
 MyBatis dynamics are random switches, not OGNL: <if> is a coin flip, <choose>
 picks a branch, <foreach> emits a few items and <include> expands a <sql> part.
 Only <select> bodies are used. With a fixed --seed the whole output directory is
@@ -43,6 +48,9 @@ reproducible and can be diffed or committed.
   imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
     --iterations-per-id 10 --seed 42
+  imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
+    --stratify-by account_id --stratify-groups 8 --sample-rows 20
 
 Tables to sample are read from the mapper's FROM/JOIN clauses; add
 --sample-table to override. Then run the set against each database with
@@ -73,7 +81,12 @@ func registerSqlfuzzGenFlags(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) {
 	f.StringVar(&cfg.DumpSample, "dump-sample", "", "Persist the sampler used to this JSON file (for offline replay)")
 	f.StringSliceVar(&cfg.SampleTables, "sample-table", nil,
 		"Table to sample values/columns from (repeatable or comma-separated; inferred from the mapper's FROM/JOIN when omitted)")
-	f.IntVar(&cfg.SampleRows, "sample-rows", config.DefaultSqlfuzzSampleRows, "Rows to sample per table (LIMIT)")
+	f.IntVar(&cfg.SampleRows, "sample-rows", config.DefaultSqlfuzzSampleRows,
+		"Rows to sample per table, or per stratum with --stratify-by (LIMIT)")
+	f.StringSliceVar(&cfg.StratifyBy, "stratify-by", nil,
+		"Column whose distinct values define sample strata (repeatable or comma-separated; live sampling only)")
+	f.IntVar(&cfg.StratifyGroups, "stratify-groups", config.DefaultSqlfuzzStratifyGroups,
+		"Max distinct values sampled per --stratify-by column")
 	f.Int64Var(&cfg.Seed, "seed", 0, "Random seed (0 = current time; a fixed seed reproduces a run byte-for-byte)")
 	f.IntVar(&cfg.IterationsPerID, "iterations-per-id", config.DefaultSqlfuzzIterationsPerID, "Random SELECT shapes per <select id>")
 	f.StringVar(&cfg.SelectID, "select-id", "", "Restrict generation to the <select id=...> with this id")
@@ -151,11 +164,16 @@ func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
 		}
 		common.Logger.Info("sqlfuzz gen sampling", "source", "sample-file", "file", cfg.SampleFile)
 	} else {
-		sampler, err = sampleFromDB(cmd.Context(), leftEngine, &cfg.Left, cfg.SampleTables, cfg.SampleRows)
+		sampler, err = sampleFromDB(cmd.Context(), leftEngine, &cfg.Left, sqlfuzz.SampleOptions{
+			Tables:         cfg.SampleTables,
+			Rows:           cfg.SampleRows,
+			StratifyBy:     cfg.StratifyBy,
+			StratifyGroups: cfg.StratifyGroups,
+		})
 		if err != nil {
 			return err
 		}
-		common.Logger.Info("sqlfuzz gen sampling", "source", "database", "tables", cfg.SampleTables)
+		common.Logger.Info("sqlfuzz gen sampling", "source", "database", "tables", cfg.SampleTables, "stratify_by", cfg.StratifyBy)
 	}
 
 	if cfg.DumpSample != "" {
@@ -200,6 +218,12 @@ func validateSqlfuzzGenConfig(cfg *config.SqlfuzzGenConfig) error {
 	}
 	if cfg.SampleRows < 1 {
 		return common.Usagef("--sample-rows must be >= 1")
+	}
+	if cfg.SampleFile != "" && len(cfg.StratifyBy) > 0 {
+		return common.Usagef("--stratify-by cannot be combined with --sample-file")
+	}
+	if err := validateSqlfuzzStratify(cfg.StratifyBy, cfg.StratifyGroups); err != nil {
+		return err
 	}
 	if cfg.SampleFile == "" {
 		if cfg.Left.Host == "" || cfg.Left.User == "" || cfg.Left.Password == "" {

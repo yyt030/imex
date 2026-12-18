@@ -34,16 +34,25 @@ is given, the tables are inferred from the mapper's FROM/JOIN/UPDATE/INTO
 clauses (the same inference gen uses); explicit --sample-table always wins.
 At least one of --sample-table or --xml is required.
 
-For each table the command runs SELECT * FROM <table> LIMIT n and folds the
-values to text, recording three things in the snapshot: per-column value pools
+By default each table is read with SELECT * FROM <table> LIMIT n and values are
+folded to text, recording three things in the snapshot: per-column value pools
 (for #{} binds), real column names (for ${} substitutions), and each column's
 refined type family (so gen can quote literals correctly). The same lower-cased
 column name across tables shares one pool.
+
+--stratify-by turns on stratified sampling: for each named column the distinct
+non-NULL values are discovered (capped by --stratify-groups), then each stratum
+contributes up to --sample-rows rows. That keeps a small account in the pools
+even when a large account dominates the table. Multiple columns are sampled
+independently; NULL is not treated as a stratum.
 
   imex sqlfuzz sample --sample-table users --sample-table orders \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw -o ./sample.json
   imex sqlfuzz sample --xml UserMapper.xml \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw -o ./sample.json --sample-rows 100
+  imex sqlfuzz sample --sample-table orders --stratify-by account_id \
+    --stratify-groups 8 --sample-rows 20 \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw -o ./sample.json
 
 With no --output the snapshot is written to stdout, so it composes with a shell
 redirect. --messages takes only the log and errors; the snapshot never goes
@@ -74,7 +83,12 @@ func registerSqlfuzzSampleFlags(cmd *cobra.Command, cfg *config.SqlfuzzSampleCon
 	f.StringVar(&cfg.XML, "xml", "", "Optional MyBatis mapper XML to infer sample tables from")
 	f.StringSliceVar(&cfg.SampleTables, "sample-table", nil,
 		"Table to sample values/columns from (repeatable or comma-separated)")
-	f.IntVar(&cfg.SampleRows, "sample-rows", config.DefaultSqlfuzzSampleRows, "Rows to sample per table (LIMIT)")
+	f.IntVar(&cfg.SampleRows, "sample-rows", config.DefaultSqlfuzzSampleRows,
+		"Rows to sample per table, or per stratum with --stratify-by (LIMIT)")
+	f.StringSliceVar(&cfg.StratifyBy, "stratify-by", nil,
+		"Column whose distinct values define sample strata (repeatable or comma-separated)")
+	f.IntVar(&cfg.StratifyGroups, "stratify-groups", config.DefaultSqlfuzzStratifyGroups,
+		"Max distinct values sampled per --stratify-by column")
 }
 
 func runSqlfuzzSample(cmd *cobra.Command, cfg *config.SqlfuzzSampleConfig) error {
@@ -128,11 +142,16 @@ func runSqlfuzzSample(cmd *cobra.Command, cfg *config.SqlfuzzSampleConfig) error
 		common.Logger.Info("sqlfuzz sample inferred sample tables from mapper", "tables", inferred)
 	}
 
-	sampler, err := sampleFromDB(cmd.Context(), engine, &cfg.Left, tables, cfg.SampleRows)
+	sampler, err := sampleFromDB(cmd.Context(), engine, &cfg.Left, sqlfuzz.SampleOptions{
+		Tables:         tables,
+		Rows:           cfg.SampleRows,
+		StratifyBy:     cfg.StratifyBy,
+		StratifyGroups: cfg.StratifyGroups,
+	})
 	if err != nil {
 		return err
 	}
-	common.Logger.Info("sqlfuzz sample completed", "source", "database", "tables", tables)
+	common.Logger.Info("sqlfuzz sample completed", "source", "database", "tables", tables, "stratify_by", cfg.StratifyBy)
 
 	data, err := sqlfuzz.SamplerJSON(sampler)
 	if err != nil {
@@ -151,7 +170,7 @@ func runSqlfuzzSample(cmd *cobra.Command, cfg *config.SqlfuzzSampleConfig) error
 // sampleFromDB is the shared sampling core for `sqlfuzz sample` and the live-DB
 // branch of `sqlfuzz gen`: connect, ping with retry, and sample the named
 // tables. Keeping it in one place makes the two commands answer identically.
-func sampleFromDB(ctx context.Context, engine backend.Engine, cfg *config.Config, tables []string, rows int) (*sqlfuzz.Sampler, error) {
+func sampleFromDB(ctx context.Context, engine backend.Engine, cfg *config.Config, opts sqlfuzz.SampleOptions) (*sqlfuzz.Sampler, error) {
 	db, err := openDatabase(engine, cfg)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to connect to sampling database")
@@ -164,16 +183,31 @@ func sampleFromDB(ctx context.Context, engine backend.Engine, cfg *config.Config
 	}
 	sampleCtx, cancelSample := context.WithTimeout(ctx, cfg.SocketReadTimeout)
 	defer cancelSample()
-	sampler, err := sqlfuzz.Sample(sampleCtx, db, string(engine), tables, rows)
+	sampler, err := sqlfuzz.SampleWithOptions(sampleCtx, db, string(engine), opts)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to sample database")
 	}
 	return sampler, nil
 }
 
+func validateSqlfuzzStratify(columns []string, groups int) error {
+	for _, column := range columns {
+		if strings.TrimSpace(column) == "" {
+			return common.Usagef("--stratify-by contains an empty column name")
+		}
+	}
+	if groups < 1 {
+		return common.Usagef("--stratify-groups must be >= 1")
+	}
+	return nil
+}
+
 func validateSqlfuzzSampleConfig(cfg *config.SqlfuzzSampleConfig) error {
 	if cfg.SampleRows < 1 {
 		return common.Usagef("--sample-rows must be >= 1")
+	}
+	if err := validateSqlfuzzStratify(cfg.StratifyBy, cfg.StratifyGroups); err != nil {
+		return err
 	}
 	if len(cfg.SampleTables) == 0 && strings.TrimSpace(cfg.XML) == "" {
 		return common.Usagef("at least one of --sample-table or --xml is required")

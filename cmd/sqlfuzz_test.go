@@ -140,6 +140,11 @@ func TestValidateSqlfuzzGenConfig(t *testing.T) {
 			c.Left.Password = ""
 		}, ""},
 		{"iterations zero", func(c *config.SqlfuzzGenConfig) { c.IterationsPerID = 0 }, "--iterations-per-id"},
+		{"stratify groups zero", func(c *config.SqlfuzzGenConfig) { c.StratifyGroups = 0 }, "--stratify-groups"},
+		{"stratify offline conflict", func(c *config.SqlfuzzGenConfig) {
+			c.SampleFile = "/tmp/s.json"
+			c.StratifyBy = []string{"account_id"}
+		}, "--stratify-by"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -188,6 +193,8 @@ func TestValidateSqlfuzzSampleConfig(t *testing.T) {
 			c.Out = ""
 		}, ""},
 		{"sample rows zero", func(c *config.SqlfuzzSampleConfig) { c.SampleRows = 0 }, "--sample-rows"},
+		{"stratify groups zero", func(c *config.SqlfuzzSampleConfig) { c.StratifyGroups = 0 }, "--stratify-groups"},
+		{"empty stratify column", func(c *config.SqlfuzzSampleConfig) { c.StratifyBy = []string{" "} }, "--stratify-by"},
 		{"no password", func(c *config.SqlfuzzSampleConfig) { c.Left.Password = "" }, "--password"},
 		{"no database", func(c *config.SqlfuzzSampleConfig) { c.Left.Database = "" }, "--database"},
 	}
@@ -206,6 +213,21 @@ func TestValidateSqlfuzzSampleConfig(t *testing.T) {
 				t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
 			}
 		})
+	}
+}
+
+func TestSqlfuzzStratifyFlagsRegistered(t *testing.T) {
+	sample := newSqlfuzzSampleCmd()
+	for _, name := range []string{"stratify-by", "stratify-groups"} {
+		if sample.Flags().Lookup(name) == nil {
+			t.Errorf("sqlfuzz sample is missing --%s", name)
+		}
+	}
+	gen := newSqlfuzzGenCmd()
+	for _, name := range []string{"stratify-by", "stratify-groups"} {
+		if gen.Flags().Lookup(name) == nil {
+			t.Errorf("sqlfuzz gen is missing --%s", name)
+		}
 	}
 }
 

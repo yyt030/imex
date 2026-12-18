@@ -12,9 +12,11 @@ type SqlfuzzGenConfig struct {
 	OutDir     string // directory to write <id>.<seq>.sql + manifest.jsonl (required)
 	SampleFile string // offline sampler snapshot (JSON); skips the DB connection when set
 
-	SampleTables []string // tables to sample on the left side
-	SampleRows   int      // LIMIT per sample table
-	DumpSample   string   // optional path to persist the sampler used (for offline replay)
+	SampleTables   []string // tables to sample on the left side
+	SampleRows     int      // LIMIT per sample table, or per stratum
+	StratifyBy     []string // columns whose distinct values define sample strata
+	StratifyGroups int      // max distinct values sampled per stratify column
+	DumpSample     string   // optional path to persist the sampler used (for offline replay)
 
 	Seed            int64  // 0 = current time; fixed seed reproduces a run byte-for-byte
 	IterationsPerID int    // number of random shapes per <select id>
@@ -27,6 +29,7 @@ func NewSqlfuzzGenConfig() *SqlfuzzGenConfig {
 	return &SqlfuzzGenConfig{
 		Left:            defaultConfig(),
 		SampleRows:      DefaultSqlfuzzSampleRows,
+		StratifyGroups:  DefaultSqlfuzzStratifyGroups,
 		IterationsPerID: DefaultSqlfuzzIterationsPerID,
 	}
 }
@@ -40,18 +43,21 @@ type SqlfuzzSampleConfig struct {
 	// command's whole job is to dial the database and produce a snapshot.
 	Left Config
 
-	Out          string   // path of the sampler JSON snapshot to write (required)
-	XML          string   // optional mapper to infer sample tables from
-	SampleTables []string // tables to sample on the left side
-	SampleRows   int      // LIMIT per sample table
-	NoOverwrite  bool     // refuse to overwrite an existing snapshot file
+	Out            string   // path of the sampler JSON snapshot to write (required)
+	XML            string   // optional mapper to infer sample tables from
+	SampleTables   []string // tables to sample on the left side
+	SampleRows     int      // LIMIT per sample table, or per stratum
+	StratifyBy     []string // columns whose distinct values define sample strata
+	StratifyGroups int      // max distinct values sampled per stratify column
+	NoOverwrite    bool     // refuse to overwrite an existing snapshot file
 }
 
 // NewSqlfuzzSampleConfig seeds the sample command's defaults.
 func NewSqlfuzzSampleConfig() *SqlfuzzSampleConfig {
 	return &SqlfuzzSampleConfig{
-		Left:       defaultConfig(),
-		SampleRows: DefaultSqlfuzzSampleRows,
+		Left:           defaultConfig(),
+		SampleRows:     DefaultSqlfuzzSampleRows,
+		StratifyGroups: DefaultSqlfuzzStratifyGroups,
 	}
 }
 

@@ -140,8 +140,13 @@ const (
 // sqlfuzz defaults (gen/run/cmp pipeline). Kept as named constants so the CLI
 // help, the config constructors and the tests cannot drift apart.
 const (
-	// DefaultSqlfuzzSampleRows is the LIMIT applied per --sample-table.
+	// DefaultSqlfuzzSampleRows is the LIMIT applied per --sample-table, or per
+	// stratum when --stratify-by is used.
 	DefaultSqlfuzzSampleRows = 50
+	// DefaultSqlfuzzStratifyGroups caps the distinct values discovered for each
+	// --stratify-by column, so a high-cardinality key cannot explode the query
+	// count by accident.
+	DefaultSqlfuzzStratifyGroups = 16
 	// DefaultSqlfuzzIterationsPerID is how many random shapes gen emits per
 	// <select id> by default.
 	DefaultSqlfuzzIterationsPerID = 10

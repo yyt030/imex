@@ -740,6 +740,8 @@
 # bodies untouched by this batch (export, import, exec) plus the frozen `## version`
 # body stay as-is (21 historical DIFF -> 3). Y-档 minor v0.82.0 -> v0.83.0.
 # See requirements.md 286-295 and CONTEXT.md.
+# Re-baselined note 55 (2026-12-18): sqlfuzz sample and the live-DB branch of gen gained --stratify-by and --stratify-groups. Head sampling stays the default; stratified mode discovers distinct values of each named column and samples every stratum so a small account is not drowned out by a large one. The `## sqlfuzz sample` and `## sqlfuzz gen` bodies were regenerated verbatim from the binary. Y-档 minor, pending release. See requirements.md 303 and CONTEXT.md.
+
 ## compare
 Compare two tables with a dedicated subcommand for each kind of check.
 
@@ -2337,6 +2339,7 @@ Global Flags:
 Use "imex sqlfuzz [command] --help" for more information about a command.
 
 ## sqlfuzz sample
+
 Sample values and columns from one database and write them as a JSON
 snapshot — the same file `sqlfuzz gen --sample-file` reads. This command
 only samples: it parses no mapper and generates no SQL. Run it once, then feed
@@ -2347,16 +2350,25 @@ is given, the tables are inferred from the mapper's FROM/JOIN/UPDATE/INTO
 clauses (the same inference gen uses); explicit --sample-table always wins.
 At least one of --sample-table or --xml is required.
 
-For each table the command runs SELECT * FROM <table> LIMIT n and folds the
-values to text, recording three things in the snapshot: per-column value pools
+By default each table is read with SELECT * FROM <table> LIMIT n and values are
+folded to text, recording three things in the snapshot: per-column value pools
 (for #{} binds), real column names (for ${} substitutions), and each column's
 refined type family (so gen can quote literals correctly). The same lower-cased
 column name across tables shares one pool.
+
+--stratify-by turns on stratified sampling: for each named column the distinct
+non-NULL values are discovered (capped by --stratify-groups), then each stratum
+contributes up to --sample-rows rows. That keeps a small account in the pools
+even when a large account dominates the table. Multiple columns are sampled
+independently; NULL is not treated as a stratum.
 
   imex sqlfuzz sample --sample-table users --sample-table orders \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw -o ./sample.json
   imex sqlfuzz sample --xml UserMapper.xml \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw -o ./sample.json --sample-rows 100
+  imex sqlfuzz sample --sample-table orders --stratify-by account_id \
+    --stratify-groups 8 --sample-rows 20 \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw -o ./sample.json
 
 With no --output the snapshot is written to stdout, so it composes with a shell
 redirect. --messages takes only the log and errors; the snapshot never goes
@@ -2382,10 +2394,12 @@ Flags:
   -o, --output string                   Write the snapshot JSON here (stdout otherwise)
   -p, --password string                 Database password (also IMEX_PASSWORD)
   -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
-      --sample-rows int                 Rows to sample per table (LIMIT) (default 50)
+      --sample-rows int                 Rows to sample per table, or per stratum with --stratify-by (LIMIT) (default 50)
       --sample-table strings            Table to sample values/columns from (repeatable or comma-separated)
       --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
       --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+      --stratify-by strings             Column whose distinct values define sample strata (repeatable or comma-separated)
+      --stratify-groups int             Max distinct values sampled per --stratify-by column (default 16)
   -u, --user string                     Database username (also IMEX_USER) (default "root")
       --xml string                      Optional MyBatis mapper XML to infer sample tables from
 
@@ -2395,6 +2409,7 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## sqlfuzz gen
+
 Parse a single MyBatis mapper XML and write one executable SQL file per
 randomly expanded SELECT shape, together with a manifest.jsonl that carries the
 stable identity of each file (id, sequence, seed, SQL SHA-256). No database is
@@ -2407,6 +2422,11 @@ offline --sample-file written by a previous run with --dump-sample can replace
 the connection entirely, making generation byte-for-byte reproducible for a
 fixed --seed without dialling any database.
 
+--stratify-by turns on stratified sampling for a live database: each named
+column's distinct values are sampled in turn, so small accounts are not drowned
+out by large ones. It is rejected together with --sample-file, because an
+offline snapshot already carries the final pools.
+
 MyBatis dynamics are random switches, not OGNL: <if> is a coin flip, <choose>
 picks a branch, <foreach> emits a few items and <include> expands a <sql> part.
 Only <select> bodies are used. With a fixed --seed the whole output directory is
@@ -2415,6 +2435,9 @@ reproducible and can be diffed or committed.
   imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
     --iterations-per-id 10 --seed 42
+  imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
+    --stratify-by account_id --stratify-groups 8 --sample-rows 20
 
 Tables to sample are read from the mapper's FROM/JOIN clauses; add
 --sample-table to override. Then run the set against each database with
@@ -2440,12 +2463,14 @@ Flags:
   -p, --password string                 Database password (also IMEX_PASSWORD)
   -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
       --sample-file string              Offline sampler snapshot (JSON); skips the DB connection when set
-      --sample-rows int                 Rows to sample per table (LIMIT) (default 50)
+      --sample-rows int                 Rows to sample per table, or per stratum with --stratify-by (LIMIT) (default 50)
       --sample-table strings            Table to sample values/columns from (repeatable or comma-separated; inferred from the mapper's FROM/JOIN when omitted)
       --seed int                        Random seed (0 = current time; a fixed seed reproduces a run byte-for-byte)
       --select-id string                Restrict generation to the <select id=...> with this id
       --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
       --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+      --stratify-by strings             Column whose distinct values define sample strata (repeatable or comma-separated; live sampling only)
+      --stratify-groups int             Max distinct values sampled per --stratify-by column (default 16)
   -u, --user string                     Database username (also IMEX_USER) (default "root")
       --xml string                      Path to the MyBatis mapper XML (required)
 

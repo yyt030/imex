@@ -122,8 +122,16 @@ func TestStatsFromDurations(t *testing.T) {
 	if s.Min != 1 || s.Max != 5 || s.Avg != 2.75 {
 		t.Fatalf("unexpected stats: %+v", s)
 	}
+	// Even count: median is the mean of the two middle values (2 and 3).
+	if s.Median != 2.5 {
+		t.Errorf("even-count median = %v, want 2.5", s.Median)
+	}
 	if s.P95 < 1 || s.P95 > 5 {
 		t.Fatalf("p95 out of range: %v", s.P95)
+	}
+	// Odd count: median is the middle value itself.
+	if odd := statsFromDurations([]float64{9, 1, 4}); odd.Median != 4 {
+		t.Errorf("odd-count median = %v, want 4", odd.Median)
 	}
 }
 
@@ -333,12 +341,12 @@ func TestCompareReportsCrossDBSameError(t *testing.T) {
 // correctness verdict, and that it is off by default (threshold 0).
 func TestBuildPerfReport(t *testing.T) {
 	left := []ReportCase{
-		{ID: "fast", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 10}},
-		{ID: "slow", Seq: 2, Status: "ok", ElapsedMS: ElapsedStats{Avg: 5}},
+		{ID: "fast", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 10, Min: 8, Median: 9, Max: 12}},
+		{ID: "slow", Seq: 2, Status: "ok", ElapsedMS: ElapsedStats{Avg: 5, Min: 4, Median: 5, Max: 6}},
 	}
 	right := []ReportCase{
-		{ID: "fast", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 12}},
-		{ID: "slow", Seq: 2, Status: "ok", ElapsedMS: ElapsedStats{Avg: 20}},
+		{ID: "fast", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 12, Min: 10, Median: 11, Max: 15}},
+		{ID: "slow", Seq: 2, Status: "ok", ElapsedMS: ElapsedStats{Avg: 20, Min: 18, Median: 19, Max: 24}},
 	}
 	res := CompareReports(left, right, 1.5)
 	rep := BuildPerfReport(res, 1.5)
@@ -354,6 +362,13 @@ func TestBuildPerfReport(t *testing.T) {
 	}
 	if rep.Statements[1].Ratio != 4 || !rep.Statements[1].FlaggedSlower {
 		t.Errorf("slow statement wrong: %+v", rep.Statements[1])
+	}
+	// All four left/right statistics must be carried through, while the ratio
+	// stays anchored on the average (20/5=4), not on min/median/max.
+	fast := rep.Statements[0]
+	if fast.LeftMS != 10 || fast.LeftMinMS != 8 || fast.LeftMedianMS != 9 || fast.LeftMaxMS != 12 ||
+		fast.RightMS != 12 || fast.RightMinMS != 10 || fast.RightMedianMS != 11 || fast.RightMaxMS != 15 {
+		t.Errorf("fast statistics not carried through: %+v", fast)
 	}
 	if rep.FlaggedSlower != 1 {
 		t.Errorf("want 1 flagged, got %d", rep.FlaggedSlower)
@@ -379,10 +394,10 @@ func TestBuildPerfReport(t *testing.T) {
 // verifies that a note containing a comma is quoted and round-trips intact.
 func TestRenderPerfReportCSV(t *testing.T) {
 	left := []ReportCase{
-		{ID: "q", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 2}},
+		{ID: "q", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 2, Min: 1, Median: 2, Max: 3}},
 		{ID: "missing", Seq: 2, Status: "ok"},
 	}
-	right := []ReportCase{{ID: "q", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 6}}}
+	right := []ReportCase{{ID: "q", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 6, Min: 5, Median: 6, Max: 7}}}
 	rep := BuildPerfReport(CompareReports(left, right, 2), 2)
 	// Force a note with a comma to exercise encoding/csv quoting.
 	rep.Statements[0].Note = "偏慢，需复查,slow"
@@ -395,28 +410,41 @@ func TestRenderPerfReportCSV(t *testing.T) {
 	if err != nil {
 		t.Fatalf("perf report is not valid CSV: %v\n%s", err, buf.String())
 	}
-	wantHeader := []string{"语句ID", "序号", "左侧毫秒", "右侧毫秒", "耗时比", "结果相同", "标记偏慢", "备注"}
+	wantHeader := []string{
+		"语句ID", "序号",
+		"左侧平均毫秒", "左侧最小毫秒", "左侧中值毫秒", "左侧最大毫秒",
+		"右侧平均毫秒", "右侧最小毫秒", "右侧中值毫秒", "右侧最大毫秒",
+		"耗时比", "结果相同", "标记偏慢", "备注",
+	}
 	if len(rows) == 0 || !equalStrings(rows[0], wantHeader) {
 		t.Fatalf("bad header: got %v, want %v", rows[0], wantHeader)
 	}
 	if len(rows) != len(rep.Statements)+1 {
 		t.Fatalf("want %d data rows, got %d", len(rep.Statements), len(rows)-1)
 	}
-	// First statement: 2 -> 6 ms, ratio 3 >= threshold 2 so flagged.
+	// Columns: 0 id, 1 seq, 2..5 left avg/min/median/max, 6..9 right avg/min/median/max,
+	// 10 ratio, 11 result_same, 12 flagged, 13 note. First statement: 2->6 avg, ratio 3.
 	r1 := rows[1]
-	if r1[0] != "q" || r1[1] != "1" || r1[2] != "2.0000" || r1[3] != "6.0000" || r1[4] != "3.0000" {
-		t.Errorf("statement row wrong: %v", r1)
+	if r1[0] != "q" || r1[1] != "1" {
+		t.Errorf("statement id/seq wrong: %v", r1)
 	}
-	if r1[5] != "是" || r1[6] != "是" || r1[7] != "偏慢，需复查,slow" {
-		t.Errorf("flags/note wrong (comma must round-trip): %v", r1)
+	wantLeft := []string{"2.0000", "1.0000", "2.0000", "3.0000"}
+	wantRight := []string{"6.0000", "5.0000", "6.0000", "7.0000"}
+	if !equalStrings(r1[2:6], wantLeft) || !equalStrings(r1[6:10], wantRight) {
+		t.Errorf("four statistics wrong: left=%v right=%v", r1[2:6], r1[6:10])
 	}
-	// Second statement has no left timing and is missing on the right.
+	if r1[10] != "3.0000" || r1[11] != "是" || r1[12] != "是" || r1[13] != "偏慢，需复查,slow" {
+		t.Errorf("ratio/flags/note wrong (comma must round-trip): %v", r1)
+	}
+	// Second statement is missing on the right: left stats present, right zeroed.
 	r2 := rows[2]
-	if r2[0] != "missing" || r2[6] != "否" || r2[7] != "右侧缺失" {
+	if r2[0] != "missing" || r2[12] != "否" || r2[13] != "右侧缺失" {
 		t.Errorf("missing-side row wrong: %v", r2)
 	}
-	if _, err := strconv.ParseFloat(r2[4], 64); err != nil {
-		t.Errorf("ratio column must be numeric even when zero: %q", r2[4])
+	for _, col := range []int{10} { // ratio must still be numeric even when zero
+		if _, err := strconv.ParseFloat(r2[col], 64); err != nil {
+			t.Errorf("ratio column must be numeric even when zero: %q", r2[col])
+		}
 	}
 }
 

@@ -323,3 +323,91 @@ func TestE2ESqlfuzzPipeline(t *testing.T) {
 		t.Errorf("cmp --fail-on-diff on a changed report exited %d, want 3\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
 }
+
+// TestE2ESqlfuzzStratifiedSkew exercises the small-account/large-account case:
+// head sampling would drown SMALL in BIG rows, while stratified sampling must
+// put both account ids into the snapshot, the generated SQL and both reports,
+// which cmp then proves are byte-stable across two runs.
+func TestE2ESqlfuzzStratifiedSkew(t *testing.T) {
+	env := newCLILive(t)
+	table := env.liveTable(t, "fuzz_skew")
+	env.exec(t, "CREATE TABLE `"+table+"` (id INT PRIMARY KEY, account_id VARCHAR(16), amount INT)")
+	for i := 1; i <= 40; i++ {
+		env.exec(t, fmt.Sprintf("INSERT INTO `%s` VALUES (%d,'BIG',%d)", table, i, i))
+	}
+	env.exec(t, fmt.Sprintf("INSERT INTO `%s` VALUES (1000,'SMALL',1)", table))
+
+	dir := t.TempDir()
+	mapper := filepath.Join(dir, "SkewMapper.xml")
+	sample := filepath.Join(dir, "sample.json")
+	sqlDir := filepath.Join(dir, "fuzzsql")
+	leftReport := filepath.Join(dir, "left.jsonl")
+	rightReport := filepath.Join(dir, "right.jsonl")
+	mapperXML := fmt.Sprintf(`<mapper namespace="skew">
+  <select id="byAccount">SELECT id, amount FROM %s WHERE account_id = #{account_id}</select>
+</mapper>`, table)
+	if err := os.WriteFile(mapper, []byte(mapperXML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. sample with stratification: BIG and SMALL must both enter the pools.
+	args := append([]string{"sqlfuzz", "sample", "--sample-table", table,
+		"--stratify-by", "account_id", "--stratify-groups", "4", "--sample-rows", "3"}, env.e2eConn()...)
+	args = append(args, "-o", sample)
+	stdout, stderr, code := runIMEXSplit(t, args)
+	mustExit0(t, args, stdout, stderr, code)
+	data, err := os.ReadFile(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"BIG"`, `"SMALL"`} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("stratified sample missing %s:\n%s", want, data)
+		}
+	}
+
+	// 2. gen offline: both account values must reach the generated SQL files.
+	args = []string{"sqlfuzz", "gen", "--xml", mapper, "--sample-file", sample,
+		"--out-dir", sqlDir, "--iterations-per-id", "12", "--dedup", "--seed", "42"}
+	stdout, stderr, code = runIMEXSplit(t, args)
+	mustExit0(t, args, stdout, stderr, code)
+	entries, err := os.ReadDir(sqlDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generated strings.Builder
+	sqlFiles := 0
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		sqlFiles++
+		b, err := os.ReadFile(filepath.Join(sqlDir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		generated.Write(b)
+	}
+	if sqlFiles == 0 {
+		t.Fatal("gen produced no SQL files")
+	}
+	for _, want := range []string{`'BIG'`, `'SMALL'`} {
+		if !strings.Contains(generated.String(), want) {
+			t.Fatalf("generated SQL missing %s:\n%s", want, generated.String())
+		}
+	}
+
+	// 3. run twice and cmp: the skew fixture must still compare cleanly.
+	for _, report := range []string{leftReport, rightReport} {
+		args = append([]string{"sqlfuzz", "run", "--sql-dir", sqlDir, "--report", report}, env.e2eConn()...)
+		args = append(args, "--repeat", "2", "--warmup", "1")
+		stdout, stderr, code = runIMEXSplit(t, args)
+		mustExit0(t, args, stdout, stderr, code)
+	}
+	args = []string{"sqlfuzz", "cmp", "--left-report", leftReport, "--right-report", rightReport, "--fail-on-diff"}
+	stdout, stderr, code = runIMEXSplit(t, args)
+	mustExit0(t, args, stdout, stderr, code)
+	if !strings.Contains(stdout, "0 差异") {
+		t.Errorf("stratified skew cmp did not report zero differences:\n%s", stdout)
+	}
+}

@@ -12,6 +12,17 @@ import (
 	"github.com/imex/internal/common"
 )
 
+// SampleOptions is the engine-independent description of one sampling pass.
+// Rows keeps its historical meaning (LIMIT per table) when StratifyBy is
+// empty; with stratified sampling it becomes the LIMIT per stratum, which is
+// what makes a small account appear as often as a large one in the pools.
+type SampleOptions struct {
+	Tables         []string
+	Rows           int
+	StratifyBy     []string
+	StratifyGroups int
+}
+
 // Sample reads schema and sample values from the source database for the named
 // tables. For each table it runs SELECT * FROM <table> LIMIT n, which works on
 // every supported engine without dialect-specific catalogue queries. Column
@@ -22,72 +33,273 @@ import (
 // placeholder like #{id} can bind to any sampled id value regardless of which
 // table it came from.
 func Sample(ctx context.Context, db *sql.DB, engine string, tables []string, limit int) (*Sampler, error) {
-	if limit <= 0 {
-		limit = 50
+	return SampleWithOptions(ctx, db, engine, SampleOptions{Tables: tables, Rows: limit})
+}
+
+// SampleWithOptions adds stratified sampling to the historical head sampling.
+// When StratifyBy names columns, each column is handled independently: the
+// distinct non-NULL values are discovered first (capped by StratifyGroups),
+// then each stratum contributes up to Rows rows. This keeps small accounts in
+// the value pools even when a large account dominates the table.
+func SampleWithOptions(ctx context.Context, db *sql.DB, engine string, opts SampleOptions) (*Sampler, error) {
+	return sampleWithQuerier(ctx, dbSampleQuerier{db: db}, engine, opts)
+}
+
+// sampleRows is the slice of *sql.Rows the sampler actually needs. Keeping it
+// as an interface lets the stratification logic be unit-tested without a live
+// database or a new test-only driver dependency.
+type sampleRows interface {
+	Columns() ([]string, error)
+	ColumnTypes() ([]*sql.ColumnType, error)
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+	Close() error
+}
+
+type sampleQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (sampleRows, error)
+}
+
+type dbSampleQuerier struct{ db *sql.DB }
+
+func (q dbSampleQuerier) QueryContext(ctx context.Context, query string, args ...any) (sampleRows, error) {
+	return q.db.QueryContext(ctx, query, args...)
+}
+
+type sampleBuilder struct {
+	s          *Sampler
+	seenCols   map[string]bool
+	valueCount int
+}
+
+func newSampleBuilder() *sampleBuilder {
+	return &sampleBuilder{
+		s: &Sampler{
+			Columns:    map[string][]string{},
+			TypeFamily: map[string]string{},
+		},
+		seenCols: map[string]bool{},
 	}
+}
+
+func (b *sampleBuilder) observeColumns(be backend.Backend, cols []string, cts []*sql.ColumnType) {
+	families := familyList(be, cts)
+	for i, c := range cols {
+		lower := strings.ToLower(c)
+		if lower == "" {
+			continue
+		}
+		if !b.seenCols[lower] {
+			b.s.ColumnNames = append(b.s.ColumnNames, c)
+			b.seenCols[lower] = true
+		}
+		if i < len(families) && families[i] != "" {
+			b.s.TypeFamily[lower] = families[i]
+		}
+	}
+}
+
+func (b *sampleBuilder) addRow(cols []string, vals []any) {
+	for i, v := range vals {
+		if i >= len(cols) {
+			break
+		}
+		text := sampleText(v)
+		if text == "" {
+			continue
+		}
+		lower := strings.ToLower(cols[i])
+		if lower == "" {
+			continue
+		}
+		b.s.Columns[lower] = appendUnique(b.s.Columns[lower], text, 64)
+		b.valueCount++
+	}
+}
+
+func (b *sampleBuilder) consume(be backend.Backend, rows sampleRows) error {
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	cts, _ := rows.ColumnTypes()
+	b.observeColumns(be, cols, cts)
+
+	vals := make([]any, len(cols))
+	dest := make([]any, len(cols))
+	for i := range vals {
+		dest[i] = &vals[i]
+	}
+	for rows.Next() {
+		if err := rows.Scan(dest...); err != nil {
+			return err
+		}
+		b.addRow(cols, vals)
+	}
+	return rows.Err()
+}
+
+func sampleWithQuerier(ctx context.Context, q sampleQuerier, engine string, opts SampleOptions) (*Sampler, error) {
+	if opts.Rows <= 0 {
+		opts.Rows = 50
+	}
+	if opts.StratifyGroups <= 0 {
+		opts.StratifyGroups = 16
+	}
+	stratify := normalizeStratifyColumns(opts.StratifyBy)
 	be := backend.Must(backend.Normalize(engine))
-	s := &Sampler{
-		Columns:    map[string][]string{},
-		TypeFamily: map[string]string{},
-	}
-	seenCols := map[string]bool{}
-	for _, table := range tables {
+	b := newSampleBuilder()
+
+	for _, table := range opts.Tables {
 		table = strings.TrimSpace(table)
 		if table == "" {
 			continue
 		}
-		q := fmt.Sprintf("SELECT * FROM %s LIMIT %d", be.QuoteIdent(table), limit)
-		common.LogInteractionSQL(q)
-		rows, err := db.QueryContext(ctx, q)
-		if err != nil {
-			return nil, fmt.Errorf("sample query for table %q: %w", table, err)
-		}
-		cols, err := rows.Columns()
-		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("sample columns for table %q: %w", table, err)
-		}
-		cts, _ := rows.ColumnTypes()
-		families := familyList(be, cts)
-		for i, c := range cols {
-			lower := strings.ToLower(c)
-			if !seenCols[lower] {
-				s.ColumnNames = append(s.ColumnNames, c)
-				seenCols[lower] = true
+		if len(stratify) == 0 {
+			query := headSampleSQL(be, table, opts.Rows)
+			common.LogInteractionSQL(query)
+			rows, err := q.QueryContext(ctx, query)
+			if err != nil {
+				return nil, fmt.Errorf("sample query for table %q: %w", table, err)
 			}
-			if fam := families[i]; fam != "" {
-				s.TypeFamily[lower] = fam
+			if err := b.consume(be, rows); err != nil {
+				return nil, fmt.Errorf("sample table %q: %w", table, err)
 			}
+			continue
 		}
-		vals := make([]any, len(cols))
-		dest := make([]any, len(cols))
-		for i := range vals {
-			dest[i] = &vals[i]
+		if err := sampleStratifiedTable(ctx, q, b, be, table, opts.Rows, opts.StratifyGroups, stratify); err != nil {
+			return nil, err
 		}
-		for rows.Next() {
-			if err := rows.Scan(dest...); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("sample scan for table %q: %w", table, err)
-			}
-			for i, v := range vals {
-				text := sampleText(v)
-				if text == "" {
-					continue
-				}
-				lower := strings.ToLower(cols[i])
-				s.Columns[lower] = appendUnique(s.Columns[lower], text, 64)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("sample iterate for table %q: %w", table, err)
-		}
-		rows.Close()
 	}
-	if len(s.Columns) == 0 {
+
+	if b.valueCount == 0 {
 		return nil, fmt.Errorf("no sample values collected; check --sample-table and table contents")
 	}
-	return s, nil
+	return b.s, nil
+}
+
+func sampleStratifiedTable(ctx context.Context, q sampleQuerier, b *sampleBuilder, be backend.Backend, table string, rowsPerGroup, maxGroups int, stratify []string) error {
+	metaSQL := headSampleSQL(be, table, 1)
+	common.LogInteractionSQL(metaSQL)
+	rows, err := q.QueryContext(ctx, metaSQL)
+	if err != nil {
+		return fmt.Errorf("sample query for table %q: %w", table, err)
+	}
+	cols, cts, err := readSampleColumns(rows)
+	if err != nil {
+		return fmt.Errorf("sample columns for table %q: %w", table, err)
+	}
+	b.observeColumns(be, cols, cts)
+
+	actualCols := make(map[string]string, len(cols))
+	for _, c := range cols {
+		if c != "" {
+			actualCols[strings.ToLower(c)] = c
+		}
+	}
+	for _, requested := range stratify {
+		actual, ok := actualCols[strings.ToLower(requested)]
+		if !ok {
+			return fmt.Errorf("stratify column %q not found in table %q", requested, table)
+		}
+		groupSQL := distinctSampleSQL(be, table, actual, maxGroups)
+		common.LogInteractionSQL(groupSQL)
+		groupRows, err := q.QueryContext(ctx, groupSQL)
+		if err != nil {
+			return fmt.Errorf("stratify query for table %q column %q: %w", table, actual, err)
+		}
+		values, err := readDistinctValues(groupRows)
+		if err != nil {
+			return fmt.Errorf("stratify values for table %q column %q: %w", table, actual, err)
+		}
+		for _, value := range values {
+			stratumSQL, args := stratumSampleSQL(be, table, actual, rowsPerGroup, value)
+			common.LogInteractionSQL(stratumSQL, args...)
+			rows, err := q.QueryContext(ctx, stratumSQL, args...)
+			if err != nil {
+				return fmt.Errorf("sample query for table %q stratum %s=%s: %w", table, actual, sampleText(value), err)
+			}
+			if err := b.consume(be, rows); err != nil {
+				return fmt.Errorf("sample table %q stratum %s=%s: %w", table, actual, sampleText(value), err)
+			}
+		}
+	}
+	return nil
+}
+
+func readSampleColumns(rows sampleRows) ([]string, []*sql.ColumnType, error) {
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, nil, err
+	}
+	cts, _ := rows.ColumnTypes()
+	return cols, cts, rows.Err()
+}
+
+func readDistinctValues(rows sampleRows) ([]any, error) {
+	defer rows.Close()
+	if _, err := rows.Columns(); err != nil {
+		return nil, err
+	}
+	var values []any
+	for rows.Next() {
+		var v any
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		if v == nil {
+			continue
+		}
+		values = append(values, cloneSampleValue(v))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
+func cloneSampleValue(v any) any {
+	if raw, ok := v.([]byte); ok {
+		return append([]byte(nil), raw...)
+	}
+	return v
+}
+
+func normalizeStratifyColumns(columns []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, c := range columns {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		lower := strings.ToLower(c)
+		if seen[lower] {
+			continue
+		}
+		seen[lower] = true
+		out = append(out, c)
+	}
+	return out
+}
+
+func headSampleSQL(be backend.Backend, table string, limit int) string {
+	return fmt.Sprintf("SELECT * FROM %s LIMIT %d", be.QuoteIdent(table), limit)
+}
+
+func distinctSampleSQL(be backend.Backend, table, column string, limit int) string {
+	quoted := be.QuoteIdent(column)
+	return fmt.Sprintf("SELECT DISTINCT %s FROM %s WHERE %s IS NOT NULL ORDER BY %s LIMIT %d",
+		quoted, be.QuoteIdent(table), quoted, quoted, limit)
+}
+
+func stratumSampleSQL(be backend.Backend, table, column string, limit int, value any) (string, []any) {
+	query := fmt.Sprintf("SELECT * FROM %s WHERE %s = %s LIMIT %d",
+		be.QuoteIdent(table), be.QuoteIdent(column), be.PlaceholderList(1, 1), limit)
+	return query, []any{value}
 }
 
 // familyList maps a row's column types to canonical family words. It uses the

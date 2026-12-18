@@ -670,21 +670,34 @@ imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl \
   --show-same --fail-on-diff
 ```
 
-三段工件都是**纯文本**：SQL 文件是 `<select id>.<序号>.sql`（一文件一 SQL）；`manifest.jsonl` 每行记 `{id, seq, file, seed, sql_sha256}` 作跨阶段对齐键；报告是 JSONL，每行一条 case，含状态、耗时统计（`avg/min/max/p95` 毫秒）和规范化结果行。固定 `--seed` 时 `gen` 的整目录字节可复现；`--sample-file` 可让生成完全离线（配合 `--dump-sample` 落盘采样快照）。`run` 只连一个库——要对 N 个库比对就跑 N 次；每条 SQL 先 `--warmup` 次预热再 `--repeat` 次计时。`--digest-only` 只存结果摘要（紧凑，但只能判同不同，无法定位首个差异单元格）。
+三段工件都是**纯文本**：SQL 文件是 `<select id>.<序号>.sql`（一文件一 SQL）；`manifest.jsonl` 每行记 `{id, seq, file, seed, sql_sha256}` 作跨阶段对齐键；报告是 JSONL，每行一条 case，含状态、耗时统计（`avg/min/median/max/p95` 毫秒）和规范化结果行。固定 `--seed` 时 `gen` 的整目录字节可复现；`--sample-file` 可让生成完全离线（配合 `--dump-sample` 落盘采样快照）。`run` 只连一个库——要对 N 个库比对就跑 N 次；每条 SQL 先 `--warmup` 次预热再 `--repeat` 次计时。`--digest-only` 只存结果摘要（紧凑，但只能判同不同，无法定位首个差异单元格）。
+
+**分层采样**：默认仍是 `SELECT * FROM <table> LIMIT n` 的头部采样，行为不变。给 `sqlfuzz sample/samp` 或在线 `sqlfuzz gen` 加 `--stratify-by account_id` 后，会先取该列的不同非 NULL 值（最多 `--stratify-groups` 个，默认 16），再对每个分层各取 `--sample-rows` 行。这样即使大账号有海量数据、小账号只有一行，小账号的值也会进入采样池并出现在生成的 SQL 中；多列分层彼此独立，`NULL` 不作为分层。`--stratify-by` 与 `gen --sample-file` 互斥，因为离线快照已经携带最终值池。典型用法：
+
+```bash
+imex sqlfuzz sample --sample-table orders --stratify-by account_id \
+  --stratify-groups 8 --sample-rows 20 \
+  -E mysql -h 127.0.0.1 -D db1 -u root -p pw -o ./sample.json
+```
 
 **MyBatis 动态标签按随机开关处理，不求值 OGNL**：`<if>` 抛硬币决定取舍、`<choose>` 随机选一个分支、`<foreach>` 生成 1～5 个元素、`<include>` 展开 `<sql>` 片段；`#{...}` 绑定一个从采样真实数据取到的值（按列类型族决定是否加引号），`${...}` 替换为真实列名或 `ASC/DESC` 安全候选。只处理 `<select>` 语句体，`<insert>/<update>/<delete>` 忽略。`--dedup` 可去掉同一 id 内重复的 SQL 形态。
 
-比对是**逐行有序**的（列头大小写不敏感、数值与时间跨引擎规范化、`NULL` 与空串区分），因此行序变化也会被判为差异——这与 `compare data` 的顺序无关摘要互补。两侧都报同一个 SQL 错误视为相同，一侧成功一侧报错视为差异。`cmp` 默认 exit 0（差异只写进报告），加 `--fail-on-diff` 后有差异 exit 3，便于 CI 门禁；`--latency-ratio N` 把右侧耗时≥左侧 N 倍的语句标为性能提示（不改变 SAME/DIFF 判定）。`--perf-report <path>` 另写一份 **CSV 性能报告**到独立文件（默认关闭，可直接用 Excel 打开），首行表头 `语句ID,序号,左侧毫秒,右侧毫秒,耗时比,结果相同,标记偏慢,备注`，每条语句一行、布尔值写「是/否」；`耗时比`=右侧÷左侧，`标记偏慢` 由 `--latency-ratio` 阈值标注，含逗号字段自动加引号转义。`cmp` 的终端分析输出与 CSV 报告均为中文（相同/差异/汇总/性能提示等）。性能报告只记录、不作门禁，绝不影响退出码。
+比对是**逐行有序**的（列头大小写不敏感、数值与时间跨引擎规范化、`NULL` 与空串区分），因此行序变化也会被判为差异——这与 `compare data` 的顺序无关摘要互补。两侧都报同一个 SQL 错误视为相同，一侧成功一侧报错视为差异。`cmp` 默认 exit 0（差异只写进报告），加 `--fail-on-diff` 后有差异 exit 3，便于 CI 门禁；`--latency-ratio N` 把右侧耗时≥左侧 N 倍的语句标为性能提示（不改变 SAME/DIFF 判定）。`--perf-report <path>` 另写一份 **CSV 性能报告**到独立文件（默认关闭，可直接用 Excel 打开），每条语句一行、布尔值写「是/否」。耗时取 `sqlfuzz run` 对每条 SQL `--repeat` 次计时（先 `--warmup` 次预热不计）的墙钟毫秒统计，左右各出 **平均/最小/中值/最大** 四个维度；首行表头 `语句ID,序号,左侧平均毫秒,左侧最小毫秒,左侧中值毫秒,左侧最大毫秒,右侧平均毫秒,右侧最小毫秒,右侧中值毫秒,右侧最大毫秒,耗时比,结果相同,标记偏慢,备注`（14 列）。`耗时比`=右侧**平均**÷左侧**平均**（中值等仅作展示参照，不改变判定与阈值），`标记偏慢` 由 `--latency-ratio` 阈值标注，含逗号字段自动加引号转义。`cmp` 的终端分析输出与 CSV 报告均为中文（相同/差异/汇总/性能提示等）。性能报告只记录、不作门禁，绝不影响退出码。
 
 **子命令参数**：
 
 | 子命令 | 参数 | 默认 | 说明 |
 |---|---|---|---|
+| sample/samp | `--sample-table` / `--xml` | 至少一个 | 采样来源表（可重复）/ 从 mapper 推断表 |
+| sample/samp | `--sample-rows` | `50` | 每表采样行数；分层时为每分层行数 |
+| sample/samp | `--stratify-by` / `--stratify-groups` | 空 / `16` | 分层列（可重复）/ 每列最多取多少个不同值 |
+| sample/samp | `--output` / `-o` | stdout | 采样快照 JSON 路径 |
 | gen | `--xml` | 必填 | MyBatis mapper XML 路径（单个文件） |
 | gen | `--out-dir` | 必填 | SQL 文件 + manifest 输出目录 |
 | gen | `--sample-table` | 必填* | 采样来源表（可重复）；*给了 `--sample-file` 可省略 |
 | gen | `--sample-file` / `--dump-sample` | 空 | 离线采样快照的读 / 写路径 |
-| gen | `--sample-rows` | `50` | 每表采样行数（LIMIT） |
+| gen | `--sample-rows` | `50` | 每表采样行数；分层时为每分层行数 |
+| gen | `--stratify-by` / `--stratify-groups` | 空 / `16` | 在线采样分层；与 `--sample-file` 互斥 |
 | gen | `--iterations-per-id` | `10` | 每个 `<select id>` 生成的随机形态数 |
 | gen | `--seed` | `0`（当前时间） | 固定值使整目录字节可复现 |
 | gen | `--select-id` | 空 | 只生成指定 id |
@@ -695,7 +708,7 @@ imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl \
 | cmp | `--left-report` / `--right-report` | 必填 | 两份 run 报告 |
 | cmp | `--show-same` / `--fail-on-diff` | false | 列出相同项 / 有差异 exit 3 |
 | cmp | `--latency-ratio` | `0` | 性能提示阈值（0=关） |
-| cmp | `--perf-report` | 空（关） | 另写 CSV 性能报告到独立文件（Excel 可直接导入，每条 left/right 毫秒与比值）；默认不输出，不影响退出码 |
+| cmp | `--perf-report` | 空（关） | 另写 CSV 性能报告到独立文件（Excel 可直接导入，左右各出平均/最小/中值/最大毫秒 + 耗时比）；默认不输出，不影响退出码 |
 | cmp | `--output` / `-o` | stdout | 差异分析报告输出文件 |
 
 无子命令的 `imex sqlfuzz`（单次跑完三段、直接双库比对）保留为**已弃用**的兼容路径并给出迁移提示。完整帮助见 `imex sqlfuzz --help` 与各子命令 `--help`，设计与取证见需求文档「变更记录」与 CONTEXT 对应快照节。

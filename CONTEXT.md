@@ -1662,3 +1662,19 @@ done
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 16 包全 ok。
 - **本轮回填上版真值**：v0.84.0 `release:` 提交 `4044513`（全 `40445139e8d39f28f4403d5104c9d842106756bb`）＋轻量 tag `v0.84.0`，本地/远端四值逐项相等。
 - **收口真值**：待 push 后回填——本版 `release:` 提交 hash＋轻量 tag `v0.85.0`，本地/远端四值逐项相等，`git describe`=`v0.85.0`、`imex version`=`0.85.0`，按纪律随下一轮带上。
+## 快照更新 — v0.86.0 代码轮（2026-12-18，性能报告四统计量）
+
+- **触发**：用户问「耗时是单笔还是多笔平均的？对于性能耗时，要有最大、平均、最小、中值响应时间会更有说服力」。据源码答：当前 CSV 的耗时取 `--repeat` 次计时的**平均值**（非单笔），底层 JSONL 已存 avg/min/max/p95 但无 median、且 CSV 只暴露 avg；经确认卡选「左/右各出 平均·最小·最大·中值」+「耗时比仍基于平均」。
+- **实现**：`artifact.go` 的 `ElapsedStats` 新增 `Median`（json median），`statsFromDurations` 奇偶中值算法；JSONL `elapsed_ms` 现含 avg/min/median/max/p95。`EntryVerdict` 新增 LeftStats/RightStats 并在 comparePair 三分支填充；`PerfStatement` 新增左右 min/median/max 六字段；CSV 表头 8→14 列（左侧平均/最小/中值/最大、右侧同、耗时比、结果相同、标记偏慢、备注）。
+- **契约**：耗时比=右均值÷左均值（中值仅展示参照），标记、same/diff、退出码不变；CSV 纯旁路；帮助面与 oracle 未变。
+- **验证**：单测覆盖 median 奇偶、四统计量透传、14 列 CSV；gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；真机 MariaDB10.6 `--repeat 7` 产出 14 列 CSV，`min≤中值≤max`、`耗时比=右均值/左均值` 全通过。
+- **状态**：代码轮 302 已在树、**未 commit／未 tag／未 push／未 bump**。Y 档 minor（面②产物字节变），`0.85.0 → 0.86.0` 待用户「发版」兑现；当前 HEAD 仍 `18dd118` / v0.85.0。
+
+## 快照更新 — v0.86.0 代码轮（2026-12-18，sample 分层采样）
+
+- **触发**：用户问「会测试对比大小账号数据分布不均匀的场景吗？」后确认「按你说的来，sample 加上分层采样」。现状是 `sample`/在线 `gen` 只跑 `SELECT * FROM <table> LIMIT n`，大账号会淹没小账号的采样值。
+- **实现**：`internal/sqlfuzz/sample.go` 新增 `SampleOptions`/`SampleWithOptions`，保留 `Sample` 旧签名；默认头部采样逐字节不变。`--stratify-by` 按列独立分层：先查 `SELECT DISTINCT <col> ... WHERE <col> IS NOT NULL ORDER BY <col> LIMIT <groups>`，再对每个分层值发 `SELECT * FROM <table> WHERE <col> = <placeholder> LIMIT <sample-rows>`；`NULL` 不入分层，多列彼此独立。共享采样核抽 `sampleRows`/`sampleQuerier` 接口，便于无库单测。`sampleFromDB` 改收 `SampleOptions`，`sqlfuzz sample/samp` 与在线 `sqlfuzz gen` 同时接入；`gen --sample-file` 与 `--stratify-by` 互斥。
+- **CLI/文档**：新增 `--stratify-by strings`（可重复/逗号分隔）与 `--stratify-groups int`（默认 16）；`--sample-rows` 语义在分层时变为「每分层行数」。sample/gen Long、示例与 README 参数表同步；oracle `## sqlfuzz sample`、`## sqlfuzz gen` 两 body 重取并新增 note 55。
+- **契约（相对 v0.85.0）**：面①帮助面变（两命令新 flag/Long/示例）；面⑤服务端语句变（仅分层模式新增 DISTINCT/分层查询，默认头部采样 SQL 不变）；面②分层模式 sample JSON/SQL 产物按真实数据变化，默认路径不变；面③退出码新增 usage 校验（空分层列名、`--stratify-groups<1`、offline 冲突）；面④ `IMEX_*` 不变 ⇒ Y 档 minor。
+- **验证**：新增 `sample_stratified_test.go`（大/小账号值池、默认头部采样不变、缺列报错）、cmd 校验与 flag 注册测试；新增 `TestE2ESqlfuzzStratifiedSkew`（40 行 BIG + 1 行 SMALL → sample→gen→run×2→cmp 全过）。MariaDB 10.6 真机该 E2E PASS；gofmt/`git diff --check`/vet 净；`go test -race ./...` 16 包全绿（完整门禁结果随本轮收口记录）。
+- **状态**：代码轮 303 已在树、**未 commit／未 tag／未 push／未 bump**。与 302 同挂 `0.85.0 → 0.86.0` 待用户「发版」兑现；当前 HEAD 仍 `18dd118` / v0.85.0。

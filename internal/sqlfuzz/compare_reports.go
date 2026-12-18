@@ -50,8 +50,10 @@ type EntryVerdict struct {
 	StatusLeft   string
 	StatusRight  string
 	RowDiff      *RowDiff
-	LeftMS       float64
-	RightMS      float64
+	LeftMS       float64 // average, kept for the latency ratio / flag decision
+	RightMS      float64 // average, kept for the latency ratio / flag decision
+	LeftStats    ElapsedStats
+	RightStats   ElapsedStats
 	LatencyRatio float64
 	PerfNote     string // non-empty when the right side is slower than the ratio
 }
@@ -142,15 +144,16 @@ func comparePair(l, r *ReportCase, latencyRatio float64) EntryVerdict {
 		return EntryVerdict{Same: true}
 	}
 	if l == nil {
-		return EntryVerdict{ID: r.ID, Seq: r.Seq, MissingSide: "left", StatusRight: r.Status, RightMS: r.ElapsedMS.Avg}
+		return EntryVerdict{ID: r.ID, Seq: r.Seq, MissingSide: "left", StatusRight: r.Status, RightMS: r.ElapsedMS.Avg, RightStats: r.ElapsedMS}
 	}
 	if r == nil {
-		return EntryVerdict{ID: l.ID, Seq: l.Seq, MissingSide: "right", StatusLeft: l.Status, LeftMS: l.ElapsedMS.Avg}
+		return EntryVerdict{ID: l.ID, Seq: l.Seq, MissingSide: "right", StatusLeft: l.Status, LeftMS: l.ElapsedMS.Avg, LeftStats: l.ElapsedMS}
 	}
 	v := EntryVerdict{
 		ID: l.ID, Seq: l.Seq,
 		StatusLeft: l.Status, StatusRight: r.Status,
 		LeftMS: l.ElapsedMS.Avg, RightMS: r.ElapsedMS.Avg,
+		LeftStats: l.ElapsedMS, RightStats: r.ElapsedMS,
 	}
 
 	// Status: both errored with the same text is treated as the same outcome,
@@ -241,8 +244,14 @@ type PerfReport struct {
 type PerfStatement struct {
 	ID            string
 	Seq           int
-	LeftMS        float64
-	RightMS       float64
+	LeftMS        float64 // average (ratio basis)
+	LeftMinMS     float64
+	LeftMedianMS  float64
+	LeftMaxMS     float64
+	RightMS       float64 // average (ratio basis)
+	RightMinMS    float64
+	RightMedianMS float64
+	RightMaxMS    float64
 	Ratio         float64
 	ResultSame    bool
 	FlaggedSlower bool
@@ -257,11 +266,17 @@ func BuildPerfReport(res CompareResult, threshold float64) PerfReport {
 	rep := PerfReport{LatencyThreshold: threshold, Total: len(res.Entries)}
 	for _, e := range res.Entries {
 		st := PerfStatement{
-			ID:         e.ID,
-			Seq:        e.Seq,
-			LeftMS:     e.LeftMS,
-			RightMS:    e.RightMS,
-			ResultSame: e.Same,
+			ID:            e.ID,
+			Seq:           e.Seq,
+			LeftMS:        e.LeftMS,
+			LeftMinMS:     e.LeftStats.Min,
+			LeftMedianMS:  e.LeftStats.Median,
+			LeftMaxMS:     e.LeftStats.Max,
+			RightMS:       e.RightMS,
+			RightMinMS:    e.RightStats.Min,
+			RightMedianMS: e.RightStats.Median,
+			RightMaxMS:    e.RightStats.Max,
+			ResultSame:    e.Same,
 		}
 		if e.LeftMS > 0 {
 			st.Ratio = e.RightMS / e.LeftMS
@@ -286,16 +301,22 @@ func BuildPerfReport(res CompareResult, threshold float64) PerfReport {
 // spreadsheets; note fields containing commas are quoted by encoding/csv.
 func RenderPerfReport(out io.Writer, rep PerfReport) error {
 	w := csv.NewWriter(out)
-	if err := w.Write([]string{"语句ID", "序号", "左侧毫秒", "右侧毫秒", "耗时比", "结果相同", "标记偏慢", "备注"}); err != nil {
+	if err := w.Write([]string{
+		"语句ID", "序号",
+		"左侧平均毫秒", "左侧最小毫秒", "左侧中值毫秒", "左侧最大毫秒",
+		"右侧平均毫秒", "右侧最小毫秒", "右侧中值毫秒", "右侧最大毫秒",
+		"耗时比", "结果相同", "标记偏慢", "备注",
+	}); err != nil {
 		return err
 	}
+	f4 := func(v float64) string { return strconv.FormatFloat(v, 'f', 4, 64) }
 	for _, st := range rep.Statements {
 		row := []string{
 			st.ID,
 			strconv.Itoa(st.Seq),
-			strconv.FormatFloat(st.LeftMS, 'f', 4, 64),
-			strconv.FormatFloat(st.RightMS, 'f', 4, 64),
-			strconv.FormatFloat(st.Ratio, 'f', 4, 64),
+			f4(st.LeftMS), f4(st.LeftMinMS), f4(st.LeftMedianMS), f4(st.LeftMaxMS),
+			f4(st.RightMS), f4(st.RightMinMS), f4(st.RightMedianMS), f4(st.RightMaxMS),
+			f4(st.Ratio),
 			cnBool(st.ResultSame),
 			cnBool(st.FlaggedSlower),
 			st.Note,
