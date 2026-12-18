@@ -91,6 +91,7 @@ type SqlfuzzCmpConfig struct {
 	ShowSame     bool    // list matching statements too, not just differences
 	FailOnDiff   bool    // exit 3 when the reports contain differences (CI gate)
 	LatencyRatio float64 // flag statements slower than this multiple as a perf note (0 = off)
+	PerfReport   string  // write a JSON performance comparison report here (optional)
 }
 
 // NewSqlfuzzCmpConfig seeds the cmp command's defaults.

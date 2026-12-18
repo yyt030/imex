@@ -1,6 +1,8 @@
 package sqlfuzz
 
 import (
+	"encoding/json"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -220,3 +222,68 @@ func compareCells(lCols []string, lRows [][]any, rCols []string, rRows [][]any) 
 }
 
 func idSeqKey(id string, seq int) string { return id + "#" + strconv.Itoa(seq) }
+
+// PerfReport is the optional structured performance comparison emitted by
+// `sqlfuzz cmp --perf-report`. It is deliberately separate from the
+// correctness analysis: a slower right-hand side is reported, never failed.
+// All timing values are wall-clock milliseconds taken from the run reports.
+type PerfReport struct {
+	LatencyThreshold float64         `json:"latency_threshold"` // the --latency-ratio value in effect (0 = off)
+	FlaggedSlower    int             `json:"flagged_slower"`    // statements at or above the threshold
+	Total            int             `json:"total"`             // aligned statements
+	Statements       []PerfStatement `json:"statements"`
+}
+
+// PerfStatement is one aligned pair's performance view. Ratio is right/left;
+// it is zero when the left side has no timing, in which case flagged is false.
+// ResultSame carries the correctness verdict for context only — performance is
+// never part of the same/diff decision.
+type PerfStatement struct {
+	ID            string  `json:"id"`
+	Seq           int     `json:"seq"`
+	LeftMS        float64 `json:"left_ms"`
+	RightMS       float64 `json:"right_ms"`
+	Ratio         float64 `json:"ratio"`
+	ResultSame    bool    `json:"result_same"`
+	FlaggedSlower bool    `json:"flagged_slower"`
+	Note          string  `json:"note,omitempty"` // missing side, etc.
+}
+
+// BuildPerfReport derives a self-contained performance report from an aligned
+// CompareResult. The ratio is always computed from the recorded average
+// latencies so the report is useful even without --latency-ratio; the threshold
+// only controls the flagged_slower marker (0 disables flagging).
+func BuildPerfReport(res CompareResult, threshold float64) PerfReport {
+	rep := PerfReport{LatencyThreshold: threshold, Total: len(res.Entries)}
+	for _, e := range res.Entries {
+		st := PerfStatement{
+			ID:         e.ID,
+			Seq:        e.Seq,
+			LeftMS:     e.LeftMS,
+			RightMS:    e.RightMS,
+			ResultSame: e.Same,
+		}
+		if e.LeftMS > 0 {
+			st.Ratio = e.RightMS / e.LeftMS
+		}
+		if threshold > 0 && st.Ratio >= threshold {
+			st.FlaggedSlower = true
+			rep.FlaggedSlower++
+		}
+		if e.MissingSide != "" {
+			st.Note = "missing on " + e.MissingSide
+		} else if st.Ratio == 0 {
+			st.Note = "no left timing"
+		}
+		rep.Statements = append(rep.Statements, st)
+	}
+	return rep
+}
+
+// RenderPerfReport writes the performance report as indented JSON. It is a
+// pure serialisation of BuildPerfReport and never affects the exit verdict.
+func RenderPerfReport(out io.Writer, rep PerfReport) error {
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(rep)
+}

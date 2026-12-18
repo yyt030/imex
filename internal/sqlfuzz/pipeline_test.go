@@ -1,6 +1,8 @@
 package sqlfuzz
 
 import (
+	"bytes"
+	"encoding/json"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -322,5 +324,75 @@ func TestCompareReportsCrossDBSameError(t *testing.T) {
 				t.Fatalf("expected diff, got same=%d diff=%d (%+v)", res.Same, res.Diff, res.Entries[0])
 			}
 		})
+	}
+}
+
+// TestBuildPerfReport verifies the structured performance report derives
+// per-statement timing and the flagged-slower marker without touching the
+// correctness verdict, and that it is off by default (threshold 0).
+func TestBuildPerfReport(t *testing.T) {
+	left := []ReportCase{
+		{ID: "fast", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 10}},
+		{ID: "slow", Seq: 2, Status: "ok", ElapsedMS: ElapsedStats{Avg: 5}},
+	}
+	right := []ReportCase{
+		{ID: "fast", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 12}},
+		{ID: "slow", Seq: 2, Status: "ok", ElapsedMS: ElapsedStats{Avg: 20}},
+	}
+	res := CompareReports(left, right, 1.5)
+	rep := BuildPerfReport(res, 1.5)
+	if rep.Total != 2 || rep.LatencyThreshold != 1.5 {
+		t.Fatalf("bad header: %+v", rep)
+	}
+	if len(rep.Statements) != 2 {
+		t.Fatalf("want 2 statements, got %d", len(rep.Statements))
+	}
+	// fast: ratio 12/10=1.2 < 1.5, not flagged; slow: 20/5=4 >= 1.5, flagged.
+	if rep.Statements[0].Ratio < 1.19 || rep.Statements[0].Ratio > 1.21 || rep.Statements[0].FlaggedSlower {
+		t.Errorf("fast statement wrong: %+v", rep.Statements[0])
+	}
+	if rep.Statements[1].Ratio != 4 || !rep.Statements[1].FlaggedSlower {
+		t.Errorf("slow statement wrong: %+v", rep.Statements[1])
+	}
+	if rep.FlaggedSlower != 1 {
+		t.Errorf("want 1 flagged, got %d", rep.FlaggedSlower)
+	}
+	for _, s := range rep.Statements {
+		if !s.ResultSame {
+			t.Errorf("performance report must not change correctness verdict: %+v", s)
+		}
+	}
+
+	// Threshold 0: ratios still reported, nothing flagged.
+	repOff := BuildPerfReport(res, 0)
+	if repOff.FlaggedSlower != 0 || repOff.LatencyThreshold != 0 {
+		t.Fatalf("threshold 0 should flag nothing: %+v", repOff)
+	}
+	if repOff.Statements[1].Ratio != 4 {
+		t.Errorf("ratio should be present even without a threshold: %+v", repOff.Statements[1])
+	}
+}
+
+// TestRenderPerfReportJSON checks the on-disk shape is valid indented JSON
+// with the documented keys, so external CI tooling can parse it.
+func TestRenderPerfReportJSON(t *testing.T) {
+	left := []ReportCase{{ID: "q", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 2}}}
+	right := []ReportCase{{ID: "q", Seq: 1, Status: "ok", ElapsedMS: ElapsedStats{Avg: 6}}}
+	rep := BuildPerfReport(CompareReports(left, right, 2), 2)
+	var buf bytes.Buffer
+	if err := RenderPerfReport(&buf, rep); err != nil {
+		t.Fatal(err)
+	}
+	var got PerfReport
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("perf report is not valid JSON: %v\n%s", err, buf.String())
+	}
+	if got.Total != 1 || len(got.Statements) != 1 || got.Statements[0].Ratio != 3 {
+		t.Fatalf("round-trip mismatch: %+v", got)
+	}
+	for _, key := range []string{"latency_threshold", "flagged_slower", "total", "statements", "left_ms", "right_ms", "ratio", "result_same"} {
+		if !strings.Contains(buf.String(), `"`+key+`"`) {
+			t.Errorf("perf report JSON missing key %q", key)
+		}
 	}
 }

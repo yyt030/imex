@@ -1619,3 +1619,20 @@ done
 - **发版前 QA**：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 16 包全 ok（无代码改动，复跑确认）。
 - **本轮回填上版真值**：v0.83.0 `release:` 提交 `0d6f1cf`（全 `0d6f1cffa4fce1fc310f00841cb9272c61a5f77e`）＋轻量 tag `v0.83.0`，本地/远端四值逐项相等。
 - **收口真值**：待 push 后回填——本版 `release:` 提交 hash＋轻量 tag `v0.83.1`，本地/远端四值逐项相等，`git describe`=`v0.83.1`、`imex version`=`0.83.1`，按纪律随下一轮带上。
+
+## 快照更新 — v0.84.0 代码轮（2026-12-18，sqlfuzz cmp 性能比对报告）
+
+- **触发**：用户先问「sqlfuzz cmp 是否比对了响应性能／是否成功／返回结果集」，据源码答：cmp 硬判据只有 status 与结果集（影响 exit 3），性能耗时默认仅作 `--latency-ratio` 提示、不成报告、不影响 exit；用户裁定「比对性能要不就给出比对报告」，经确认卡选「独立报告文件」+「仍由 flag 控制」。
+- **实现**：`sqlfuzz cmp` 新增 `--perf-report <path>`（默认空=关）。`internal/sqlfuzz/compare_reports.go` 新增 `PerfReport`/`PerfStatement` 与 `BuildPerfReport`/`RenderPerfReport`，从对齐后的 `CompareResult` 派生自包含 JSON 报告：每条 `id`/`seq`/`left_ms`/`right_ms`/`ratio(right÷left)`/`result_same`/`flagged_slower`/`note`；阈值取 `--latency-ratio`（0 时比值照报、不标记）。`config.SqlfuzzCmpConfig.PerfReport` + cmd 注册/Long/示例/独立 `resultSink`（复用 `--no-overwrite`）+ `validatePerfReportDistinct`（与 `--output`/`--messages` 互斥，usage exit 2）。
+- **契约**：性能报告纯旁路——不进 same/diff、不改 exit（`--fail-on-diff` 语义不变）；不给 flag 时零产物。oracle 重取 `## sqlfuzz cmp` 段（逐字节 MATCH）。
+- **验证**：新增 `TestBuildPerfReport`/`TestRenderPerfReportJSON`（阈值标记、阈值0仍报比值、JSON 键完整）+ cmp flag/路径互斥单测；gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；真机 MariaDB10.6 sample→gen→run×2→cmp `--latency-ratio 1.2 --perf-report`，报告含真实毫秒/比值、flagged=0、exit 0。
+- **状态**：代码轮 297 随本版单笔 `release:` 收口；上版 v0.83.1 真值 `a3c62b7` 本轮回填 README/CONTEXT。收口真值（本版 release hash 与 tag）待 push 后随下一轮带上。
+
+## 快照更新 — v0.84.0 发版轮（2026-12-18）
+
+- **指令**：用户「发版吧，0.84.0」——兑现 297 代码轮挂账。Y 档 minor `0.83.1 → 0.84.0`（面①帮助面变：cmp 新 `--perf-report` flag+示例行）。
+- **内容**：`sqlfuzz cmp` 新增 `--perf-report <path>` 独立结构化 JSON 性能报告（默认关闭、阈值取 `--latency-ratio`、与 `--output`/`--messages` 路径互斥），逐条对齐语句输出 left/right 毫秒、比值、结果一致性、慢标记；纯旁路不影响 same/diff 与退出码。oracle `## sqlfuzz cmp` 帮助段重取。
+- **交付**：README 新增 v0.84.0 横幅、v0.83.1 横幅回填真值并降级为「上版」、参数表加 `--perf-report`；requirements 追加 298 发版轮行并回填 296 行 v0.83.1 真值；CONTEXT 新增本节。三份文档落在该笔 `release:` 提交；轻量 tag `v0.84.0` 打在该 HEAD。
+- **发版前 QA**：gofmt 0、`git diff --check` 0、`go vet ./...` 净、`go test -race ./...` 16 包全 ok。
+- **本轮回填上版真值**：v0.83.1 `release:` 提交 `a3c62b7`（全 `a3c62b741c397d2262642a90e2aee06e3ceb77c4`）＋轻量 tag `v0.83.1`，本地/远端四值逐项相等。
+- **收口真值**：待 push 后回填——本版 `release:` 提交 hash＋轻量 tag `v0.84.0`，本地/远端四值逐项相等，`git describe`=`v0.84.0`、`imex version`=`0.84.0`，按纪律随下一轮带上。

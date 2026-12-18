@@ -103,7 +103,7 @@ func TestSqlfuzzRunHelpHasRequiredFlags(t *testing.T) {
 
 func TestSqlfuzzCmpHelpHasRequiredFlags(t *testing.T) {
 	cmd := newSqlfuzzCmpCmd()
-	for _, name := range []string{"left-report", "right-report", "output", "show-same", "fail-on-diff", "latency-ratio", "no-overwrite"} {
+	for _, name := range []string{"left-report", "right-report", "output", "show-same", "fail-on-diff", "latency-ratio", "perf-report", "no-overwrite"} {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Errorf("cmp missing flag --%s", name)
 		}
@@ -228,5 +228,27 @@ func TestValidateSqlfuzzCmpConfig(t *testing.T) {
 	c.LatencyRatio = -1
 	if err := validateSqlfuzzCmpConfig(c); err == nil || !strings.Contains(err.Error(), "--latency-ratio") {
 		t.Fatalf("want --latency-ratio error, got %v", err)
+	}
+	// perf-report must not collide with --output or --messages.
+	c = base()
+	c.Output = "/tmp/same.json"
+	c.PerfReport = "/tmp/same.json"
+	if err := validateSqlfuzzCmpConfig(c); err == nil || !strings.Contains(err.Error(), "--perf-report") {
+		t.Fatalf("want --perf-report/--output collision error, got %v", err)
+	}
+	prev := messagesPath
+	messagesPath = "/tmp/log.json"
+	t.Cleanup(func() { messagesPath = prev })
+	c = base()
+	c.PerfReport = "/tmp/log.json"
+	if err := validateSqlfuzzCmpConfig(c); err == nil || !strings.Contains(err.Error(), "--perf-report") {
+		t.Fatalf("want --perf-report/--messages collision error, got %v", err)
+	}
+	// A distinct perf-report path is accepted.
+	c = base()
+	c.Output = "/tmp/analysis.json"
+	c.PerfReport = "/tmp/perf.json"
+	if err := validateSqlfuzzCmpConfig(c); err != nil {
+		t.Fatalf("valid distinct perf-report rejected: %v", err)
 	}
 }
