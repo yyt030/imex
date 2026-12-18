@@ -684,9 +684,9 @@ func TestDMLive_ViewToMySQLRebuild(t *testing.T) {
 	})
 
 	t.Run("print and replay", func(t *testing.T) {
-		out, code := e.run(t, append([]string{"show", "vws", view}, e.dmFlags("--sql-dialect", "mysql")...)...)
+		out, code := e.run(t, append([]string{"show", "view", view}, e.dmFlags("--sql-dialect", "mysql")...)...)
 		if code != 0 || strings.Contains(out, "ERROR") {
-			t.Fatalf("show vws --sql-dialect mysql: exit %d\n%s", code, out)
+			t.Fatalf("show view --sql-dialect mysql: exit %d\n%s", code, out)
 		}
 		// The version banner is printed before --log-level is applied, so strip
 		// that one line before replaying the DDL on MySQL.
@@ -731,7 +731,7 @@ func TestDMLive_ViewToMySQLRebuild(t *testing.T) {
 	})
 
 	t.Run("refuses Oracle-only constructs", func(t *testing.T) {
-		out, code := e.run(t, append([]string{"show", "vws", badView}, e.dmFlags("--sql-dialect", "mysql")...)...)
+		out, code := e.run(t, append([]string{"show", "view", badView}, e.dmFlags("--sql-dialect", "mysql")...)...)
 		if code == 0 {
 			t.Fatalf("a view using || must be refused, got:\n%s", out)
 		}

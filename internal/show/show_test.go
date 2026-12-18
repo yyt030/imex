@@ -16,20 +16,29 @@ func TestKindRegistryIsConsistent(t *testing.T) {
 
 	be := backend.Must(backend.EngineMySQL)
 	wantShort := []string{"sch", "tab", "vws", "trg", "evt", "prc", "fcn"}
+	// Alias is the CLI short name: 3–4 letters, with view having none.
+	wantAlias := []string{"sche", "tab", "", "trg", "evt", "proc", "func"}
 	wantFull := []string{"schema", "table", "view", "trigger", "event", "procedure", "function"}
 	shorts := map[string]bool{}
 	fulls := map[string]bool{}
+	aliases := map[string]bool{}
 	for i, k := range kinds {
+		// Short is the stable internal engine-refusal/log key; it never changes
+		// with a CLI rename and stays three letters.
 		if k.Short != wantShort[i] {
 			t.Errorf("kind %d short = %q, want %q", i, k.Short, wantShort[i])
 		}
+		if len(k.Short) != 3 {
+			t.Errorf("kind %q: internal key must be 3 letters, got %d", k.Short, len(k.Short))
+		}
+		if k.Alias != wantAlias[i] {
+			t.Errorf("kind %d alias = %q, want %q", i, k.Alias, wantAlias[i])
+		}
+		if k.Alias != "" && (len(k.Alias) < 3 || len(k.Alias) > 4) {
+			t.Errorf("kind %q: CLI alias must be 3–4 letters, got %d", k.Full, len(k.Alias))
+		}
 		if k.Full != wantFull[i] {
 			t.Errorf("kind %d full = %q, want %q", i, k.Full, wantFull[i])
-		}
-		// Three-letter names keep every kind the same width in help output, which
-		// is what the naming ruling asked for.
-		if len(k.Short) != 3 {
-			t.Errorf("kind %q: short name must be 3 letters, got %d", k.Short, len(k.Short))
 		}
 		// The statement and the result column are the dialect's now (round 133);
 		// what this package still owns is the CLI vocabulary, and every kind it
@@ -44,29 +53,43 @@ func TestKindRegistryIsConsistent(t *testing.T) {
 		if column == "" {
 			t.Errorf("kind %q: no definition column", k.Short)
 		}
-		if shorts[k.Short] || fulls[k.Full] {
+		if shorts[k.Short] || fulls[k.Full] || (k.Alias != "" && aliases[k.Alias]) {
 			t.Errorf("kind %q: duplicate name", k.Short)
 		}
 		shorts[k.Short] = true
 		fulls[k.Full] = true
+		if k.Alias != "" {
+			aliases[k.Alias] = true
+		}
 	}
 
 	if got := ShortNames(); strings.Join(got, ",") != strings.Join(wantShort, ",") {
 		t.Errorf("ShortNames = %v", got)
+	}
+	wantAliases := []string{"sche", "tab", "trg", "evt", "proc", "func"}
+	if got := Aliases(); strings.Join(got, ",") != strings.Join(wantAliases, ",") {
+		t.Errorf("Aliases = %v, want %v", got, wantAliases)
 	}
 }
 
 func TestKindsReturnsACopy(t *testing.T) {
 	first := Kinds()
 	first[0].Short = "mutated"
-	if got := Kinds()[0].Short; got != "sch" {
-		t.Errorf("registry changed through the returned slice: %q", got)
+	first[0].Alias = "mutated"
+	if got := Kinds()[0]; got.Short != "sch" || got.Alias != "sche" {
+		t.Errorf("registry changed through the returned slice: %+v", got)
 	}
 }
 
 func TestLookup(t *testing.T) {
 	for _, want := range Kinds() {
-		for _, name := range []string{want.Short, want.Full} {
+		// Every kind resolves by its full name and its internal key; those with
+		// a CLI alias resolve by that too.
+		names := []string{want.Short, want.Full}
+		if want.Alias != "" {
+			names = append(names, want.Alias)
+		}
+		for _, name := range names {
 			got, ok := Lookup(name)
 			if !ok || got.Short != want.Short {
 				t.Errorf("Lookup(%q) = %v, %v; want %q", name, got.Short, ok, want.Short)
@@ -75,10 +98,25 @@ func TestLookup(t *testing.T) {
 	}
 
 	// The registry is lowercase-only: a capitalised kind is a usage error at the
-	// CLI, and Lookup must not silently accept it.
+	// CLI, and Lookup must not silently accept it. An empty name never resolves
+	// (view has no alias, so the guarded Alias arm must not match "").
 	for _, name := range []string{"TAB", "Table", "", "tbl", "tabel", "tables"} {
 		if _, ok := Lookup(name); ok {
 			t.Errorf("Lookup(%q) accepted an unknown name", name)
+		}
+	}
+}
+
+// TestLookupRetiredAliases pins that the old three-letter CLI spellings that
+// were replaced (schema/view/procedure/function) are no longer CLI aliases.
+// Lookup still resolves the legacy Short key for library callers, so here we
+// assert the CLI registration surface instead: the alias is not the old value.
+func TestLookupRetiredAliases(t *testing.T) {
+	retired := map[string]string{"sch": "schema", "vws": "view", "prc": "procedure", "fcn": "function"}
+	for old, full := range retired {
+		want, _ := Lookup(full)
+		if want.Alias == old {
+			t.Errorf("%s still has retired CLI alias %q", full, old)
 		}
 	}
 }

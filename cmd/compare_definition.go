@@ -32,18 +32,19 @@ var definitionKinds = func() []show.Kind {
 	return out
 }()
 
-// newCompareDefinitionCmd builds one `imex compare <short>` (alias <full>)
-// subcommand for a non-table object kind. The two objects are named with the
-// shared -t/--table and --to-table flags (here: object name), on two sides that
-// may be different engines. Each side's definition text is read through the
-// same path `show` uses — verbatim from the server — then normalised and
-// aligned line by line.
+// newCompareDefinitionCmd builds one `imex compare <full>` (alias <short>)
+// subcommand for a non-table object kind — canonical full name with the CLI
+// short name as alias, matching every other compare subcommand. A kind without
+// a short name (view) registers no alias.
+// The two objects are named with the shared -t/--table and --to-table flags
+// (here: object name), on two sides that may be different engines. Each side's
+// definition text is read through the same path `show` uses — verbatim from the
+// server — then normalised and aligned line by line.
 func newCompareDefinitionCmd(kind show.Kind) *cobra.Command {
 	cfg := config.NewCompareConfig()
 	cmd := &cobra.Command{
-		Use:     kind.Short,
-		Aliases: []string{kind.Full},
-		Short:   "Compare two " + kind.Full + " definitions (normalised text)",
+		Use:   kind.Full,
+		Short: "Compare two " + kind.Full + " definitions (normalised text)",
 		Long: `Compare the definitions of two ` + kind.Full + `s and print where they differ.
 
 This is a text-level comparison: there is no typed catalogue structure for a ` + kind.Full + `
@@ -58,12 +59,12 @@ only in a literal's capitalisation is not flagged.
 Because the comparison is textual, two different engines almost always define
 the same object in different grammar and will report DIFFER. It is most
 meaningful across two instances of the same engine (for example before and
-after a migration); use ` + "`" + `imex show ` + kind.Short + "`" + ` on each side to inspect the exact server text.
+after a migration); use ` + "`" + `imex show ` + kind.Full + "`" + ` on each side to inspect the exact server text.
 
 The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
 name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
 env > default). Not every engine defines every object kind: an unsupported
-kind is refused before dialling, with the same reason ` + "`" + `show ` + kind.Short + "`" + ` gives.
+kind is refused before dialling, with the same reason ` + "`" + `show ` + kind.Full + "`" + ` gives.
 
 The report goes to stdout, or --output when named. With --show-same the aligned
 matching lines are listed too. With --fail-on-diff a normalised difference
@@ -74,7 +75,12 @@ exits 3 for CI gating.`,
 			return runCompareDefinition(cmd, cfg, kind)
 		},
 	}
-	registerCompareFlagsScoped(cmd, cfg, "help for compare "+kind.Short, compareScopeDefinition)
+	// No alias for a kind without a CLI short name (view); the engine-refusal
+	// key stays kind.Short either way.
+	if kind.Alias != "" {
+		cmd.Aliases = []string{kind.Alias}
+	}
+	registerCompareFlagsScoped(cmd, cfg, "help for compare "+kind.Full, compareScopeDefinition)
 	return cmd
 }
 

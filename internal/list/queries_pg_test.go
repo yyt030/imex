@@ -179,7 +179,7 @@ func TestPGInvalidType(t *testing.T) {
 	cfg = pgListCfg(ObjectRoutines)
 	cfg.Type = "nonsense"
 	_, _, _, err = buildPGQuery(cfg)
-	if err == nil || !strings.Contains(err.Error(), "invalid --type") {
+	if err == nil || !strings.Contains(err.Error(), "invalid routine type") {
 		t.Errorf("bad routine type should be rejected, got %v", err)
 	}
 }

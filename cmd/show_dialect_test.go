@@ -80,11 +80,14 @@ func TestShowSQLDialectFlagFace(t *testing.T) {
 // the pair check only runs for the kind that does.
 func TestShowDialectScopeRefusals(t *testing.T) {
 	tableKind, _ := show.Lookup("tab")
-	viewKind, _ := show.Lookup("vws")
+	// Look up by the CLI spelling. The refused-dialect messages below still use
+	// the stable internal Short key (show trg/show prc/show fcn/show sch), which
+	// does not change when the CLI alias is renamed.
+	viewKind, _ := show.Lookup("view")
 	triggerKind, _ := show.Lookup("trg")
-	prcKind, _ := show.Lookup("prc")
-	fcnKind, _ := show.Lookup("fcn")
-	schKind, _ := show.Lookup("sch")
+	prcKind, _ := show.Lookup("proc")
+	fcnKind, _ := show.Lookup("func")
+	schKind, _ := show.Lookup("sche")
 	evtKind, _ := show.Lookup("evt")
 	for _, tc := range []struct {
 		name    string

@@ -67,7 +67,7 @@ func buildMSSQLQuery(cfg *config.ListConfig) (string, []any, []string, error) {
 		return mssqlIndexes(cfg)
 	case ObjectTriggers:
 		return mssqlTriggers(cfg)
-	case ObjectRoutines:
+	case ObjectProcedures, ObjectFunctions, ObjectRoutines:
 		return mssqlRoutines(cfg)
 	default:
 		return "", nil, nil, errors.Errorf("unknown object %q: expected one of %s", cfg.Object, strings.Join(objectOrder, ", "))
@@ -187,7 +187,7 @@ JOIN sys.schemas s ON s.schema_id = o.schema_id` + where + " ORDER BY s.name, tr
 
 func mssqlRoutines(cfg *config.ListConfig) (string, []any, []string, error) {
 	conds := mssqlScopedSchema("s.name", cfg)
-	switch cfg.Type {
+	switch routineType(cfg) {
 	case "", "all":
 		// "all" means procedures and functions, not every sys.objects row —
 		// tables, constraints and queues live there too and are not routines.
@@ -197,7 +197,7 @@ func mssqlRoutines(cfg *config.ListConfig) (string, []any, []string, error) {
 	case "function":
 		conds = append(conds, condition{clause: "o.type IN ('FN','IF','TF')"})
 	default:
-		return "", nil, nil, errors.Errorf("invalid --type %q: must be one of procedure/function/all", cfg.Type)
+		return "", nil, nil, errors.Errorf("invalid routine type %q", routineType(cfg))
 	}
 	conds = append(conds, mssqlPatternCondition("o.name", cfg.Pattern)...)
 	where, args := whereClause(conds)

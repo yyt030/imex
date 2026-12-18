@@ -190,15 +190,14 @@ func registerCompareObjectFlags(cmd *cobra.Command, cfg *config.CompareConfig) {
 
 // newCompareObjectCmd builds `imex compare table` (alias `tab`): the structural
 // half of the bare compare, with no data digest. It is the explicit long-form
-// spelling of the legacy `imex compare` structure comparison. The former name
-// `object` and its alias `obj` are kept as compatibility aliases (the command
-// was named `compare object` in v0.77.0); `table`/`tab` are the canonical names
-// and are what help advertises.
+// spelling of the legacy `imex compare` structure comparison. `table`/`tab` are
+// the canonical names and are what help advertises; the old `object`/`obj`
+// compatibility aliases were retired (no longer resolve).
 func newCompareObjectCmd() *cobra.Command {
 	cfg := config.NewCompareConfig()
 	cmd := &cobra.Command{
 		Use:     "table",
-		Aliases: []string{"tab", "obj", "object"},
+		Aliases: []string{"tab"},
 		Short:   "Compare two tables' structure (attributes, columns, keys, indexes)",
 		Long: `Compare the structure of two tables and print their differences — the
 structural half of ` + "`imex compare`" + `, with no data digest.
@@ -260,6 +259,7 @@ func runCompareObject(cmd *cobra.Command, cfg *config.CompareConfig) error {
 // newCompareDataCmd builds `imex compare data`: the full-table data-digest half
 // of the bare compare's --data flag, but as a standalone report with its own
 // verdict. It shares connection/catalogue setup with object and the bare command.
+// It has no short alias — `data` is already short and unambiguous.
 func newCompareDataCmd() *cobra.Command {
 	cfg := config.NewCompareConfig()
 	cmd := &cobra.Command{

@@ -232,7 +232,7 @@ func TestListAndShowRefusals(t *testing.T) {
 		if object == list.ObjectColumns || object == list.ObjectIndexes {
 			cfg.Table = "rt"
 		}
-		if object == list.ObjectTables || object == list.ObjectRoutines {
+		if object == list.ObjectTables {
 			cfg.Type = "all"
 		}
 		if err := validateListConfig(cfg); err != nil {
@@ -700,8 +700,8 @@ func TestEngineRequired(t *testing.T) {
 	}
 }
 
-// TestEngineFlagFace pins the --engine flag on the eighteen help faces that carry
-// it: export, import, the nine `list` objects and the seven `show` kinds. The
+// TestEngineFlagFace pins the --engine flag on the nineteen help faces that carry
+// it: export, import, the ten `list` objects and the seven `show` kinds. The
 // engine is required, so the flag has an empty default (no "(default ...)" in
 // help) and the usage says so; -E is its shorthand and the usage text (which
 // names both the requirement and IMEX_ENGINE) is what docs/cli-oracle.txt quotes.
@@ -716,8 +716,8 @@ func TestEngineFlagFace(t *testing.T) {
 	for _, sub := range newShowCmd().Commands() {
 		faces["show "+sub.Use] = sub
 	}
-	if len(faces) != 18 {
-		t.Fatalf("engine flag faces = %d, want 18: %v", len(faces), faces)
+	if len(faces) != 19 {
+		t.Fatalf("engine flag faces = %d, want 19: %v", len(faces), faces)
 	}
 	for name, cmd := range faces {
 		f := cmd.Flags().Lookup("engine")
@@ -756,14 +756,15 @@ func TestDMSurfaceRefusals(t *testing.T) {
 	const dmListReason = "Dameng Oracle mode has no event scheduler, so there is no scheduled event to list; scheduled work lives in the DM job package"
 	served := map[string]bool{
 		"databases": true, "schemas": true, "tables": true, "views": true,
-		"columns": true, "indexes": true, "triggers": true, "routines": true,
+		"columns": true, "indexes": true, "triggers": true,
+		"procedures": true, "functions": true,
 	}
 	for _, object := range list.Objects() {
 		cfg := dmList(object)
 		if object == "columns" || object == "indexes" {
 			cfg.Table = "RT"
 		}
-		if object == "tables" || object == "routines" {
+		if object == "tables" {
 			cfg.Type = "all"
 		}
 		err := validateListConfig(cfg)

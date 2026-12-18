@@ -47,9 +47,11 @@ type showFixtures struct {
 }
 
 func (f *showFixtures) names() map[string]string {
+	// Keyed by the canonical full name; view has no CLI alias, and the full
+	// names are the stable spelling across alias renames.
 	return map[string]string{
-		"tab": f.table, "vws": f.view, "trg": f.trigger,
-		"evt": f.event, "prc": f.proc, "fcn": f.fn,
+		"table": f.table, "view": f.view, "trigger": f.trigger,
+		"event": f.event, "procedure": f.proc, "function": f.fn,
 	}
 }
 
@@ -86,9 +88,11 @@ func newShowFixtures(t *testing.T, env *cliEnv) *showFixtures {
 	return f
 }
 
-// kindExpectation ties a CLI kind name to the SHOW statement behind it.
+// kindExpectation ties a CLI kind alias to the SHOW statement behind it.
+// alias is the CLI short name to invoke; for a kind without one (view) the full
+// name is used instead. full is the canonical spelling used as the names key.
 type kindExpectation struct {
-	short, full, statement string
+	alias, full, statement string
 }
 
 func TestShowCLIKinds(t *testing.T) {
@@ -97,18 +101,18 @@ func TestShowCLIKinds(t *testing.T) {
 
 	kinds := []kindExpectation{
 		{"tab", "table", "SHOW CREATE TABLE"},
-		{"vws", "view", "SHOW CREATE VIEW"},
+		{"view", "view", "SHOW CREATE VIEW"},
 		{"trg", "trigger", "SHOW CREATE TRIGGER"},
 		{"evt", "event", "SHOW CREATE EVENT"},
-		{"prc", "procedure", "SHOW CREATE PROCEDURE"},
-		{"fcn", "function", "SHOW CREATE FUNCTION"},
+		{"proc", "procedure", "SHOW CREATE PROCEDURE"},
+		{"func", "function", "SHOW CREATE FUNCTION"},
 	}
 
 	for _, k := range kinds {
-		t.Run(k.short, func(t *testing.T) {
-			name := fix.names()[k.short]
+		t.Run(k.alias, func(t *testing.T) {
+			name := fix.names()[k.full]
 			// info level so the interaction echo, which lives at info, is visible.
-			out, errOut, code := env.runShowCLI(t, "--log-level", "info", k.short, name)
+			out, errOut, code := env.runShowCLI(t, "--log-level", "info", k.alias, name)
 			if code != 0 {
 				t.Fatalf("exit %d, stderr:\n%s", code, errOut)
 			}
@@ -140,7 +144,7 @@ func TestShowCLIKinds(t *testing.T) {
 				t.Fatalf("alias %s exit %d, stderr:\n%s", k.full, code, fullErr)
 			}
 			if full != out {
-				t.Errorf("alias %s differs from %s:\n%s\n%s", k.full, k.short, full, out)
+				t.Errorf("alias %s differs from %s:\n%s\n%s", k.full, k.alias, full, out)
 			}
 		})
 	}
@@ -153,10 +157,12 @@ func TestShowCLINeverPrintsSessionAttributes(t *testing.T) {
 	env := newCLILive(t)
 	fix := newShowFixtures(t, env)
 
-	for _, short := range []string{"trg", "evt", "prc", "fcn"} {
-		t.Run(short, func(t *testing.T) {
-			name := fix.names()[short]
-			out, errOut, code := env.runShowCLI(t, short, name)
+	for _, tc := range []struct{ alias, full string }{
+		{"trg", "trigger"}, {"evt", "event"}, {"proc", "procedure"}, {"func", "function"},
+	} {
+		t.Run(tc.alias, func(t *testing.T) {
+			name := fix.names()[tc.full]
+			out, errOut, code := env.runShowCLI(t, tc.alias, name)
 			if code != 0 {
 				t.Fatalf("exit %d, stderr:\n%s", code, errOut)
 			}
@@ -318,8 +324,8 @@ func TestShowHelpStaysReadable(t *testing.T) {
 		t.Skip("TestMain builds the CLI binary only for the live suite")
 	}
 	surfaces := [][]string{{"--help"}}
-	for _, short := range []string{"tab", "vws", "trg", "evt", "prc", "fcn"} {
-		surfaces = append(surfaces, []string{short, "--help"})
+	for _, alias := range []string{"tab", "view", "trg", "evt", "proc", "func"} {
+		surfaces = append(surfaces, []string{alias, "--help"})
 	}
 	for _, args := range surfaces {
 		cmd := exec.Command(cliBinary, append([]string{"show"}, args...)...)
@@ -339,7 +345,7 @@ func TestShowHelpStaysReadable(t *testing.T) {
 }
 
 // TestShowAppearsInTheRootHelp keeps the new command visible where a user looks
-// for it, with the three-letter kinds as the registered names.
+// for it, with the canonical full-name kinds as the registered names.
 func TestShowAppearsInTheRootHelp(t *testing.T) {
 	if os.Getenv("IMEX_TEST_DSN") == "" {
 		t.Skip("TestMain builds the CLI binary only for the live suite")
@@ -359,9 +365,9 @@ func TestShowAppearsInTheRootHelp(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("show --help exit %d", code)
 	}
-	for _, short := range []string{"tab", "vws", "trg", "evt", "prc", "fcn"} {
-		if !strings.Contains(parent, short) {
-			t.Errorf("show help does not list kind %q:\n%s", short, parent)
+	for _, full := range []string{"table", "view", "trigger", "event", "procedure", "function"} {
+		if !strings.Contains(parent, full) {
+			t.Errorf("show help does not list kind %q:\n%s", full, parent)
 		}
 	}
 }

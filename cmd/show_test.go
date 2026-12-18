@@ -19,18 +19,27 @@ func validShowCfg() *config.ShowConfig {
 }
 
 func TestShowKindNamesAreUnique(t *testing.T) {
+	// CLI-visible names are the canonical full name plus the short alias. An
+	// alias may equal the internal Short key (tab/trg/evt), so the key is not a
+	// separate CLI name and is deliberately excluded here.
 	seen := map[string]string{}
 	for _, k := range show.Kinds() {
-		for _, name := range []string{k.Short, k.Full} {
+		names := []string{k.Full}
+		if k.Alias != "" {
+			names = append(names, k.Alias)
+		}
+		for _, name := range names {
 			if other, dup := seen[name]; dup {
-				t.Errorf("name %q claimed by %s and %s", name, other, k.Short)
+				t.Errorf("name %q claimed by %s and %s", name, other, k.Full)
 			}
-			seen[name] = k.Short
+			seen[name] = k.Full
 		}
 	}
-	// `show evt` and `show tab` must not collide with each other either.
-	if len(seen) != 2*len(show.Kinds()) {
-		t.Errorf("names = %d, want %d", len(seen), 2*len(show.Kinds()))
+	// One full name per kind, plus one alias for every kind that has one (all
+	// but view).
+	want := len(show.Kinds()) + len(show.Aliases())
+	if len(seen) != want {
+		t.Errorf("names = %d, want %d", len(seen), want)
 	}
 }
 
@@ -40,16 +49,21 @@ func TestShowCommandTree(t *testing.T) {
 		t.Fatalf("subcommands = %d, want %d", len(cmd.Commands()), len(show.Kinds()))
 	}
 	for _, k := range show.Kinds() {
-		for _, name := range []string{k.Short, k.Full} {
+		// Each kind resolves by its full name and, when present, its CLI alias.
+		names := []string{k.Full}
+		if k.Alias != "" {
+			names = append(names, k.Alias)
+		}
+		for _, name := range names {
 			found, _, err := cmd.Find([]string{name})
 			if err != nil {
 				t.Errorf("%q: %v", name, err)
 				continue
 			}
-			// Cobra reports the registered Use, which is the three-letter name; the
-			// English word only works as an alias.
-			if found.Name() != k.Short {
-				t.Errorf("%q resolved to %q, want %q", name, found.Name(), k.Short)
+			// Cobra reports the registered Use, which is the canonical full name;
+			// the short name only works as an alias.
+			if found.Name() != k.Full {
+				t.Errorf("%q resolved to %q, want %q", name, found.Name(), k.Full)
 			}
 		}
 	}
@@ -57,7 +71,11 @@ func TestShowCommandTree(t *testing.T) {
 
 func TestShowKindCommandsRegisterTheChannelFlags(t *testing.T) {
 	for _, k := range show.Kinds() {
-		for _, name := range []string{k.Short, k.Full} {
+		names := []string{k.Full}
+		if k.Alias != "" {
+			names = append(names, k.Alias)
+		}
+		for _, name := range names {
 			cmd := newShowCmd()
 			found, _, err := cmd.Find([]string{name})
 			if err != nil {
@@ -115,7 +133,7 @@ func TestShowWithoutKindIsUsageError(t *testing.T) {
 	if err == nil || !common.IsUsageError(err) {
 		t.Fatalf("got %v, want a usage error", err)
 	}
-	want := "show needs an object subcommand: " + strings.Join(show.ShortNames(), ", ")
+	want := "show needs an object subcommand: " + strings.Join(show.FullNames(), ", ")
 	if err.Error() != want {
 		t.Errorf("error = %q, want %q", err.Error(), want)
 	}
@@ -133,10 +151,10 @@ func TestShowUnknownKindIsUsageError(t *testing.T) {
 	if !strings.Contains(err.Error(), `unknown object subcommand "tabel"`) {
 		t.Errorf("error = %v", err)
 	}
-	// The message must list the names a user can type.
-	for _, short := range show.ShortNames() {
-		if !strings.Contains(err.Error(), short) {
-			t.Errorf("error omits kind %q: %v", short, err)
+	// The message must list the canonical names a user can type.
+	for _, full := range show.FullNames() {
+		if !strings.Contains(err.Error(), full) {
+			t.Errorf("error omits kind %q: %v", full, err)
 		}
 	}
 }
@@ -241,7 +259,11 @@ func TestShowHelpLinesStayWithinTheLimit(t *testing.T) {
 	kinds := show.Kinds()
 	surfaces := [][]string{{"--help"}}
 	for _, k := range kinds {
-		surfaces = append(surfaces, []string{k.Short, "--help"})
+		name := k.Full
+		if k.Alias != "" {
+			name = k.Alias
+		}
+		surfaces = append(surfaces, []string{name, "--help"})
 	}
 	for _, args := range surfaces {
 		cmd := newShowCmd()

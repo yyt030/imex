@@ -210,24 +210,29 @@ func TestListCLIObjects(t *testing.T) {
 		}
 	})
 
-	t.Run("routines", func(t *testing.T) {
-		out, _, code := env.runListCLI(t, "routines")
+	t.Run("procedures", func(t *testing.T) {
+		out, _, code := env.runListCLI(t, "procedures")
 		if code != 0 {
 			t.Fatalf("exit %d", code)
 		}
 		if !strings.Contains(out, proc) || !strings.Contains(out, "PROCEDURE") {
 			t.Errorf("procedure %q missing:\n%s", proc, out)
 		}
+		if strings.Contains(out, fn) {
+			t.Errorf("procedures listed function %q:\n%s", fn, out)
+		}
+	})
+
+	t.Run("functions", func(t *testing.T) {
+		out, _, code := env.runListCLI(t, "functions")
+		if code != 0 {
+			t.Fatalf("exit %d", code)
+		}
 		if !strings.Contains(out, fn) || !strings.Contains(out, "FUNCTION") {
 			t.Errorf("function %q missing:\n%s", fn, out)
 		}
-
-		onlyProc, _, code := env.runListCLI(t, "routines", "--type", "procedure")
-		if code != 0 {
-			t.Fatalf("--type procedure exit %d", code)
-		}
-		if strings.Contains(onlyProc, fn) {
-			t.Errorf("--type procedure listed function %q:\n%s", fn, onlyProc)
+		if strings.Contains(out, proc) {
+			t.Errorf("functions listed procedure %q:\n%s", proc, out)
 		}
 	})
 

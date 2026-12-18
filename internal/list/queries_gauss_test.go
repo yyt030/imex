@@ -61,7 +61,7 @@ func TestBuildGaussIndexesAvoidsLateral(t *testing.T) {
 func TestGaussDelegatesOtherObjects(t *testing.T) {
 	for _, object := range []string{
 		ObjectDatabases, ObjectSchemas, ObjectTables, ObjectViews,
-		ObjectColumns, ObjectTriggers, ObjectRoutines,
+		ObjectColumns, ObjectTriggers, ObjectProcedures, ObjectFunctions,
 	} {
 		newCfg := func(engine string) *config.ListConfig {
 			c := config.NewListConfig()

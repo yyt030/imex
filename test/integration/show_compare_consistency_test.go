@@ -2,7 +2,7 @@ package integration
 
 // Live consistency tests for `show` vs `compare`.
 //
-// The definition-comparison subcommands (`compare vws/trg/evt/prc/fcn/sch`)
+// The definition-comparison subcommands (`compare sche/trg/evt/proc/func`, plus view)
 // read each side's DDL through the exact same path `show <kind>` uses:
 // show.Run with --sql-dialect auto. That shared path is the whole point — a
 // `show`-visible definition must be what `compare` compares. These tests pin
@@ -174,12 +174,12 @@ func TestLive_ShowCompareSameSource(t *testing.T) {
 		kind string
 		obj  string // object reference for both show and compare -t/--to-table
 	}{
-		{"sch", f.db},
-		{"vws", f.viewA},
+		{"sche", f.db},
+		{"view", f.viewA},
 		{"trg", f.trigger},
 		{"evt", f.event},
-		{"prc", f.proc},
-		{"fcn", f.fn},
+		{"proc", f.proc},
+		{"func", f.fn},
 	}
 	for _, tc := range cases {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -218,11 +218,11 @@ func TestLive_ShowCompareRealDiff(t *testing.T) {
 	c := liveCmpConn(t)
 	f := newShowDefConsistencyFixtures(t, env)
 
-	showA, showErrA, code := runIMEXSplit(t, c.showDefArgs("vws", f.viewA, f.db))
+	showA, showErrA, code := runIMEXSplit(t, c.showDefArgs("view", f.viewA, f.db))
 	if code != 0 {
 		t.Fatalf("show view A exit %d\nstderr:\n%s", code, showErrA)
 	}
-	showB, showErrB, code := runIMEXSplit(t, c.showDefArgs("vws", f.viewB, f.db))
+	showB, showErrB, code := runIMEXSplit(t, c.showDefArgs("view", f.viewB, f.db))
 	if code != 0 {
 		t.Fatalf("show view B exit %d\nstderr:\n%s", code, showErrB)
 	}
@@ -234,13 +234,13 @@ func TestLive_ShowCompareRealDiff(t *testing.T) {
 		t.Fatalf("the two fixtures were expected to differ, but their show output normalised identically")
 	}
 
-	stdout, stderr, code := runIMEXSplit(t, c.compareDefArgs("vws", f.db, f.viewA, f.db, f.viewB))
+	stdout, stderr, code := runIMEXSplit(t, c.compareDefArgs("view", f.db, f.viewA, f.db, f.viewB))
 	if code != 0 {
-		t.Fatalf("compare vws diff exit %d\nstderr:\n%s", code, stderr)
+		t.Fatalf("compare view diff exit %d\nstderr:\n%s", code, stderr)
 	}
 	sum := parseSummary(t, stdout)
 	if sum.match {
-		t.Fatalf("compare vws must report a difference, got match\n%s", stdout)
+		t.Fatalf("compare view must report a difference, got match\n%s", stdout)
 	}
 	if sum.same != expected.Counts.Same || sum.diff != expected.Counts.Diff {
 		t.Errorf("show-derived verdict != compare CLI verdict: show gave %d same/%d diff, CLI gave %d same/%d diff\nreport:\n%s",
@@ -248,9 +248,9 @@ func TestLive_ShowCompareRealDiff(t *testing.T) {
 	}
 
 	// --fail-on-diff turns the same normalised difference into exit 3.
-	_, stderr, code = runIMEXSplit(t, c.compareDefArgs("vws", f.db, f.viewA, f.db, f.viewB, "--fail-on-diff"))
+	_, stderr, code = runIMEXSplit(t, c.compareDefArgs("view", f.db, f.viewA, f.db, f.viewB, "--fail-on-diff"))
 	if code != 3 {
-		t.Fatalf("compare vws --fail-on-diff exit = %d, want 3\nstderr:\n%s", code, stderr)
+		t.Fatalf("compare view --fail-on-diff exit = %d, want 3\nstderr:\n%s", code, stderr)
 	}
 }
 
@@ -271,21 +271,16 @@ func TestLive_ShowCompareKindParity(t *testing.T) {
 		t.Fatalf("compare --help: %v\n%s", err, compareHelp)
 	}
 
-	// show.ShortNames() is the registration source of truth for both trees;
-	// compare owns all of them, table via a typed subcommand and the others via
-	// newCompareDefinitionCmd. Assert each short name is reachable in both helps.
+	// Both show and compare register each kind under its canonical FULL name
+	// (three-letter short name kept as alias) — show via newShowKindCmd, compare
+	// via a typed table subcommand + newCompareDefinitionCmd for the rest.
+	// Assert both helps list the full name.
 	for _, k := range show.Kinds() {
-		if !helpListsCommand(string(showHelp), k.Short) {
-			t.Errorf("show --help does not list kind %q", k.Short)
+		if !helpListsCommand(string(showHelp), k.Full) {
+			t.Errorf("show --help does not list kind %q", k.Full)
 		}
-		want := k.Short
-		if k.Full == "table" {
-			// table is compared structurally; its canonical subcommand name is
-			// "table" (tab is an alias), so check the full name here.
-			want = k.Full
-		}
-		if !helpListsCommand(string(compareHelp), want) {
-			t.Errorf("compare --help does not list counterpart %q for show kind %q", want, k.Short)
+		if !helpListsCommand(string(compareHelp), k.Full) {
+			t.Errorf("compare --help does not list counterpart %q for show kind %q", k.Full, k.Short)
 		}
 	}
 }

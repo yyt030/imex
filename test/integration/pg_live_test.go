@@ -412,9 +412,9 @@ func TestPGLive_ListObjects(t *testing.T) {
 		})
 	}
 
-	// views, triggers and routines have nothing to report on a fresh table, and an
-	// empty result is still a successful run with a header.
-	for _, object := range []string{"views", "triggers", "routines"} {
+	// views, triggers, procedures and functions have nothing to report on a fresh
+	// table, and an empty result is still a successful run with a header.
+	for _, object := range []string{"views", "triggers", "procedures", "functions"} {
 		t.Run(object, func(t *testing.T) {
 			args := append([]string{"list", object}, env.base...)
 			out, code := env.runCLI(t, args...)

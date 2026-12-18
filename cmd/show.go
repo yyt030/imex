@@ -15,9 +15,10 @@ import (
 )
 
 // newShowCmd builds the show command tree: one subcommand per object kind, each
-// printing the definition of a single named object. The tree is rebuilt per kind
-// so `imex show tab --help` reads on its own, the way `imex list tab --help`
-// already does.
+// printing the definition of a single named object. Subcommands use the canonical
+// full name (table/view/schema/...) with the three-letter name kept as alias,
+// matching compare; the tree is rebuilt per kind so `imex show table --help`
+// reads on its own.
 func newShowCmd() *cobra.Command {
 	showCmd := &cobra.Command{
 		Use:   "show",
@@ -28,10 +29,10 @@ trigger, event, procedure or function.
 The definition goes to --output when it names a file, and to stdout otherwise.
 --messages only takes the log and the errors; it never receives the definition.
 
-  imex show tab users -D mydb
-  imex show vws v_orders -D mydb -o /backup/v_orders.sql
-  imex show sch appdb
-  imex show tab t_order -E dm -D APP --sql-dialect mysql
+  imex show table users -D mydb
+  imex show view v_orders -D mydb -o /backup/v_orders.sql
+  imex show schema appdb
+  imex show table t_order -E dm -D APP --sql-dialect mysql
 
 --sql-dialect prints a grammar other than the server's own. Today that is one
 pair: a Dameng table into MySQL, rebuilt from the catalogue rather than rewritten
@@ -51,7 +52,7 @@ Batches come from ` + "`imex list`" + `.`,
 			if len(args) == 0 {
 				return common.Usagef("%s", dispatchParentHint(cmd))
 			}
-			return common.Usagef("unknown object subcommand %q: expected one of %s", args[0], strings.Join(show.ShortNames(), ", "))
+			return common.Usagef("unknown object subcommand %q: expected one of %s", args[0], strings.Join(show.FullNames(), ", "))
 		},
 	}
 
@@ -64,14 +65,18 @@ Batches come from ` + "`imex list`" + `.`,
 func newShowKindCmd(kind show.Kind) *cobra.Command {
 	cfg := config.NewShowConfig()
 	cmd := &cobra.Command{
-		Use:          kind.Short,
-		Aliases:      []string{kind.Full},
+		Use:          kind.Full,
 		Short:        "Show the definition of one " + kind.Full,
 		Args:         exactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runShow(cmd, cfg, kind, args[0])
 		},
+	}
+	// A kind with no CLI short name (view) registers no alias at all. The
+	// engine-refusal key stays kind.Short regardless of the alias spelling.
+	if kind.Alias != "" {
+		cmd.Aliases = []string{kind.Alias}
 	}
 	registerShowFlags(cmd, cfg)
 	if kind.SingleName() {

@@ -81,7 +81,7 @@ func buildMySQLQuery(cfg *config.ListConfig) (string, []any, []string, error) {
 		return buildIndexes(cfg)
 	case ObjectTriggers:
 		return buildTriggers(cfg)
-	case ObjectRoutines:
+	case ObjectProcedures, ObjectFunctions, ObjectRoutines:
 		return buildRoutines(cfg)
 	case ObjectEvents:
 		return buildEvents(cfg)
@@ -232,15 +232,15 @@ func buildTriggers(cfg *config.ListConfig) (string, []any, []string, error) {
 
 func buildRoutines(cfg *config.ListConfig) (string, []any, []string, error) {
 	conds := scopedToSchema("ROUTINE_SCHEMA", cfg)
-	switch cfg.Type {
+	switch routineType(cfg) {
 	case "", "all":
-		// Procedures and functions.
+		// Procedures and functions (the internal catalog class).
 	case "procedure":
 		conds = append(conds, condition{clause: "ROUTINE_TYPE = 'PROCEDURE'"})
 	case "function":
 		conds = append(conds, condition{clause: "ROUTINE_TYPE = 'FUNCTION'"})
 	default:
-		return "", nil, nil, errors.Errorf("invalid --type %q: must be one of procedure/function/all", cfg.Type)
+		return "", nil, nil, errors.Errorf("invalid routine type %q", routineType(cfg))
 	}
 	conds = append(conds, patternCondition("ROUTINE_NAME", cfg.Pattern)...)
 

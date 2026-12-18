@@ -342,19 +342,18 @@ func TestIgnoreFlags(t *testing.T) {
 			t.Errorf("validateCompareConfig with unknown attr = %v, want usage error", err)
 		}
 	})
-	t.Run("compat alias reaches table subcommand with both flags", func(t *testing.T) {
+	t.Run("table subcommand carries both ignore flags", func(t *testing.T) {
 		// The bare command is a pure parent now; ignore flags live on table.
-		// The old `object` name is a compatibility alias and must still resolve.
-		leaf, _, err := rootCmd.Find([]string{"cmp", "object", "--ignore-columns", "id", "--ignore-attrs", "comment"})
+		leaf, _, err := rootCmd.Find([]string{"cmp", "table", "--ignore-columns", "id", "--ignore-attrs", "comment"})
 		if err != nil {
-			t.Fatalf("Find(cmp object --ignore-*): %v", err)
+			t.Fatalf("Find(cmp table --ignore-*): %v", err)
 		}
 		if leaf.Name() != "table" {
 			t.Fatalf("resolved to %q, want table", leaf.Name())
 		}
 		for _, name := range []string{"ignore-columns", "ignore-attrs"} {
 			if leaf.Flags().Lookup(name) == nil {
-				t.Errorf("cmp object (compat alias) has no --%s flag", name)
+				t.Errorf("cmp table has no --%s flag", name)
 			}
 		}
 	})
@@ -366,7 +365,7 @@ func TestIgnoreFlags(t *testing.T) {
 // subcommands). Full-table digest comparison is now the standalone `compare
 // data` subcommand, so there is no combined path left to keep in sync.
 func TestDataFlagRemoved(t *testing.T) {
-	entries := [][]string{{"compare"}, {"cmp"}, {"compare", "object"}, {"cmp", "obj"}, {"compare", "data"}, {"cmp", "data"}}
+	entries := [][]string{{"compare"}, {"cmp"}, {"compare", "table"}, {"cmp", "tab"}, {"compare", "data"}, {"cmp", "data"}}
 	for _, path := range entries {
 		leaf, _, err := rootCmd.Find(path)
 		if err != nil {

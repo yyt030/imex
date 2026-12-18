@@ -69,13 +69,13 @@ func buildDMQuery(cfg *config.ListConfig) (string, []any, []string, error) {
 		return buildDMIndexes(cfg)
 	case ObjectTriggers:
 		return buildDMTriggers(cfg)
-	case ObjectRoutines:
+	case ObjectProcedures, ObjectFunctions, ObjectRoutines:
 		return buildDMRoutines(cfg)
 	default:
 		// `imex list` refuses these objects before it dials, with the same words
 		// (backend.Refusals for CmdList). This branch is the library-level wall a
 		// hand-built config hits, so the two must not drift.
-		return "", nil, nil, errors.Errorf("list %s is not supported with --engine dm: this object has not been measured against Dameng Oracle-mode catalog; supported objects are databases, schemas, tables, views, columns, indexes, triggers and routines", cfg.Object)
+		return "", nil, nil, errors.Errorf("list %s is not supported with --engine dm: this object has not been measured against Dameng Oracle-mode catalog; supported objects are databases, schemas, tables, views, columns, indexes, triggers, procedures and functions", cfg.Object)
 	}
 }
 
@@ -329,7 +329,7 @@ func buildDMTriggers(cfg *config.ListConfig) (string, []any, []string, error) {
 // all), so it prints empty rather than borrowing PostgreSQL's volatility guess.
 func buildDMRoutines(cfg *config.ListConfig) (string, []any, []string, error) {
 	conds := []condition{{clause: "PROCEDURE_NAME IS NULL"}}
-	switch cfg.Type {
+	switch routineType(cfg) {
 	case "", "all":
 		conds = append(conds, condition{clause: "OBJECT_TYPE IN ('PROCEDURE', 'FUNCTION')"})
 	case "procedure":
@@ -337,7 +337,7 @@ func buildDMRoutines(cfg *config.ListConfig) (string, []any, []string, error) {
 	case "function":
 		conds = append(conds, condition{clause: "OBJECT_TYPE = 'FUNCTION'"})
 	default:
-		return "", nil, nil, errors.Errorf("invalid --type %q: must be one of procedure/function/all", cfg.Type)
+		return "", nil, nil, errors.Errorf("invalid routine type %q", routineType(cfg))
 	}
 	conds = append(conds, dmScopedToSchema("OWNER", cfg)...)
 	conds = append(conds, dmPatternCondition("OBJECT_NAME", cfg.Pattern)...)

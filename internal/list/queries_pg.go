@@ -129,7 +129,7 @@ func buildPGQuery(cfg *config.ListConfig) (query string, args []any, columns []s
 		return buildPGIndexes(cfg)
 	case ObjectTriggers:
 		return buildPGTriggers(cfg)
-	case ObjectRoutines:
+	case ObjectProcedures, ObjectFunctions, ObjectRoutines:
 		return buildPGRoutines(cfg)
 	case ObjectEvents:
 		return "", nil, nil, errors.New("PostgreSQL has no event scheduler; events are a MySQL/MariaDB extension")
@@ -403,7 +403,7 @@ func buildPGRoutines(cfg *config.ListConfig) (string, []any, []string, error) {
 	// 'f' = function, 'p' = procedure, 'a' = aggregate, 'w' = window function.
 	b := &pgBuilder{}
 	conds := pgScopedToNamespace("n.nspname", cfg, b)
-	switch cfg.Type {
+	switch routineType(cfg) {
 	case "", "all":
 		conds = append(conds, "p.prokind IN ('f','p')")
 	case "procedure":
@@ -411,7 +411,7 @@ func buildPGRoutines(cfg *config.ListConfig) (string, []any, []string, error) {
 	case "function":
 		conds = append(conds, "p.prokind = 'f'")
 	default:
-		return "", nil, nil, errors.Errorf("invalid --type %q: must be one of procedure/function/all", cfg.Type)
+		return "", nil, nil, errors.Errorf("invalid routine type %q", routineType(cfg))
 	}
 	conds = append(conds, pgPatternCondition("p.proname", cfg.Pattern, b)...)
 

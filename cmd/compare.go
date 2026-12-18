@@ -26,9 +26,10 @@ func newCompareCmd() *cobra.Command {
 
   imex compare table    compare structure: table attributes, columns, keys, indexes
   imex compare data     compare full-table row digests (canonical, order-independent)
-  imex compare <kind>   compare object definitions (vws/trg/evt/prc/fcn/sch), normalised text
+  imex compare <kind>   compare object definitions (sche/trg/evt/proc/func), normalised text
   imex compare catalog  compare two offline snapshots from ` + "`" + `imex catalog snapshot` + "`" + ` (files only)
   imex compare profile  compare two data profiles from ` + "`" + `imex profile` + "`" + ` (files only)
+  imex compare variables  compare all server variables of two databases (live, byte-exact)
 
 Each of table/data/<kind> takes two objects. The left object is named by
 -E/-h/-P/-u/-p/-D plus -t/--table (the object name), exactly like the other read
@@ -46,14 +47,14 @@ side. The two env sets are independent: a right-side variable never falls back
 to its left-side counterpart.
 
 Running "imex compare" without a subcommand prints this hint and does not
-connect to either database. Pick table or data to run a comparison.`,
+connect to either database. Pick one of the subcommands to run a comparison.`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
-				return common.Usagef("compare needs a subcommand: table (structure) or data (row digests)")
+				return common.Usagef("compare needs a subcommand: table, data, catalog, profile, variables or a definition kind")
 			}
-			return common.Usagef("unknown subcommand %q: expected table or data", args[0])
+			return common.Usagef("unknown subcommand %q: expected table, data, catalog, profile, variables or a definition kind", args[0])
 		},
 	}
 
@@ -61,6 +62,7 @@ connect to either database. Pick table or data to run a comparison.`,
 	cmd.AddCommand(newCompareDataCmd())
 	cmd.AddCommand(newCompareCatalogCmd())
 	cmd.AddCommand(newCompareProfileCmd())
+	cmd.AddCommand(newCompareVariablesCmd())
 	for _, kind := range definitionKinds {
 		cmd.AddCommand(newCompareDefinitionCmd(kind))
 	}

@@ -726,14 +726,29 @@
 # v0.81.0 -> v0.82.0. MATCH sections go 19 -> 20 (the added sample body); the 21
 # historical DIFF sections and the frozen `## version` body stay untouched.
 # See requirements.md 284/285 and CONTEXT.md.
+
+# Re-baselined note 50 (2026-12-18): batch v0.83.0 — nine code rounds 286-294
+# (compare variables; cmp/show/list subcommand short-name cleanup; routines split;
+# 4-letter aliases; all-subcommand e2e tests) settled in one release. The three
+# compare/show/list families flipped to full-name canonical + short alias, so
+# `compare sch` -> `compare schema`, `show sch` -> `show schema`, `list dbs` ->
+# `list databases`, and `list routines` split into `list procedures`/`list functions`.
+# Aliases are now 3-4 letters (sche/proc/func/samp) with data/view having none.
+# Re-baselined the 26 help bodies whose bytes changed (compare/list/show families)
+# and added two new bodies (`## compare variables`, `## list functions`) verbatim
+# from the binary. Section count 42 -> 44; MATCH 20 -> 40; the 3 historical DIFF
+# bodies untouched by this batch (export, import, exec) plus the frozen `## version`
+# body stay as-is (21 historical DIFF -> 3). Y-档 minor v0.82.0 -> v0.83.0.
+# See requirements.md 286-295 and CONTEXT.md.
 ## compare
 Compare two tables with a dedicated subcommand for each kind of check.
 
   imex compare table    compare structure: table attributes, columns, keys, indexes
   imex compare data     compare full-table row digests (canonical, order-independent)
-  imex compare <kind>   compare object definitions (vws/trg/evt/prc/fcn/sch), normalised text
+  imex compare <kind>   compare object definitions (sche/trg/evt/proc/func), normalised text
   imex compare catalog  compare two offline snapshots from `imex catalog snapshot` (files only)
   imex compare profile  compare two data profiles from `imex profile` (files only)
+  imex compare variables  compare all server variables of two databases (live, byte-exact)
 
 Each of table/data/<kind> takes two objects. The left object is named by
 -E/-h/-P/-u/-p/-D plus -t/--table (the object name), exactly like the other read
@@ -751,7 +766,7 @@ side. The two env sets are independent: a right-side variable never falls back
 to its left-side counterpart.
 
 Running "imex compare" without a subcommand prints this hint and does not
-connect to either database. Pick table or data to run a comparison.
+connect to either database. Pick one of the subcommands to run a comparison.
 
 Usage:
   imex compare [flags]
@@ -763,14 +778,15 @@ Aliases:
 Available Commands:
   catalog     Compare two catalog snapshots (offline, file to file)
   data        Compare two tables' full-table data digests (order-independent)
-  evt         Compare two event definitions (normalised text)
-  fcn         Compare two function definitions (normalised text)
-  prc         Compare two procedure definitions (normalised text)
+  event       Compare two event definitions (normalised text)
+  function    Compare two function definitions (normalised text)
+  procedure   Compare two procedure definitions (normalised text)
   profile     Compare two data profiles (offline, file to file)
-  sch         Compare two schema definitions (normalised text)
+  schema      Compare two schema definitions (normalised text)
   table       Compare two tables' structure (attributes, columns, keys, indexes)
-  trg         Compare two trigger definitions (normalised text)
-  vws         Compare two view definitions (normalised text)
+  trigger     Compare two trigger definitions (normalised text)
+  variables   Compare all server variables of two databases (live, byte-exact)
+  view        Compare two view definitions (normalised text)
 
 Flags:
   -h, --help   help for compare
@@ -804,7 +820,7 @@ Usage:
   imex compare table [flags]
 
 Aliases:
-  table, tab, obj, object
+  table, tab
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -898,7 +914,8 @@ Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
-## compare sch
+
+## compare schema
 Compare the definitions of two schemas and print where they differ.
 
 This is a text-level comparison: there is no typed catalogue structure for a schema
@@ -913,22 +930,22 @@ only in a literal's capitalisation is not flagged.
 Because the comparison is textual, two different engines almost always define
 the same object in different grammar and will report DIFFER. It is most
 meaningful across two instances of the same engine (for example before and
-after a migration); use `imex show sch` on each side to inspect the exact server text.
+after a migration); use `imex show schema` on each side to inspect the exact server text.
 
 The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
 name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
 env > default). Not every engine defines every object kind: an unsupported
-kind is refused before dialling, with the same reason `show sch` gives.
+kind is refused before dialling, with the same reason `show schema` gives.
 
 The report goes to stdout, or --output when named. With --show-same the aligned
 matching lines are listed too. With --fail-on-diff a normalised difference
 exits 3 for CI gating.
 
 Usage:
-  imex compare sch [flags]
+  imex compare schema [flags]
 
 Aliases:
-  sch, schema
+  schema, sche
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -936,7 +953,7 @@ Flags:
       --default-charset string          Connection charset for the left table (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
-  -?, --help                            help for compare sch
+  -?, --help                            help for compare schema
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -964,7 +981,7 @@ Global Flags:
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## compare vws
+## compare view
 Compare the definitions of two views and print where they differ.
 
 This is a text-level comparison: there is no typed catalogue structure for a view
@@ -979,22 +996,19 @@ only in a literal's capitalisation is not flagged.
 Because the comparison is textual, two different engines almost always define
 the same object in different grammar and will report DIFFER. It is most
 meaningful across two instances of the same engine (for example before and
-after a migration); use `imex show vws` on each side to inspect the exact server text.
+after a migration); use `imex show view` on each side to inspect the exact server text.
 
 The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
 name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
 env > default). Not every engine defines every object kind: an unsupported
-kind is refused before dialling, with the same reason `show vws` gives.
+kind is refused before dialling, with the same reason `show view` gives.
 
 The report goes to stdout, or --output when named. With --show-same the aligned
 matching lines are listed too. With --fail-on-diff a normalised difference
 exits 3 for CI gating.
 
 Usage:
-  imex compare vws [flags]
-
-Aliases:
-  vws, view
+  imex compare view [flags]
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1002,7 +1016,7 @@ Flags:
       --default-charset string          Connection charset for the left table (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
-  -?, --help                            help for compare vws
+  -?, --help                            help for compare view
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1030,7 +1044,7 @@ Global Flags:
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## compare trg
+## compare trigger
 Compare the definitions of two triggers and print where they differ.
 
 This is a text-level comparison: there is no typed catalogue structure for a trigger
@@ -1045,22 +1059,22 @@ only in a literal's capitalisation is not flagged.
 Because the comparison is textual, two different engines almost always define
 the same object in different grammar and will report DIFFER. It is most
 meaningful across two instances of the same engine (for example before and
-after a migration); use `imex show trg` on each side to inspect the exact server text.
+after a migration); use `imex show trigger` on each side to inspect the exact server text.
 
 The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
 name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
 env > default). Not every engine defines every object kind: an unsupported
-kind is refused before dialling, with the same reason `show trg` gives.
+kind is refused before dialling, with the same reason `show trigger` gives.
 
 The report goes to stdout, or --output when named. With --show-same the aligned
 matching lines are listed too. With --fail-on-diff a normalised difference
 exits 3 for CI gating.
 
 Usage:
-  imex compare trg [flags]
+  imex compare trigger [flags]
 
 Aliases:
-  trg, trigger
+  trigger, trg
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1068,7 +1082,7 @@ Flags:
       --default-charset string          Connection charset for the left table (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
-  -?, --help                            help for compare trg
+  -?, --help                            help for compare trigger
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1096,7 +1110,7 @@ Global Flags:
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## compare evt
+## compare event
 Compare the definitions of two events and print where they differ.
 
 This is a text-level comparison: there is no typed catalogue structure for a event
@@ -1111,22 +1125,22 @@ only in a literal's capitalisation is not flagged.
 Because the comparison is textual, two different engines almost always define
 the same object in different grammar and will report DIFFER. It is most
 meaningful across two instances of the same engine (for example before and
-after a migration); use `imex show evt` on each side to inspect the exact server text.
+after a migration); use `imex show event` on each side to inspect the exact server text.
 
 The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
 name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
 env > default). Not every engine defines every object kind: an unsupported
-kind is refused before dialling, with the same reason `show evt` gives.
+kind is refused before dialling, with the same reason `show event` gives.
 
 The report goes to stdout, or --output when named. With --show-same the aligned
 matching lines are listed too. With --fail-on-diff a normalised difference
 exits 3 for CI gating.
 
 Usage:
-  imex compare evt [flags]
+  imex compare event [flags]
 
 Aliases:
-  evt, event
+  event, evt
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1134,7 +1148,7 @@ Flags:
       --default-charset string          Connection charset for the left table (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
-  -?, --help                            help for compare evt
+  -?, --help                            help for compare event
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1162,7 +1176,7 @@ Global Flags:
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## compare prc
+## compare procedure
 Compare the definitions of two procedures and print where they differ.
 
 This is a text-level comparison: there is no typed catalogue structure for a procedure
@@ -1177,22 +1191,22 @@ only in a literal's capitalisation is not flagged.
 Because the comparison is textual, two different engines almost always define
 the same object in different grammar and will report DIFFER. It is most
 meaningful across two instances of the same engine (for example before and
-after a migration); use `imex show prc` on each side to inspect the exact server text.
+after a migration); use `imex show procedure` on each side to inspect the exact server text.
 
 The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
 name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
 env > default). Not every engine defines every object kind: an unsupported
-kind is refused before dialling, with the same reason `show prc` gives.
+kind is refused before dialling, with the same reason `show procedure` gives.
 
 The report goes to stdout, or --output when named. With --show-same the aligned
 matching lines are listed too. With --fail-on-diff a normalised difference
 exits 3 for CI gating.
 
 Usage:
-  imex compare prc [flags]
+  imex compare procedure [flags]
 
 Aliases:
-  prc, procedure
+  procedure, proc
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1200,7 +1214,7 @@ Flags:
       --default-charset string          Connection charset for the left table (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
-  -?, --help                            help for compare prc
+  -?, --help                            help for compare procedure
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1228,7 +1242,7 @@ Global Flags:
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## compare fcn
+## compare function
 Compare the definitions of two functions and print where they differ.
 
 This is a text-level comparison: there is no typed catalogue structure for a function
@@ -1243,22 +1257,22 @@ only in a literal's capitalisation is not flagged.
 Because the comparison is textual, two different engines almost always define
 the same object in different grammar and will report DIFFER. It is most
 meaningful across two instances of the same engine (for example before and
-after a migration); use `imex show fcn` on each side to inspect the exact server text.
+after a migration); use `imex show function` on each side to inspect the exact server text.
 
 The left object is named by -E/-h/-P/-u/-p/-D plus -t/--table (here the object
 name); the right by the matching --to-* flags (also IMEX_TO_*, explicit flag >
 env > default). Not every engine defines every object kind: an unsupported
-kind is refused before dialling, with the same reason `show fcn` gives.
+kind is refused before dialling, with the same reason `show function` gives.
 
 The report goes to stdout, or --output when named. With --show-same the aligned
 matching lines are listed too. With --fail-on-diff a normalised difference
 exits 3 for CI gating.
 
 Usage:
-  imex compare fcn [flags]
+  imex compare function [flags]
 
 Aliases:
-  fcn, function
+  function, func
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1266,7 +1280,7 @@ Flags:
       --default-charset string          Connection charset for the left table (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --fail-on-diff                    Exit with code 3 when the object definitions differ (after normalisation)
-  -?, --help                            help for compare fcn
+  -?, --help                            help for compare function
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1287,6 +1301,68 @@ Flags:
       --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
       --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
       --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## compare variables
+Read every server-level variable from two live databases and report
+where they differ. Variables are compared literally: names pair by exact text
+and values must be byte-equal to count as the same. Nothing is ignored or
+normalised — a difference in one variable is reported even if the two engines
+spell the same concept differently.
+
+  imex compare variables -E mysql -h db1 -u root -p pw \
+      --to-engine mysql --to-host db2 --to-user root --to-password pw
+
+The left side is named by -E/-h/-P/-u/-p (and -D, optional: server variables are
+instance-level); the right by the matching --to-* flags (also IMEX_TO_*, with
+the same explicit-flag > env > default rule). The two sides may be different
+engines, though variable names differ most across engines.
+
+Each engine exposes its settings through its own catalogue: MySQL/MariaDB/
+OceanBase via SHOW GLOBAL VARIABLES, PostgreSQL/GaussDB via pg_settings,
+Dameng via V$PARAMETER, SQL Server via sys.configurations. Variables present
+on only one side are reported as LEFT ONLY / RIGHT ONLY.
+
+The report goes to stdout, or --output when named. With --show-same the matching
+variables are listed too. With --fail-on-diff any difference exits 3 for CI
+gating.
+
+Usage:
+  imex compare variables [flags]
+
+Aliases:
+  variables, vars
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database of the left connection (optional; variables are instance-level)
+      --default-charset string          Connection charset for the left connection (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-on-diff                    Exit with code 3 when any server variable differs
+  -?, --help                            help for compare variables
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --show-same                       Also list variables that match (default: differences only)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+      --to-database string              Database of the right connection (optional; also IMEX_TO_DATABASE)
+      --to-default-charset string       Connection charset for the right connection (default "utf8mb4")
+      --to-engine string                Engine of the right connection (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right connection (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right connection (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right connection (also IMEX_TO_PORT) (default 3306)
+      --to-user string                  Username for the right connection (also IMEX_TO_USER) (default "root")
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
@@ -1448,12 +1524,12 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## list
-List databases, schemas, tables, views, columns, indexes, triggers, routines or events.
+List databases, schemas, tables, views, columns, indexes, triggers, procedures, functions or events.
 
 The result goes to --output when it names a file, and to stdout otherwise.
 --messages only takes the log and the errors; it never receives the result:
-  imex list tab -D mydb
-  imex list tab -D mydb -o /backup/tables.txt
+  imex list tables -D mydb
+  imex list tables -D mydb -o /backup/tables.txt
 
 list databases names the databases the server holds (one row on Dameng, where an
 instance owns a single database); list schemas names the schemas inside them.
@@ -1466,21 +1542,22 @@ Usage:
   imex list [command]
 
 Available Commands:
-  col         List columns of a table
-  dbs         List databases
-  evt         List scheduled events
-  idx         List indexes of a table
-  rtn         List stored procedures and functions
-  sch         List schemas
-  tab         List tables
-  trg         List triggers
-  vws         List views
+  columns     List columns of a table
+  databases   List databases
+  events      List scheduled events
+  functions   List stored functions
+  indexes     List indexes of a table
+  procedures  List stored procedures
+  schemas     List schemas
+  tables      List tables
+  triggers    List triggers
+  views       List views
 
 Flags:
   -h, --help   help for list
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
@@ -1490,10 +1567,10 @@ Use "imex list [command] --help" for more information about a command.
 List databases
 
 Usage:
-  imex list dbs [flags]
+  imex list databases [flags]
 
 Aliases:
-  dbs, databases
+  databases, dbs
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1501,7 +1578,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for list dbs
+  -?, --help                            help for list databases
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1516,7 +1593,7 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
@@ -1524,10 +1601,10 @@ Global Flags:
 List schemas
 
 Usage:
-  imex list sch [flags]
+  imex list schemas [flags]
 
 Aliases:
-  sch, schemas
+  schemas, sche
 
 Flags:
       --all                             Include system schemas when --database is not given
@@ -1536,7 +1613,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for list sch
+  -?, --help                            help for list schemas
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1551,7 +1628,7 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
@@ -1559,10 +1636,10 @@ Global Flags:
 List tables
 
 Usage:
-  imex list tab [flags]
+  imex list tables [flags]
 
 Aliases:
-  tab, tables
+  tables, tab
 
 Flags:
       --all                             Include system schemas when --database is not given
@@ -1571,7 +1648,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for list tab
+  -?, --help                            help for list tables
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1587,7 +1664,7 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
@@ -1595,10 +1672,7 @@ Global Flags:
 List views
 
 Usage:
-  imex list vws [flags]
-
-Aliases:
-  vws, views
+  imex list views [flags]
 
 Flags:
       --all                             Include system schemas when --database is not given
@@ -1607,7 +1681,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for list vws
+  -?, --help                            help for list views
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1622,7 +1696,7 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
@@ -1630,10 +1704,10 @@ Global Flags:
 List columns of a table
 
 Usage:
-  imex list col [flags]
+  imex list columns [flags]
 
 Aliases:
-  col, columns
+  columns, col
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1641,7 +1715,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for list col
+  -?, --help                            help for list columns
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1657,7 +1731,7 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
@@ -1665,10 +1739,10 @@ Global Flags:
 List indexes of a table
 
 Usage:
-  imex list idx [flags]
+  imex list indexes [flags]
 
 Aliases:
-  idx, indexes
+  indexes, idx
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1676,7 +1750,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for list idx
+  -?, --help                            help for list indexes
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1692,7 +1766,7 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
@@ -1700,10 +1774,10 @@ Global Flags:
 List triggers
 
 Usage:
-  imex list trg [flags]
+  imex list triggers [flags]
 
 Aliases:
-  trg, triggers
+  triggers, trg
 
 Flags:
       --all                             Include system schemas when --database is not given
@@ -1712,7 +1786,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for list trg
+  -?, --help                            help for list triggers
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1728,18 +1802,18 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## list routines
-List stored procedures and functions
+## list procedures
+List stored procedures
 
 Usage:
-  imex list rtn [flags]
+  imex list procedures [flags]
 
 Aliases:
-  rtn, routines
+  procedures, proc
 
 Flags:
       --all                             Include system schemas when --database is not given
@@ -1748,7 +1822,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for list rtn
+  -?, --help                            help for list procedures
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1760,11 +1834,45 @@ Flags:
   -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
       --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
       --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
-      --type string                     Routine type: procedure, function or all (default "all")
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## list functions
+List stored functions
+
+Usage:
+  imex list functions [flags]
+
+Aliases:
+  functions, func
+
+Flags:
+      --all                             Include system schemas when --database is not given
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database to inspect (required for columns and indexes; also IMEX_DATABASE)
+      --default-charset string          Connection charset (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --header string                   Include the header row (on/off) (default "on")
+  -?, --help                            help for list functions
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the result to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+      --pattern string                  LIKE pattern for object names (% and _ are wildcards)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
@@ -1772,10 +1880,10 @@ Global Flags:
 List scheduled events
 
 Usage:
-  imex list evt [flags]
+  imex list events [flags]
 
 Aliases:
-  evt, events
+  events, evt
 
 Flags:
       --all                             Include system schemas when --database is not given
@@ -1784,7 +1892,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off) (default "on")
-  -?, --help                            help for list evt
+  -?, --help                            help for list events
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1799,7 +1907,7 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
@@ -1810,10 +1918,10 @@ trigger, event, procedure or function.
 The definition goes to --output when it names a file, and to stdout otherwise.
 --messages only takes the log and the errors; it never receives the definition.
 
-  imex show tab users -D mydb
-  imex show vws v_orders -D mydb -o /backup/v_orders.sql
-  imex show sch appdb
-  imex show tab t_order -E dm -D APP --sql-dialect mysql
+  imex show table users -D mydb
+  imex show view v_orders -D mydb -o /backup/v_orders.sql
+  imex show schema appdb
+  imex show table t_order -E dm -D APP --sql-dialect mysql
 
 --sql-dialect prints a grammar other than the server's own. Today that is one
 pair: a Dameng table into MySQL, rebuilt from the catalogue rather than rewritten
@@ -1833,32 +1941,32 @@ Usage:
   imex show [command]
 
 Available Commands:
-  evt         Show the definition of one event
-  fcn         Show the definition of one function
-  prc         Show the definition of one procedure
-  sch         Show the definition of one schema
-  tab         Show the definition of one table
-  trg         Show the definition of one trigger
-  vws         Show the definition of one view
+  event       Show the definition of one event
+  function    Show the definition of one function
+  procedure   Show the definition of one procedure
+  schema      Show the definition of one schema
+  table       Show the definition of one table
+  trigger     Show the definition of one trigger
+  view        Show the definition of one view
 
 Flags:
   -h, --help   help for show
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 Use "imex show [command] --help" for more information about a command.
 
-## show sch
+## show schema
 Show the definition of one schema
 
 Usage:
-  imex show sch [flags]
+  imex show schema [flags]
 
 Aliases:
-  sch, schema
+  schema, sche
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1866,7 +1974,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
-  -?, --help                            help for show sch
+  -?, --help                            help for show schema
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1881,18 +1989,18 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## show tab
+## show table
 Show the definition of one table
 
 Usage:
-  imex show tab [flags]
+  imex show table [flags]
 
 Aliases:
-  tab, table
+  table, tab
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1900,7 +2008,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
-  -?, --help                            help for show tab
+  -?, --help                            help for show table
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1915,18 +2023,15 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## show vws
+## show view
 Show the definition of one view
 
 Usage:
-  imex show vws [flags]
-
-Aliases:
-  vws, view
+  imex show view [flags]
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1934,7 +2039,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
-  -?, --help                            help for show vws
+  -?, --help                            help for show view
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1949,18 +2054,18 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## show trg
+## show trigger
 Show the definition of one trigger
 
 Usage:
-  imex show trg [flags]
+  imex show trigger [flags]
 
 Aliases:
-  trg, trigger
+  trigger, trg
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -1968,7 +2073,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
-  -?, --help                            help for show trg
+  -?, --help                            help for show trigger
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -1983,18 +2088,18 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## show evt
+## show event
 Show the definition of one event
 
 Usage:
-  imex show evt [flags]
+  imex show event [flags]
 
 Aliases:
-  evt, event
+  event, evt
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -2002,7 +2107,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
-  -?, --help                            help for show evt
+  -?, --help                            help for show event
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -2017,18 +2122,18 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## show prc
+## show procedure
 Show the definition of one procedure
 
 Usage:
-  imex show prc [flags]
+  imex show procedure [flags]
 
 Aliases:
-  prc, procedure
+  procedure, proc
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -2036,7 +2141,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
-  -?, --help                            help for show prc
+  -?, --help                            help for show procedure
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -2051,18 +2156,18 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
-## show fcn
+## show function
 Show the definition of one function
 
 Usage:
-  imex show fcn [flags]
+  imex show function [flags]
 
 Aliases:
-  fcn, function
+  function, func
 
 Flags:
       --connect-timeout duration        TCP connect timeout (default 5s)
@@ -2070,7 +2175,7 @@ Flags:
       --default-charset string          Connection charset (default "utf8mb4")
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
       --header string                   Include the header row (on/off); a definition has none (default "on")
-  -?, --help                            help for show fcn
+  -?, --help                            help for show function
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
@@ -2085,7 +2190,7 @@ Flags:
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
@@ -2439,11 +2544,13 @@ Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
 ## version
 imex version 0.1.0
 Git commit: 4934dd2
 Build time: 2026-10-22_04:30:38
 Go version: go1.26.9
+
 ## catalog
 Capture a portable snapshot of a database's object inventory, definitions
 and attributes, for comparing across a version upgrade or migration.
@@ -2557,6 +2664,7 @@ Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
 ## profile
 Compute a data profile of one or more tables and write it as JSONL.
 

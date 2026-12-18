@@ -15,7 +15,7 @@ func listCfg(object string) *config.ListConfig {
 }
 
 func TestObjectsCoverTheCommandTree(t *testing.T) {
-	want := []string{"databases", "schemas", "tables", "views", "columns", "indexes", "triggers", "routines", "events"}
+	want := []string{"databases", "schemas", "tables", "views", "columns", "indexes", "triggers", "procedures", "functions", "events"}
 	got := Objects()
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("Objects() = %v, want %v", got, want)
@@ -181,6 +181,26 @@ func TestBuildQueryTriggersRoutinesEvents(t *testing.T) {
 		t.Errorf("table filter missing: %s", query)
 	}
 
+	// The CLI exposes procedures and functions as two subcommands: the object
+	// name alone selects the filter, no --type involved.
+	cfg = listCfg(ObjectFunctions)
+	query, _, _, err = BuildQuery(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(query, "ROUTINE_TYPE = 'FUNCTION'") {
+		t.Errorf("function filter missing: %s", query)
+	}
+	cfg = listCfg(ObjectProcedures)
+	query, _, _, err = BuildQuery(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(query, "ROUTINE_TYPE = 'PROCEDURE'") {
+		t.Errorf("procedure filter missing: %s", query)
+	}
+	// catalog's internal class still drives the filter through --type; both
+	// paths must emit the same statement.
 	cfg = listCfg(ObjectRoutines)
 	cfg.Type = "function"
 	query, _, _, err = BuildQuery(cfg)
@@ -190,16 +210,8 @@ func TestBuildQueryTriggersRoutinesEvents(t *testing.T) {
 	if !strings.Contains(query, "ROUTINE_TYPE = 'FUNCTION'") {
 		t.Errorf("routine type missing: %s", query)
 	}
-	cfg.Type = "procedure"
-	query, _, _, err = BuildQuery(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(query, "ROUTINE_TYPE = 'PROCEDURE'") {
-		t.Errorf("routine type missing: %s", query)
-	}
 	cfg.Type = "nonsense"
-	if _, _, _, err := BuildQuery(cfg); err == nil || !strings.Contains(err.Error(), "invalid --type") {
+	if _, _, _, err := BuildQuery(cfg); err == nil || !strings.Contains(err.Error(), "invalid routine type") {
 		t.Errorf("bad routine type should be rejected, got %v", err)
 	}
 

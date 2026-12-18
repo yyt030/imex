@@ -12,10 +12,10 @@ import (
 )
 
 // TestCompareSubcommandTree pins the command tree: the bare compare (and its
-// cmp alias) keeps its identity, while table/tab resolve to the structure
-// subcommand, the former object/obj names stay as compatibility aliases, and
-// data resolves to the digest subcommand. This is the contract the split is
-// built on.
+// cmp alias) keeps its identity, table/tab resolve to the structure subcommand,
+// and data/variables resolve to their subcommands. The old object/obj names were
+// retired and must no longer resolve to table. This is the contract the split
+// is built on.
 func TestCompareSubcommandTree(t *testing.T) {
 	cases := []struct {
 		path []string
@@ -25,14 +25,14 @@ func TestCompareSubcommandTree(t *testing.T) {
 		{[]string{"cmp"}, "compare"},
 		{[]string{"compare", "table"}, "table"},
 		{[]string{"compare", "tab"}, "table"},
-		{[]string{"compare", "object"}, "table"}, // compat alias
-		{[]string{"compare", "obj"}, "table"},    // compat alias
 		{[]string{"cmp", "table"}, "table"},
 		{[]string{"cmp", "tab"}, "table"},
-		{[]string{"cmp", "object"}, "table"}, // compat alias
-		{[]string{"cmp", "obj"}, "table"},    // compat alias
 		{[]string{"compare", "data"}, "data"},
 		{[]string{"cmp", "data"}, "data"},
+		{[]string{"compare", "variables"}, "variables"},
+		{[]string{"compare", "vars"}, "variables"},
+		{[]string{"cmp", "variables"}, "variables"},
+		{[]string{"cmp", "vars"}, "variables"},
 	}
 	for _, c := range cases {
 		leaf, _, err := rootCmd.Find(c.path)
@@ -46,27 +46,63 @@ func TestCompareSubcommandTree(t *testing.T) {
 	}
 }
 
-// TestCompareSubcommandAliases checks the structure subcommand's names: table
-// is canonical, tab is the advertised short alias, and the former object/obj
-// names are kept as compatibility aliases from v0.77.0. Data has no alias.
-func TestCompareSubcommandAliases(t *testing.T) {
-	tab := newCompareObjectCmd()
-	if tab.Name() != "table" {
-		t.Errorf("structure subcommand name = %q, want table", tab.Name())
-	}
-	for _, want := range []string{"tab", "obj", "object"} {
-		found := false
-		for _, a := range tab.Aliases {
-			if a == want {
-				found = true
+// TestCompareRetiredAliases pins that retired compatibility aliases are gone:
+// v0.77 object/obj must not resolve to table, and the former `dat` short name
+// must not resolve to data (the data subcommand now has no short alias).
+func TestCompareRetiredAliases(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"object", "table"}, {"obj", "table"}, {"dat", "data"},
+	} {
+		for _, parent := range []string{"compare", "cmp"} {
+			leaf, _, err := rootCmd.Find([]string{parent, tc.name})
+			if err != nil {
+				continue // resolution error is one form of "not found"
+			}
+			if leaf.Name() == tc.want {
+				t.Errorf("%s %s still resolves to %s (retired alias)", parent, tc.name, tc.want)
 			}
 		}
-		if !found {
-			t.Errorf("table aliases = %v, want %q", tab.Aliases, want)
+	}
+}
+
+// TestCompareSubcommandAliases checks every compare subcommand has exactly its
+// advertised short alias: table→tab, data→dat, variables→vars, catalog→cat,
+// profile→prof. The v0.77 object/obj aliases are retired and must be absent.
+func TestCompareSubcommandAliases(t *testing.T) {
+	check := func(cmd *cobra.Command, canonical string, wants ...string) {
+		if cmd.Name() != canonical {
+			t.Errorf("subcommand name = %q, want %q", cmd.Name(), canonical)
+		}
+		for _, want := range wants {
+			found := false
+			for _, a := range cmd.Aliases {
+				if a == want {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s aliases = %v, want %q", canonical, cmd.Aliases, want)
+			}
 		}
 	}
-	if data := newCompareDataCmd(); len(data.Aliases) != 0 {
-		t.Errorf("data aliases = %v, want none", data.Aliases)
+	check(newCompareObjectCmd(), "table", "tab")
+	check(newCompareDataCmd(), "data")
+	check(newCompareVariablesCmd(), "variables", "vars")
+	check(newCompareCatalogCmd(), "catalog", "cat")
+	check(newCompareProfileCmd(), "profile", "prof")
+
+	// data has no short alias by design (`data` is already short); dat is retired.
+	if got := newCompareDataCmd().Aliases; len(got) != 0 {
+		t.Errorf("data aliases = %v, want none (dat retired)", got)
+	}
+
+	// No retired alias remains on table.
+	for _, gone := range []string{"obj", "object"} {
+		for _, a := range newCompareObjectCmd().Aliases {
+			if a == gone {
+				t.Errorf("table still has retired alias %q: %v", gone, newCompareObjectCmd().Aliases)
+			}
+		}
 	}
 }
 
@@ -198,45 +234,69 @@ func TestCompareDataScopeConfig(t *testing.T) {
 }
 
 // TestCompareDefinitionSubcommands pins the six definition-comparison
-// subcommands: each short name and its full alias resolve to the same command,
-// and the definition flag scope drops every structure/data-only flag.
+// subcommands: the full name is canonical and the three-letter short name is
+// its alias; both resolve to the same command. The definition flag scope drops
+// every structure/data-only flag.
 func TestCompareDefinitionSubcommands(t *testing.T) {
-	defs := []struct{ short, full string }{
-		{"sch", "schema"}, {"vws", "view"}, {"trg", "trigger"},
-		{"evt", "event"}, {"prc", "procedure"}, {"fcn", "function"},
+	// alias is the CLI short name; empty means the kind has none (view).
+	defs := []struct{ alias, full string }{
+		{"sche", "schema"}, {"", "view"}, {"trg", "trigger"},
+		{"evt", "event"}, {"proc", "procedure"}, {"func", "function"},
 	}
 	parent, _, err := rootCmd.Find([]string{"compare"})
 	if err != nil {
 		t.Fatalf("Find(compare): %v", err)
 	}
 	for _, d := range defs {
-		for _, name := range []string{d.short, d.full} {
+		names := []string{d.full}
+		if d.alias != "" {
+			names = append(names, d.alias)
+		}
+		for _, name := range names {
 			leaf, _, err := parent.Find([]string{name})
 			if err != nil {
 				t.Errorf("Find(compare %s): %v", name, err)
 				continue
 			}
-			if leaf.Name() != d.short {
-				t.Errorf("compare %s resolved to %q, want %q", name, leaf.Name(), d.short)
+			if leaf.Name() != d.full {
+				t.Errorf("compare %s resolved to %q, want %q (full name is canonical)", name, leaf.Name(), d.full)
 			}
 		}
 		// The definition scope carries only connection + table/to-table +
 		// fail-on-diff/show-same/output. No structure or data flags.
-		cmd := newCompareDefinitionCmd(mustShowKind(d.short))
+		cmd := newCompareDefinitionCmd(mustShowKind(d.full))
 		for _, gone := range []string{"ignore-columns", "ignore-attrs", "header", "data"} {
 			if cmd.Flags().Lookup(gone) != nil {
-				t.Errorf("compare %s has out-of-scope flag --%s", d.short, gone)
+				t.Errorf("compare %s has out-of-scope flag --%s", d.full, gone)
 			}
 		}
 		for _, need := range []string{"table", "to-table", "fail-on-diff", "show-same", "output", "messages"} {
 			if cmd.Flags().Lookup(need) == nil {
-				t.Errorf("compare %s missing flag --%s", d.short, need)
+				t.Errorf("compare %s missing flag --%s", d.full, need)
 			}
 		}
 	}
 	// table is NOT a definition subcommand — it keeps the typed comparison.
 	if leaf, _, _ := parent.Find([]string{"table"}); leaf.Name() != "table" {
 		t.Errorf("compare table resolved to %q", leaf.Name())
+	}
+}
+
+// TestCompareRetiredDefinitionAliases pins that the old three-letter CLI
+// spellings (sch/vws/prc/fcn) no longer resolve on the compare command tree.
+func TestCompareRetiredDefinitionAliases(t *testing.T) {
+	parent, _, _ := rootCmd.Find([]string{"compare"})
+	for _, old := range []string{"sch", "vws", "prc", "fcn"} {
+		leaf, _, err := parent.Find([]string{old})
+		if err != nil {
+			continue
+		}
+		// A retired alias must not land on a definition leaf.
+		for _, k := range show.Kinds() {
+			if leaf.Name() == k.Full && k.Full != "table" {
+				t.Errorf("compare %s still resolves to definition %s (retired alias)", old, k.Full)
+			}
+		}
 	}
 }
 

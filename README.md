@@ -2,7 +2,8 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.82.0`**（2026-12-18，**Y 档 minor：新增 `sqlfuzz sample`（别名 `samp`）子命令——只连库采样、产出与 `gen --sample-file` 字节兼容的 JSON 快照，不生成任何 SQL**）。兑现变更记录 284 挂账。① **新命令**：连库对指定表跑 `SELECT * FROM <t> LIMIT n`，写快照 JSON（值池 Columns／列名 ColumnNames／类型族 TypeFamily）；表来源为显式 `--sample-table`（优先）或从可选 `--xml` 的 FROM/JOIN/UPDATE/INTO 推断（复用 `ExtractSampleTables`），二者皆无则 usage exit 2；输出走 `resultSink`（`--output/-o` 可选、缺省 stdout、`--no-overwrite` 拒覆盖、`--messages` 只收日志）。② **复用与零回归**：把 gen 的「连库+ping 重试+采样」抽成公共 `sampleFromDB`，gen 在线分支改调它、行为逐字不变（`source=database`、错误文案保持）；`SaveSampler`/`LoadSampler` 抽出 `SamplerJSON`/`LoadSamplerBytes` 保证两种输出同构；新增 `config.SqlfuzzSampleConfig`；父命令帮助纳入 sample。③ **五面契约（相对 v0.81.0）**：面①帮助面变（新增 `sqlfuzz sample --help`、`sqlfuzz --help` 命令列表与 Long）、面③退出码面变（新增 sample usage exit 2 路径）；面②产物字节、面④ `IMEX_*`、面⑤服务端语句不变 ⇒ Y 档 minor `0.81.0 → 0.82.0`。验证：gofmt/`git diff --check`/vet 净、`go build` 成、`go test -race ./...` 16 包全绿；oracle 重基线 `## sqlfuzz` 段＋新增 `## sqlfuzz sample` 段（20 MATCH/21 历史遗留 DIFF）；真机 MariaDB10.6 采样产物含真实 DECIMAL/DATE 类型族、`--xml` 推断出 `tables=[users]`、stdout/`--no-overwrite` 正确，离线 `gen --sample-file` 零 DB flag 直接消费快照出 SQL、gen 在线两次同 seed 逐字节一致（零回归）。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.82.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.81.0 真值 `b5be14a`（全 `b5be14a2416da5c667e780829ebeefb140166b04`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」284–285。
+> **当前版本 `v0.83.0`**（2026-12-18，**Y 档 minor：一次性收口 286–294 九轮——新增 `compare variables` 连库变量比对、`compare`/`show`/`list` 三族规范名/简称对调并统一 3–4 字母简称、`list routines` 拆 `procedures`/`functions`、全子命令真机端到端覆盖**）。兑现变更记录 286–294 挂账。① **新命令**：`compare variables`（简称 `vars`）连两个库实时读取全部系统变量、逐字对比（不做忽略/归一化），`--show-same`/`--fail-on-diff`（差异退出 3），实例级、不需表/库；四引擎分别走 `SHOW GLOBAL VARIABLES`/`pg_settings`/`v$parameter`/`sys.configurations`。② **三族命名统一**：`compare`/`show`/`list` 一律「全名做规范名、短名做简称」，父命令帮助只列全名、短名仍可输入；简称统一 3–4 字母——`schema→sche`、`procedure→proc`、`function→func`，`data`/`view` 按要求**无简称**；`list routines`（连同 `--type`）拆分退役为 `procedures`/`functions`（简称 `proc`/`func`），新旧查询路径在五引擎上 SQL 逐字节一致（catalog 内部 `--type` 路径不变）；`compare table` 的 `obj`/`object` 兼容别名删除。③ **端到端**：新增 `all_subcommands_e2e_test.go`，把 39 个叶子命令里此前缺覆盖的 12 个（version/encrypt/exec/profile/catalog snapshot/compare catalog/profile/variables/sqlfuzz gen/run/cmp/sample）全部补齐真机自动化路径。④ **五面契约（相对 v0.82.0）**：面①帮助面变（三族帮助面/别名行、新增 variables 与两个拆分命令、退役别名与旧简称）、面③退出码面变（新 usage/exit 3 路径、退役别名与旧简称落 usage exit 2）；面②产物字节、面④ `IMEX_*`、面⑤服务端语句不变（引擎校验 key 与 SQL 构建代码零改动）⇒ Y 档 minor `0.82.0 → 0.83.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；oracle 重基线 28 段+新增 2 段（MATCH 20→40、段 42→44、历史 DIFF 21→3）；真机 MariaDB10.6 全子命令 e2e 7 测试 PASS、三族新简称解析与旧简称退役、五引擎查询路径 parity。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.83.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.82.0 真值 `b7163fd`（全 `b7163fd5797b26414c9e1404a634881ed50f3a49`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」286–295。
+> **上版 `v0.82.0`**（2026-12-18，**Y 档 minor：新增 `sqlfuzz sample`（别名 `samp`）子命令——只连库采样、产出与 `gen --sample-file` 字节兼容的 JSON 快照，不生成任何 SQL**）。兑现变更记录 284 挂账。① **新命令**：连库对指定表跑 `SELECT * FROM <t> LIMIT n`，写快照 JSON（值池 Columns／列名 ColumnNames／类型族 TypeFamily）；表来源为显式 `--sample-table`（优先）或从可选 `--xml` 的 FROM/JOIN/UPDATE/INTO 推断（复用 `ExtractSampleTables`），二者皆无则 usage exit 2；输出走 `resultSink`（`--output/-o` 可选、缺省 stdout、`--no-overwrite` 拒覆盖、`--messages` 只收日志）。② **复用与零回归**：把 gen 的「连库+ping 重试+采样」抽成公共 `sampleFromDB`，gen 在线分支改调它、行为逐字不变（`source=database`、错误文案保持）；`SaveSampler`/`LoadSampler` 抽出 `SamplerJSON`/`LoadSamplerBytes` 保证两种输出同构；新增 `config.SqlfuzzSampleConfig`；父命令帮助纳入 sample。③ **五面契约（相对 v0.81.0）**：面①帮助面变（新增 `sqlfuzz sample --help`、`sqlfuzz --help` 命令列表与 Long）、面③退出码面变（新增 sample usage exit 2 路径）；面②产物字节、面④ `IMEX_*`、面⑤服务端语句不变 ⇒ Y 档 minor `0.81.0 → 0.82.0`。验证：gofmt/`git diff --check`/vet 净、`go build` 成、`go test -race ./...` 16 包全绿；oracle 重基线 `## sqlfuzz` 段＋新增 `## sqlfuzz sample` 段（20 MATCH/21 历史遗留 DIFF）；真机 MariaDB10.6 采样产物含真实 DECIMAL/DATE 类型族、`--xml` 推断出 `tables=[users]`、stdout/`--no-overwrite` 正确，离线 `gen --sample-file` 零 DB flag 直接消费快照出 SQL、gen 在线两次同 seed 逐字节一致（零回归）。**收口真值（v0.83.0 轮回填）**：`release:` 提交 `b7163fd`（全 `b7163fd5797b26414c9e1404a634881ed50f3a49`）＋轻量 tag `v0.82.0`，本地/远端四值逐项相等；上版 v0.81.0 真值 `b5be14a`（全 `b5be14a2416da5c667e780829ebeefb140166b04`）已随 v0.82.0 轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」284–285。
 > **上版 `v0.81.0`**（2026-12-18，**Y 档 minor：全库死代码清理——删除 v0.79.0 遗留的 sqlfuzz internal 单体层、被取代的死函数，以及失效 CLI flag `--shard-buffer-mb` 整套**）。兑现变更记录 282 挂账。① **A 类纯内部死代码（6 处，零行为变化）**：删除 `internal/sqlfuzz/fuzz.go` 整文件——`RunSQL` 零调用、`CompareOrdered` 零生产调用（仅被自身测试引用），二者是 v0.79.0 删除裸 sqlfuzz 单体命令时漏删的 internal 残留（`run` 命令走 `repeated.go` 独立执行、`compare_reports.go` 有独立比对实现）；`fuzz_test.go` 删 5 个 `TestCompareOrdered*`，保留测活代码的 `TestNormalizeCellTemporal`/`TestRenderReport`；删死类型 `GeneratedFile`（`GenerateFiles` 实返 `[]ManifestEntry`）、被 `CompressedExts` 取代的 `CompressionExt`、被 `truncateSQLTo` 取代的 `truncateSQL`。**保留**：`Result`/`RowDiff` 类型仍被 `render.go`/`compare_reports.go` 使用，`cleanErr` 仍被 `repeated.go` 使用。② **B 类死 CLI flag**：删除 `--shard-buffer-mb` 整套（flag 注册、`ShardBufferMB` 字段、`DefaultShardBufferMB` 常量、`validateShardBufferMB`、configlog 打印项、2 个边界/fuzz 测试、README 参数表活文档条目）。该 flag 描述自承 "Reserved; unused"，v0.72.0 并行导出改每分片独立临时文件后 Look-ahead 预算即取消、无任何业务逻辑读取；帮助快照 oracle 本就不含该 flag，故删除未新增 DIFF、无需重基线。③ **五面契约（相对 v0.80.0）**：面①帮助面变（export help 去 `--shard-buffer-mb` 一行）、面③退出码面变（传该 flag 由范围校验 usage exit 2 变 Cobra unknown flag）；面②产物字节、面④ `IMEX_*`、面⑤服务端语句不变 ⇒ Y 档 minor `0.80.0 → 0.81.0`。验证：gofmt/`git diff --check`/vet 净、`go build` 成、`go test -race ./...` 16 包全绿；帮助快照 19 MATCH/21 历史遗留 DIFF 不变（本次零新增 DIFF）；12 文件 +1/−268 行。**收口真值（v0.82.0 轮回填）**：`release:` 提交 `b5be14a`（全 `b5be14a2416da5c667e780829ebeefb140166b04`）＋轻量 tag `v0.81.0`，本地/远端四值逐项相等；上版 v0.80.0 真值 `c059ab2`（全 `c059ab26bb99e50487c46c31e3154df7f922884e`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」282–283。
 > **上版 `v0.80.0`**（2026-12-18，**Y 档 minor：sqlfuzz gen 的 --sample-table 改为可选、缺省时从 mapper 的 FROM/JOIN 自动推断采样表（显式优先）**）。兑现变更记录 280 挂账。① **sample-table 自动推断**：新增 `internal/sqlfuzz/tables.go` 的 `ExtractSampleTables`，扫描 `<select>` 正文与 `<sql>` 片段的 text 节点，从 `FROM/JOIN/UPDATE/INTO` 提取表名（schema 限定取末段、反引号/双引号/方括号 unquote、剥 `--`/`/* */` 注释、跳过子查询与 DUAL；动态表名 `FROM ${t}` 自然跳过）。`validateSqlfuzzGenConfig` 移除必填检查，推断移到 `ParseMapper` 之后：未显式给且非离线时推断、推断不出则 usage exit 2 提示补 `--sample-table`/`--sample-file`；**显式 `--sample-table` 优先**，`--sample-file` 离线路径不受影响。② **五面契约（相对 v0.79.0）**：面①帮助面变（gen 的 --sample-table 由必填变可选、Long/示例/flag 说明/oracle `## sqlfuzz gen` 段）；面②③④⑤不变（产物字节、`IMEX_*`、退出码语义、服务端语句均未变，仅默认采样表来源由用户显式转为从 XML 推断）⇒ Y 档 minor `0.79.0 → 0.80.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿、帮助快照 19 段 MATCH（gen 段重基线）；真机 MariaDB10.6：不传表名日志 `inferred sample tables=[fuzz_demo]`、产物与显式传表逐字节一致（同 seed/SHA-256）、显式值优先、动态表名 usage 报错、离线 `source=sample-file` 不触发推断。**收口真值（v0.81.0 轮回填）**：`release:` 提交 `c059ab2`（全 `c059ab26bb99e50487c46c31e3154df7f922884e`）＋轻量 tag `v0.80.0`，本地/远端四值逐项相等；上版 v0.79.0 真值 `811a1ee`（全 `811a1ee1fc340d73e3fcc11717fda95ff1f6ec75`）随本轮回填（v0.80.0 轮已回填）。完整理由见 `docs/requirements.md` 十四节「变更记录」280–281。
 > **上版 `v0.79.0`**（2026-12-18，**Y 档 minor：落实 CLI 评审 F1/F2——sqlfuzz 裸命令退化为纯父命令、收敛离线日志 flag**）。兑现变更记录 278 挂账（评审报告 `/workspace/imex-cli-review-2026-12-17.html`）。① **F1 sqlfuzz 裸命令退化为纯父命令**：此前裸 `imex sqlfuzz` 保留一份完整单体实现（`runSqlfuzz` 约 145 行，自带解析→采样→生成→双库执行→比对→出报告全流程），与 `gen/run/cmp` 三段管道构成两套并行路径；本轮删除单体 `RunE` 与全部死代码（含 `config.SqlfuzzConfig`），裸命令改为纯 usage 父命令——不带子命令时只报用法提示（exit 2）、不连任何数据库，与 compare/list/show 同形。三段管道 `gen|run|cmp` 是唯一支持形态，产物仍为纯文本文件集、可审查可复现。② **F2 收敛离线日志 flag**：新增 `registerOfflineLogFlags(f, noun)`，`compare catalog`/`compare profile`/`sqlfuzz cmp` 复用 `--messages`/`--log-format`（此前三处逐字重复）；三处帮助逐字节零变化。③ **五面契约（相对 v0.78.0）**：面①帮助面变（裸 sqlfuzz 段 29 flag→1 flag、Long 文案重写）、面③退出码面变（裸 sqlfuzz 由缺 --engine 报错变 usage exit 2）；面②导出/导入产物字节、面④ `IMEX_*`、面⑤服务端语句不变（三段管道零改动）⇒ Y 档 minor `0.78.0 → 0.79.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿、`go build` 成；oracle 全量 19 段 MATCH、21 段历史遗留漂移零改动；裸 sqlfuzz 与 compare/list/show 退出码同形、零连库；改动 8 文件 +48/−452 行（净删重复代码）。**收口真值（v0.80.0 轮回填）**：`release:` 提交 `811a1ee`（全 `811a1ee1fc340d73e3fcc11717fda95ff1f6ec75`）＋轻量 tag `v0.79.0`，本地/远端四值逐项相等；上版 v0.78.0 真值 `6d6d531`（全 `6d6d531ae10d6dfb9f18c0610422bec9abc286ce`）随本轮回填（v0.79.0 轮已回填）。完整理由见 `docs/requirements.md` 十四节「变更记录」278–279。
@@ -52,7 +53,7 @@
 - **灵活的导入模式**：INSERT / INSERT_UPDATE / REPLACE
 - **列映射导入**：支持文件列到表列的自定义映射（DB2 风格），可按位置或按名称映射
 - **元数据查询**：`imex list` 只读查看库、表、视图、列、索引、触发器、例程与事件，结果按对齐表格输出，可写 `--output` 文件
-- **对象定义导出**：`imex show sch|tab|vws|trg|evt|prc|fcn <名称>` 打印单个对象在服务器上的 `CREATE` 语句原文，只补终止符，不重写文本
+- **对象定义导出**：`imex show sche|tab|view|trg|evt|proc|func <名称>` 打印单个对象在服务器上的 `CREATE` 语句原文，只补终止符，不重写文本
 - **自定义分隔符**：支持单字符、多字节、十六进制格式
 - **无包裹符模式**：支持导入导出不使用字符串定界符的纯分隔符文件
 - **OceanBase 兼容**：MySQL 模式共用同一套协议、语句与文件格式，不做服务端类型探测（探测的唯一消费者随 `LOCK TABLES` 一起删除，见变更记录 72/73）
@@ -65,7 +66,7 @@
 - **低开销 DEL 解析**：定界符预计算、读取路径不做无效字节↔字符串转换，单线程解析开销降低后并行导入才有效扩展
 - **密码加密**：PBKDF2-HMAC-SHA256 派生密钥 + AES-256-GCM 加密密码，避免在 ps 命令中泄露明文
 - **连接参数可走环境变量**：`IMEX_ENGINE`/`IMEX_HOST`/`IMEX_PORT`/`IMEX_USER`/`IMEX_PASSWORD`/`IMEX_DATABASE` 为六个连接选项供值——`--engine` 必输（`-E` 或 `IMEX_ENGINE` 至少给一个，都不给即退出 2），其余五项有内置默认值；命令行显式写下的选项始终优先；日志只记变量名、不记取值。`IMEX_HOST`／`IMEX_PORT` 同样支持逗号分隔的多地址。
-- **五引擎**：`--engine` 为必输项，取 `mysql`、`pg`、`dm`、`gauss` 或 `mssql`（`-E` 或 `IMEX_ENGINE` 至少给一个）。PostgreSQL 走 `github.com/jackc/pgx/v5`，`export`/`import` 支持 `-f del|sql|parquet`（`-f sql` 由 `--sql-dialect pg` 产出方言匹配的 SQL）、`--session-var`（与 MySQL 同一口径）、导入侧 `--mode insert|replace|insert_update` 与 `--threads`，导出侧 `--threads 1–256` 并行分片导出（见「PostgreSQL 引擎」），`list` 给七个对象；`show` 现从系统目录重建对象定义（`tab`/`vws`/`trg`/`prc`/`fcn` 五类可用，`evt` 因 PostgreSQL 无事件调度器仍在连库前退出 `2`）；`--blob-encoding raw` 在连库前退出 `2`。达梦 DM8 走 `gitee.com/chunanyong/dm`、恒以 Oracle 兼容模式连接，`export` 支持 `-f del|sql|parquet`（`--threads 1–256` 并行分片导出，见「达梦引擎」）、`import` 支持 `-f del|sql|parquet` 的 `--mode insert|replace` 与 `--threads`，`list` 给八个对象（除 `events` 外全部），`show` 现走 Oracle 模式的 `DBMS_METADATA.GET_DDL`（`tab`/`vws`/`trg`/`prc`/`fcn` 五类可用，`evt` 因无事件调度器退出 `2`），`--session-var` 现按达梦语法翻译为 `ALTER SESSION SET '<参数名>' = <值>`、在每条新物理连接上执行（见「会话变量」与「达梦引擎」）。GaussDB / openGauss（`gauss`，别名 `gaussdb`／`opengauss`）复用同一条 pgx 连接与 PG 语法：`export`/`import` 支持 `-f del|sql|parquet`（`-f sql` 的 `auto` 方言落 PG 语法）、`--threads` 并行分片、`--mode insert|replace`（`insert_update` 因服务端无 `ON CONFLICT` 在连库前退出 `2`），`list` 给八个对象、`show tab` 走原生 `pg_get_tabledef`（其余 kind 在连库前退出 `2`）（见「GaussDB / openGauss 引擎」）。Microsoft SQL Server（`mssql`，别名 `sqlserver`／`sqlsrv`）走官方 `github.com/microsoft/go-mssqldb` 纯 Go TDS 驱动、无 CGO 依赖：一期支持 `export` 的 `-f del|parquet`（`--threads` 并行、`-f sql` 在连库前退出 `2`）、`import` 的 `-f del|parquet` 与 `--mode insert|replace`（`insert_update` 需 MERGE，本期退出 `2`）、`list` 给八个对象（`events` 退出 `2`），`show` 本期退出 `2`；`--blob-encoding raw` 退出 `2`。**`--engine` 必输**，由短选项 `-E` 或环境变量 `IMEX_ENGINE` 给出，两者都不给即在校验第一步以退出码 2 报 `--engine is required (give -E/--engine or set IMEX_ENGINE)`
+- **五引擎**：`--engine` 为必输项，取 `mysql`、`pg`、`dm`、`gauss` 或 `mssql`（`-E` 或 `IMEX_ENGINE` 至少给一个）。PostgreSQL 走 `github.com/jackc/pgx/v5`，`export`/`import` 支持 `-f del|sql|parquet`（`-f sql` 由 `--sql-dialect pg` 产出方言匹配的 SQL）、`--session-var`（与 MySQL 同一口径）、导入侧 `--mode insert|replace|insert_update` 与 `--threads`，导出侧 `--threads 1–256` 并行分片导出（见「PostgreSQL 引擎」），`list` 给七个对象；`show` 现从系统目录重建对象定义（`tab`/`view`/`trg`/`proc`/`func` 五类可用，`evt` 因 PostgreSQL 无事件调度器仍在连库前退出 `2`）；`--blob-encoding raw` 在连库前退出 `2`。达梦 DM8 走 `gitee.com/chunanyong/dm`、恒以 Oracle 兼容模式连接，`export` 支持 `-f del|sql|parquet`（`--threads 1–256` 并行分片导出，见「达梦引擎」）、`import` 支持 `-f del|sql|parquet` 的 `--mode insert|replace` 与 `--threads`，`list` 给八个对象（除 `events` 外全部），`show` 现走 Oracle 模式的 `DBMS_METADATA.GET_DDL`（`tab`/`view`/`trg`/`proc`/`func` 五类可用，`evt` 因无事件调度器退出 `2`），`--session-var` 现按达梦语法翻译为 `ALTER SESSION SET '<参数名>' = <值>`、在每条新物理连接上执行（见「会话变量」与「达梦引擎」）。GaussDB / openGauss（`gauss`，别名 `gaussdb`／`opengauss`）复用同一条 pgx 连接与 PG 语法：`export`/`import` 支持 `-f del|sql|parquet`（`-f sql` 的 `auto` 方言落 PG 语法）、`--threads` 并行分片、`--mode insert|replace`（`insert_update` 因服务端无 `ON CONFLICT` 在连库前退出 `2`），`list` 给八个对象、`show tab` 走原生 `pg_get_tabledef`（其余 kind 在连库前退出 `2`）（见「GaussDB / openGauss 引擎」）。Microsoft SQL Server（`mssql`，别名 `sqlserver`／`sqlsrv`）走官方 `github.com/microsoft/go-mssqldb` 纯 Go TDS 驱动、无 CGO 依赖：一期支持 `export` 的 `-f del|parquet`（`--threads` 并行、`-f sql` 在连库前退出 `2`）、`import` 的 `-f del|parquet` 与 `--mode insert|replace`（`insert_update` 需 MERGE，本期退出 `2`）、`list` 给八个对象（`events` 退出 `2`），`show` 本期退出 `2`；`--blob-encoding raw` 退出 `2`。**`--engine` 必输**，由短选项 `-E` 或环境变量 `IMEX_ENGINE` 给出，两者都不给即在校验第一步以退出码 2 报 `--engine is required (give -E/--engine or set IMEX_ENGINE)`
 - **单一二进制**：纯 Go 实现，无 CGO 依赖
 
 ## 安装
@@ -444,7 +445,7 @@ imex import [连接选项] [导入选项] [修饰选项]
 imex list <object|缩写> [连接选项] [查询选项]
 ```
 
-`list` 读取 `information_schema`。结果、日志、错误各走自己该走的通道（见下表与「输出通道」段），因此可以直接接管道。连接选项与 export 相同（含必输的 `--engine` 与六个 `IMEX_*` 连接变量，见「连接信息来自环境变量」，`--engine` 由 `-E` 或 `IMEX_ENGINE` 给出），但 `--database` 对大多数对象**不是必填**；`--password` 始终必填（缺失时提示 `--password is required (or set IMEX_PASSWORD)` 并退出码 `2`），`--host` 与 `--user` 同样走内置默认值。`--engine pg` 时九个对象里八个可用，`evt`（事件）退出 `2`；`-D` 是连接的库，对象范围取 `current_schema()`，系统 schema（`pg_catalog`、`information_schema`、`pg_toast`）默认排除，`--all` 取消排除。`--engine dm` 时八个对象可用（除 `events` 外全部：`databases`、`schemas`、`tables`、`views`、`columns`、`indexes`、`triggers`、`routines`），`events` 退出 `2`；`-D` 对 tables/views/triggers/routines/columns/indexes 是模式名（进 DSN 并过滤 `OWNER`），对 `databases` 过滤库名、对 `schemas` 过滤模式名且都不进 DSN；五个系统模式在 `schemas`、`tables`、`views`、`triggers`、`routines` 上默认排除，`--all` 取消排除（见「达梦引擎」）。子命令以三字母短名为主名、英文全名为等价别名（`imex list tab` 与 `imex list tables` 解析到同一子命令，与 `show` 同形；下表用全名列举对象）：
+`list` 读取 `information_schema`。结果、日志、错误各走自己该走的通道（见下表与「输出通道」段），因此可以直接接管道。连接选项与 export 相同（含必输的 `--engine` 与六个 `IMEX_*` 连接变量，见「连接信息来自环境变量」，`--engine` 由 `-E` 或 `IMEX_ENGINE` 给出），但 `--database` 对大多数对象**不是必填**；`--password` 始终必填（缺失时提示 `--password is required (or set IMEX_PASSWORD)` 并退出码 `2`），`--host` 与 `--user` 同样走内置默认值。`--engine pg` 时九个对象里八个可用，`evt`（事件）退出 `2`；`-D` 是连接的库，对象范围取 `current_schema()`，系统 schema（`pg_catalog`、`information_schema`、`pg_toast`）默认排除，`--all` 取消排除。`--engine dm` 时八个对象可用（除 `events` 外全部：`databases`、`schemas`、`tables`、`views`、`columns`、`indexes`、`triggers`、`procedures`、`functions`），`events` 退出 `2`；`-D` 对 tables/views/triggers/procedures/functions/columns/indexes 是模式名（进 DSN 并过滤 `OWNER`），对 `databases` 过滤库名、对 `schemas` 过滤模式名且都不进 DSN；五个系统模式在 `schemas`、`tables`、`views`、`triggers`、`procedures`、`functions` 上默认排除，`--all` 取消排除（见「达梦引擎」）。子命令以英文全名为规范名、3–4 字母短名为等价别名（`imex list tables` 与 `imex list tab` 解析到同一子命令，与 `show`/`compare` 同形；下表用全名列举对象）：
 
 | 对象 | 需要的范围 | 输出列 |
 |------|------------|--------|
@@ -454,24 +455,26 @@ imex list <object|缩写> [连接选项] [查询选项]
 | `columns` | **必须** `-D` 且 `-t` | `database table column ordinal type nullable default key extra comment charset collation`（MSSQL 为 `database table column ordinal type nullable identity computed charset collation`） |
 | `indexes` | **必须** `-D` 且 `-t` | `database table index non_unique seq column cardinality index_type` |
 | `triggers` | 无；`-D` 限定库，`-t` 只列该表的触发器 | `database trigger event table timing statement definer` |
-| `routines` | 无；`--type procedure\|function\|all` | `database routine type definer security deterministic data_access` |
+| `procedures` | 无 | `database routine type definer security deterministic data_access` |
+| `functions` | 无 | `database routine type definer security deterministic data_access` |
 | `events` | 无；`-D` 限定库 | `database event status execute_at interval_value interval_field definer last_executed` |
 
 不给 `-D` 时，除 `databases` 外的对象只列非系统库（`information_schema`/`mysql`/`performance_schema`/`sys`），`--all` 把它们也纳入；显式给了 `-D mysql` 则照常只列 `mysql`。`--pattern` 对名称列做 `LIKE` 匹配，`%`、`_` 为通配符，反斜杠转义，例如 `--pattern 'tmp\_%'`。
 
 `list columns` 的末两列是 `charset` 与 `collation`，各引擎口径不同：MySQL/MariaDB 取列级 `CHARACTER_SET_NAME`/`COLLATION_NAME`；PG/GaussDB 的列没有独立字符集，`charset` 显示所在库的 encoding（库级），`collation` 取列级 `collation_name`；SQL Server 字符集隐含在排序规则中，`charset` 为空占位、`collation` 取列级 `collation_name`；达梦的目录不暴露这两项，均为空占位。非字符类型的 `collation` 为空串而非字面 `NULL`。这些是**只读展示**；其中列级字符集/排序规则与表级 `charset`/`collation` 均由 `compare` 参与比较（详见「compare - 结构比较」一节的比较口径）。
 
-对象名支持三个字母的固定简写，大小写敏感（`imex list <简写> --help` 与全名完全等价）：
+对象名支持3–4 字母的固定简写，大小写敏感（`imex list <简写> --help` 与全名完全等价）：
 
 | 对象 | 简写 |
 |------|------|
 | `databases` | `dbs` |
 | `tables` | `tab` |
-| `views` | `vws` |
+| `views` | —（无简称，用全名） |
 | `columns` | `col` |
 | `indexes` | `idx` |
 | `triggers` | `trg` |
-| `routines` | `rtn` |
+| `procedures` | `proc` |
+| `functions` | `func` |
 | `events` | `evt` |
 
 **输出选项：**
@@ -481,7 +484,7 @@ imex list <object|缩写> [连接选项] [查询选项]
 | `--header` | `off` 不打印表头行 | `on` |
 | `--pattern` | 名称列 `LIKE` 过滤 | 空 |
 | `--all` | 不给 `-D` 时也包含系统库 | `false` |
-| `--type` | `tables` 选 `base`/`view`/`all`；`routines` 选 `procedure`/`function`/`all` | `base` / `all` |
+| `--type` | `tables` 选 `base`/`view`/`all` | `base` |
 | `--table` | `-t`，`columns`/`indexes` 必填，`triggers` 用作过滤 | 空 |
 | `--output` | `-o`，把结果写入该文件（覆盖已存在的同名文件） | 空 |
 | `--no-overwrite` | 配合 `--output`：目标已存在则拒绝并退出码 `1`，不改写 `--messages` 文件 | `false` |
@@ -503,12 +506,12 @@ imex list <object|缩写> [连接选项] [查询选项]
 ```bash
 imex list databases -u root -p pass
 imex list schemas -u root -p pass
-imex list sch -u root -p pass -D shop
+imex list sche -u root -p pass -D shop
 imex list dbs -u root -p pass -D shop
 imex list tab -u root -p pass -D shop
 imex list columns -u root -p pass -D shop -t orders
 imex list indexes -u root -p pass -D shop -t orders
-imex list routines -u root -p pass --type procedure --pattern 'etl\_%'
+imex list procedures -u root -p pass --pattern 'etl\_%'
 imex list tab -u root -p pass -D shop -o /backup/shop_tables.txt
 ```
 
@@ -520,19 +523,19 @@ imex list tab -u root -p pass -D shop -o /backup/shop_tables.txt
 imex show <kind> <对象名> [连接选项] [-D 库名] [-o 文件]
 ```
 
-`show` 打印**一个**对象在服务器上保存的定义，与 `list` 的「枚举一批」分工互补：批处理由 `list` 出名字，逐个取定义交给 `show`。表的建表语句也只在这里取得——`export -f sql` 的产物是纯数据，全工具取建表文本的地方只有 `show tab`。七个 kind 一律三个字母。每个引擎都取，只是取法不同：MySQL 走 `SHOW CREATE` 语句族；PostgreSQL 没有 `SHOW CREATE`，定义由系统目录重建（列、类型、默认值、约束经 `format_type`/`pg_get_constraintdef` 拼回，视图/函数/存储过程/触发器经 `pg_get_viewdef`/`pg_get_functiondef`/`pg_get_triggerdef`，模式拼成 `CREATE SCHEMA … AUTHORIZATION …;`）；达梦走 Oracle 模式的 `DBMS_METADATA.GET_DDL`，模式这一层取 `GET_DDL('USER',…)`——达梦的模式与账号是同一个对象，`GET_DDL('SCHEMA',…)` 会报 `-20001`，所以输出是 `CREATE USER … IDENTIFIED BY <PASSWORD> …`，口令由服务端元数据层脱敏成占位符。`evt`（事件）只有 MySQL 有——`--engine pg`、`--engine dm` 与 `--engine gauss` 下 `show evt` 在建库连接之前退出 `2`。Gauss 的取法又不同：`show tab` 走服务端原生 `pg_get_tabledef(regclass)`，其余 kind 没有等价的定义函数，同样在连库前退出 `2`（见「GaussDB / openGauss 引擎」）。`sch` 是唯一不带 schema 限定的 kind：模式名本身就是完整引用，`imex show sch appdb` 不需要 `-D`。下表是 MySQL 一侧的语句与结果列（`internal/backend/show_mysql.go`）：
+`show` 打印**一个**对象在服务器上保存的定义，与 `list` 的「枚举一批」分工互补：批处理由 `list` 出名字，逐个取定义交给 `show`。表的建表语句也只在这里取得——`export -f sql` 的产物是纯数据，全工具取建表文本的地方只有 `show tab`。七个 kind 一律全名规范名 + 短名简称。每个引擎都取，只是取法不同：MySQL 走 `SHOW CREATE` 语句族；PostgreSQL 没有 `SHOW CREATE`，定义由系统目录重建（列、类型、默认值、约束经 `format_type`/`pg_get_constraintdef` 拼回，视图/函数/存储过程/触发器经 `pg_get_viewdef`/`pg_get_functiondef`/`pg_get_triggerdef`，模式拼成 `CREATE SCHEMA … AUTHORIZATION …;`）；达梦走 Oracle 模式的 `DBMS_METADATA.GET_DDL`，模式这一层取 `GET_DDL('USER',…)`——达梦的模式与账号是同一个对象，`GET_DDL('SCHEMA',…)` 会报 `-20001`，所以输出是 `CREATE USER … IDENTIFIED BY <PASSWORD> …`，口令由服务端元数据层脱敏成占位符。`evt`（事件）只有 MySQL 有——`--engine pg`、`--engine dm` 与 `--engine gauss` 下 `show evt` 在建库连接之前退出 `2`。Gauss 的取法又不同：`show tab` 走服务端原生 `pg_get_tabledef(regclass)`，其余 kind 没有等价的定义函数，同样在连库前退出 `2`（见「GaussDB / openGauss 引擎」）。`schema` 是唯一不带 schema 限定的 kind：模式名本身就是完整引用，`imex show schema appdb` 不需要 `-D`。下表是 MySQL 一侧的语句与结果列（`internal/backend/show_mysql.go`）：
 
-| kind | 别名（英文全名） | 语句 | 定义所在列 |
+| 规范名（全名） | 简称 | 语句 | 定义所在列 |
 |------|------------------|------|------------|
-| `sch` | `schema` | `SHOW CREATE DATABASE` | `Create Database` |
-| `tab` | `table` | `SHOW CREATE TABLE` | `Create Table` |
-| `vws` | `view` | `SHOW CREATE VIEW` | `Create View` |
-| `trg` | `trigger` | `SHOW CREATE TRIGGER` | `SQL Original Statement` |
-| `evt` | `event` | `SHOW CREATE EVENT` | `Create Event` |
-| `prc` | `procedure` | `SHOW CREATE PROCEDURE` | `Create Procedure` |
-| `fcn` | `function` | `SHOW CREATE FUNCTION` | `Create Function` |
+| `schema` | `sche` | `SHOW CREATE DATABASE` | `Create Database` |
+| `table` | `tab` | `SHOW CREATE TABLE` | `Create Table` |
+| `view` | —（无简称） | `SHOW CREATE VIEW` | `Create View` |
+| `trigger` | `trg` | `SHOW CREATE TRIGGER` | `SQL Original Statement` |
+| `event` | `evt` | `SHOW CREATE EVENT` | `Create Event` |
+| `procedure` | `proc` | `SHOW CREATE PROCEDURE` | `Create Procedure` |
+| `function` | `func` | `SHOW CREATE FUNCTION` | `Create Function` |
 
-三个字母与全名等价（`imex show table x` 与 `imex show tab x` 逐字节相同），大小写敏感。MySQL 里 schema 就是 database，所以 `show sch` 读的是 `SHOW CREATE DATABASE`；PostgreSQL 与达梦的 schema 在 database 里面，重建/取定义的方式见上一段。上表的「语句」与「定义所在列」两列是 MySQL 一侧的方言数据（`internal/backend/show_mysql.go`，经 `Backend.ShowDefinition` 取得）；pg 侧由 `internal/backend/show_postgres.go` 交回目录重建查询、达梦侧由 `internal/backend/show_dameng.go` 交回 `DBMS_METADATA.GET_DDL` 调用，各引擎取不到定义的那个 kind（pg/dm 的 `evt`）在建连前被 `Refusals(CmdShow)` 拒掉，不会拨号。每个查询都只回一行一列，`show` 按列名取值、取不到时退化为「第一个以 `CREATE` 开头的值」，绝不把 `sql_mode` 或 `time_zone` 当定义输出。MySQL 的 `SHOW CREATE` 不返回终止符，工具补一个 `;\n`；自带结尾 `;` 的形态（Gauss/达梦 `GET_DDL` 的表与 PL/SQL、pg 的目录重建表）按 `hasTerminator` 回报，不再追加，避免出现 `;;`。
+短名与全名等价（`imex show table x` 与 `imex show tab x` 逐字节相同），大小写敏感。MySQL 里 schema 就是 database，所以 `show schema` 读的是 `SHOW CREATE DATABASE`；PostgreSQL 与达梦的 schema 在 database 里面，重建/取定义的方式见上一段。上表的「语句」与「定义所在列」两列是 MySQL 一侧的方言数据（`internal/backend/show_mysql.go`，经 `Backend.ShowDefinition` 取得）；pg 侧由 `internal/backend/show_postgres.go` 交回目录重建查询、达梦侧由 `internal/backend/show_dameng.go` 交回 `DBMS_METADATA.GET_DDL` 调用，各引擎取不到定义的那个 kind（pg/dm 的 `evt`）在建连前被 `Refusals(CmdShow)` 拒掉，不会拨号。每个查询都只回一行一列，`show` 按列名取值、取不到时退化为「第一个以 `CREATE` 开头的值」，绝不把 `sql_mode` 或 `time_zone` 当定义输出。MySQL 的 `SHOW CREATE` 不返回终止符，工具补一个 `;\n`；自带结尾 `;` 的形态（Gauss/达梦 `GET_DDL` 的表与 PL/SQL、pg 的目录重建表）按 `hasTerminator` 回报，不再追加，避免出现 `;;`。
 
 `information_schema` 被刻意排除：`TRIGGERS.ACTION_STATEMENT` 只有函数体没有触发器头，`ROUTINES.ROUTINE_DEFINITION` 丢参数列表与 `RETURNS`，`VIEWS.VIEW_DEFINITION` 是解析后的规范化文本——都不足以重建对象。
 
@@ -544,8 +547,8 @@ imex show <kind> <对象名> [连接选项] [-D 库名] [-o 文件]
 
 ```bash
 imex show tab users -D mydb                     # 打到 stdout
-imex show vws v_orders -D mydb -o /backup/v_orders.sql
-imex show prc build_etl -D mydb -o /backup/etl.sql
+imex show view v_orders -D mydb -o /backup/v_orders.sql
+imex show proc build_etl -D mydb -o /backup/etl.sql
 imex show tab mydb.users                        # 名字自带库，不需要 -D
 imex show tab t_order -E dm -D APP --sql-dialect mysql   # 达梦的表、MySQL 的语法
 imex list tab -D mydb --header=off | awk '{print $2}' | while read -r t; do
@@ -587,9 +590,9 @@ imex show tab users -D mydb | imex exec -D otherdb                    # 重放 s
 
 - **`compare table`**（简称 **`tab`**）读取两个表的系统目录元数据，比较**表级属性（字符集/排序规则/注释）、字段、键与索引**的结构差异。
 - **`compare data`** 全表扫描两表，比较**规范编码、顺序无关的数据摘要**。
-- **`compare <kind>`**（`vws`/`sch`/`trg`/`evt`/`prc`/`fcn`，各带全名别名 `view`/`schema`/`trigger`/`event`/`procedure`/`function`）比较同名对象的 **DDL 定义文本**：两侧各自经 `show` 原样读取 `SHOW CREATE`，再逐行归一化后按行号对齐比对。
+- **`compare <kind>`**（`schema`/`view`/`trigger`/`event`/`procedure`/`function`，简称分别为 `sche`／无／`trg`／`evt`／`proc`／`func`）比较同名对象的 **DDL 定义文本**：两侧各自经 `show` 原样读取 `SHOW CREATE`，再逐行归一化后按行号对齐比对。
 
-两侧可在同库、不同库或不同引擎（五引擎任意组合）。整个命令族简称 **`cmp`**（与 `export`/`exp`、`import`/`imp` 同形，`imex cmp table ...` 与 `imex compare table ...` 完全等价）。v0.77.0 曾把结构子命令命名为 `object`（别名 `obj`），现已改名为 `table`/`tab`；旧名 `object`/`obj` 作为**兼容别名**保留，仍可解析到同一子命令，但帮助与文档以 `table`/`tab` 为准：
+两侧可在同库、不同库或不同引擎（五引擎任意组合）。整个命令族简称 **`cmp`**（与 `export`/`exp`、`import`/`imp` 同形，`imex cmp table ...` 与 `imex compare table ...` 完全等价）。v0.77.0 曾把结构子命令命名为 `object`（别名 `obj`），现已改名为 `table`/`tab`；`object`/`obj` 兼容别名已删除、不再解析，帮助与文档以 `table`/`tab` 为准：
 
 ```bash
 imex compare table -E mysql -h 127.0.0.1 -D db1 -t users \
@@ -626,15 +629,15 @@ imex compare data -E mysql -D db1 -t users --to-engine pg --to-database db2 --to
 ```bash
 imex compare tab -E mysql -D db1 -t users --to-engine pg --to-database db2 --to-table users   # tab = table，只比结构
 imex compare data -E mysql -D db1 -t users --to-engine pg --to-database db2 --to-table users  # 只比数据摘要
-imex compare vws -E mysql -D db1 -t myview --to-engine pg --to-database db2 --to-table myview  # 只比视图定义文本
+imex compare view -E mysql -D db1 -t myview --to-engine pg --to-database db2 --to-table myview  # 只比视图定义文本
 imex cmp tab ...        # cmp 别名下同样可用
 ```
 
 | 子命令 | 别名 | 报告内容 | `--fail-on-diff` 依据 |
 |--------|------|----------|------------------------|
-| `compare table` | `tab`（兼容：`obj`/`object`） | 仅表级属性/列/键/索引的结构差异 | 结构 `diff` |
+| `compare table` | `tab` | 仅表级属性/列/键/索引的结构差异 | 结构 `diff` |
 | `compare data` | — | 仅全表数据摘要段，独立给出 `MATCH`/`DIFFER` 判定 | 摘要不等或行数不同 |
-| `compare vws`/`sch`/`trg`/`evt`/`prc`/`fcn` | `view`/`schema`/`trigger`/`event`/`procedure`/`function` | 对应对象的 DDL 定义文本，归一化后逐行对齐比对 | 归一化后定义不同 |
+| `compare schema`/`view`/`trigger`/`event`/`procedure`/`function` | `sche`／无／`trg`／`evt`／`proc`／`func` | 对应对象的 DDL 定义文本，归一化后逐行对齐比对 | 归一化后定义不同 |
 
 flag 按用途收窄，且**全部挂在子命令上**（父命令没有任何比较 flag）：`data` 只保留连接、`--table`/`--to-*`、`--ignore-columns`（用于挑选参与摘要的列）、`--fail-on-diff`、`--show-same` 与输出选项；定义比对子命令同样只有连接/`--table`/`--to-*`/`--fail-on-diff`/`--show-same`/输出选项，**不带** `--ignore-columns`/`--header`/`--ignore-attrs`（DDL 定义没有列、表头或属性概念）——越界的 flag 直接报 unknown flag，不做静默忽略。旧的 `--data` 开关已整体移除。
 
@@ -784,7 +787,7 @@ imex import --engine pg -h 127.0.0.1 -u pgprobe -p pass -D pgprobe \
 imex list --engine pg -h 127.0.0.1 -u pgprobe -p pass -D pgprobe tables
 ```
 
-**能用的**：`export -f del|parquet|sql`（单线程，或 `--threads 1–256` 并行分片导出）、`import -f del|parquet` 的 `--mode insert|replace|insert_update` 与 `--threads 1–256`、`list` 的八个对象（`dbs sch tab vws col idx trg rtn`，PG 只拒 `evt` 事件）。MySQL 一侧的行为与产物一字未变，`--engine` 不给就是 `mysql`。
+**能用的**：`export -f del|parquet|sql`（单线程，或 `--threads 1–256` 并行分片导出）、`import -f del|parquet` 的 `--mode insert|replace|insert_update` 与 `--threads 1–256`、`list` 的十个对象（`dbs`/`sche`/`tab`/`col`/`idx`/`trg`/`proc`/`func`/`evt`，`views` 无简称用全名；PG 只拒 `evt` 事件）。MySQL 一侧的行为与产物一字未变，`--engine` 不给就是 `mysql`。
 
 `--mode replace` 在这一引擎上是「`DELETE FROM 表`，不带任何会话开关」：MySQL 侧那句 `SET FOREIGN_KEY_CHECKS=0` 是 MySQL 语法，pg 没有等价设置，工具不发也不编造。代价是引用完整性关不掉——被别的表引用的表在清空时报 `SQLSTATE 23503`、退出 `1`，且原有行一条不少（实测 `parent` 两行仍在）。这是两引擎的真实行为差异，不是缺陷。
 
@@ -822,15 +825,15 @@ imex import --engine dm -h 127.0.0.1 -u dmprobe -p pass -D DMPROBE \
 imex list --engine dm -h 127.0.0.1 -u dmprobe -p pass -D DMPROBE tables
 ```
 
-**能用的**：`export -f del|parquet|sql`（单线程，或 `--threads 1–256` 并行分片导出；任意 `--query`，DEL 布局修饰项照常生效；`-f sql` 按达梦（Oracle 兼容）语法写：双引号标识符、二进制 `HEXTORAW('..')`、串字面量只翻倍单引号且反斜杠原样）、`import -f del|parquet|sql` 的 `--mode insert`（出厂默认值）与 `--mode replace`（`-f sql` 由方言感知的读取器回放，按目标引擎取达梦语法——`HEXTORAW` 解码为字节、串里的反斜杠当字面量，因此一份达梦 `-f sql` dump 能导回达梦；它是同引擎回放解析器，不读任意外部 Oracle/dexp dump，跨引擎搬运仍走 del/parquet）、`list` 的八个对象（除 `events` 外全部：`databases`、`schemas`、`tables`、`views`、`columns`、`indexes`、`triggers`、`routines`，`tables` 的 `--type base|view|all` 可用）。`list` 八个对象的输出列名与 MySQL 侧逐列相同，解析表头的下游脚本不必为引擎分叉。导入侧的 `--threads` 不在拒绝之列——多 worker 各自攒批发的是同一句方言 INSERT，与引擎无关；导出侧的并行也已放行：分片度量改读达梦的 Oracle 兼容目录（`ALL_CONS_COLUMNS`＋`ALL_CONSTRAINTS` 取主键、`ALL_TAB_COLUMNS` 取列类型与可空性、`ALL_TABLES` 取 `NUM_ROWS`／`BLOCKS`，平均行长按 `BLOCKS × SF_GET_PAGE_SIZE() / NUM_ROWS` 折算），分片语句按达梦语法下发（下一段）。MySQL 一侧的行为与产物一字未变，`--engine` 不给就是 `mysql`。
+**能用的**：`export -f del|parquet|sql`（单线程，或 `--threads 1–256` 并行分片导出；任意 `--query`，DEL 布局修饰项照常生效；`-f sql` 按达梦（Oracle 兼容）语法写：双引号标识符、二进制 `HEXTORAW('..')`、串字面量只翻倍单引号且反斜杠原样）、`import -f del|parquet|sql` 的 `--mode insert`（出厂默认值）与 `--mode replace`（`-f sql` 由方言感知的读取器回放，按目标引擎取达梦语法——`HEXTORAW` 解码为字节、串里的反斜杠当字面量，因此一份达梦 `-f sql` dump 能导回达梦；它是同引擎回放解析器，不读任意外部 Oracle/dexp dump，跨引擎搬运仍走 del/parquet）、`list` 的九个对象（除 `events` 外全部：`databases`、`schemas`、`tables`、`views`、`columns`、`indexes`、`triggers`、`procedures`、`functions`，`tables` 的 `--type base|view|all` 可用）。`list` 八个对象的输出列名与 MySQL 侧逐列相同，解析表头的下游脚本不必为引擎分叉。导入侧的 `--threads` 不在拒绝之列——多 worker 各自攒批发的是同一句方言 INSERT，与引擎无关；导出侧的并行也已放行：分片度量改读达梦的 Oracle 兼容目录（`ALL_CONS_COLUMNS`＋`ALL_CONSTRAINTS` 取主键、`ALL_TAB_COLUMNS` 取列类型与可空性、`ALL_TABLES` 取 `NUM_ROWS`／`BLOCKS`，平均行长按 `BLOCKS × SF_GET_PAGE_SIZE() / NUM_ROWS` 折算），分片语句按达梦语法下发（下一段）。MySQL 一侧的行为与产物一字未变，`--engine` 不给就是 `mysql`。
 
 **并行导出在达梦上与 MySQL 有三处不同**（2026-11-14 真 DM8 实测）：① 达梦没有**行值比较**——`WHERE (A, B) >= (15, 1)` 报 `Error -2007: nearby [15] has error`，所以复合键的分片边界改写成同一序的**字典序展开**（`A > 15 or (A = 15 and B >= 1)`：前缀项一律严格比较、只有最后一项取含等号，否则 `(15, 0)` 这样的行会同时落进相邻两片）。单键边界与 MySQL／PG 同形。② 分片语句是**按目标引擎的语法重新渲染**的：`--query` 过 MySQL 解析器再序列化回文本时，会带上反引号与 MySQL 的反斜杠转义（`'O\'Brien'`）——这两种形态达梦和 PG 都读作语法错误，而单线程路径把用户原文照发、从不遇到。规则是「用户怎么写就怎么发」：标识符裸写（让服务端自己的大小写折叠照常生效），只有该引擎不接受裸写的保留字才加引号（达梦实测 53 个词、PG 15 个词，名单取自解析器关键字域在两个语法位置上真库报错码的逐一分类，不是抄文档）；串字面量解码后按 SQL 标准翻倍单引号重发。MySQL 一侧整个渲染跳过，发出的语句一字未变。③ worker 数 + 1 与 `MAX_SESSIONS` 的预检读 `V$DM_INI`，只持 `RESOURCE` 的普通账号在那里拿 `Error -5504: 没有 […] 对象的查询权限`，因此这条预检对这类账号是惰性的（记 `debug`、不记 `warn`，并行照常跑）。`-f parquet` 与 MySQL／PG 同规则不并行（分片文件无法拼接），`--threads>1` 时自动降级单线程并记一条 info。
 
-`list databases` 回答**库**这一层：达梦一个实例只有一个库，所以它读 `V$DATABASE`、只回一行（本机是 `DAMENG`）；`-D` 在这条命令上过滤库名，并且不写进 DSN——库名不是模式，写进去会在登录时被当成模式名拒掉（`Error -2103`）。**模式**是另一层，用 `list schemas`（别名 `sch`）看：`SELECT DISTINCT OBJECT_NAME FROM ALL_OBJECTS WHERE OBJECT_TYPE = 'SCH'`，不带 `--all` 回 `DMPROBE`、`VPROBE` 两行，`--all` 回全部 7 个（`CTISYS`、`DMPROBE`、`SYS`、`SYSAUDITOR`、`SYSDBA`、`SYSSSO`、`VPROBE`）。选 `ALL_OBJECTS` 而不是 `DBA_USERS`，是因为它不丢 `CTISYS`（内置全文检索模式、无登录账号但 `-D CTISYS` 可用）；也没用 `V$DATABASE`，因为库名不是模式名。它同样不需要 DBA 权限——只持 `RESOURCE` 的普通账号也读到 7 行，而 `SYS.SYSOBJECTS` 对它会报 `No select privilege`。`show sch` 取 `DBMS_METADATA.GET_DDL('USER',…)`：达梦的模式与账号是同一个对象，`GET_DDL('SCHEMA',…)` 报 `-20001 invalid object type`，所以输出是 `CREATE USER … IDENTIFIED BY <PASSWORD>`——口令是服务端元数据层自己的占位符，不能直接重放；`CTISYS` 这类没有账号的内置模式会报 `-20008 object is not found`。
+`list databases` 回答**库**这一层：达梦一个实例只有一个库，所以它读 `V$DATABASE`、只回一行（本机是 `DAMENG`）；`-D` 在这条命令上过滤库名，并且不写进 DSN——库名不是模式，写进去会在登录时被当成模式名拒掉（`Error -2103`）。**模式**是另一层，用 `list schemas`（简称 `sche`）看：`SELECT DISTINCT OBJECT_NAME FROM ALL_OBJECTS WHERE OBJECT_TYPE = 'SCH'`，不带 `--all` 回 `DMPROBE`、`VPROBE` 两行，`--all` 回全部 7 个（`CTISYS`、`DMPROBE`、`SYS`、`SYSAUDITOR`、`SYSDBA`、`SYSSSO`、`VPROBE`）。选 `ALL_OBJECTS` 而不是 `DBA_USERS`，是因为它不丢 `CTISYS`（内置全文检索模式、无登录账号但 `-D CTISYS` 可用）；也没用 `V$DATABASE`，因为库名不是模式名。它同样不需要 DBA 权限——只持 `RESOURCE` 的普通账号也读到 7 行，而 `SYS.SYSOBJECTS` 对它会报 `No select privilege`。`show schema` 取 `DBMS_METADATA.GET_DDL('USER',…)`：达梦的模式与账号是同一个对象，`GET_DDL('SCHEMA',…)` 报 `-20001 invalid object type`，所以输出是 `CREATE USER … IDENTIFIED BY <PASSWORD>`——口令是服务端元数据层自己的占位符，不能直接重放；`CTISYS` 这类没有账号的内置模式会报 `-20008 object is not found`。
 
 `-D` 在达梦上对表、视图、触发器、例程、列、索引是**模式名**（达梦是「一个角色一个模式」的结构）：它既写进驱动的 `schema` 参数，也是目录查询过滤的 `OWNER`。**这一项区分大小写，且是登录这一关定的**：Oracle 模式把未加引号的名字存成大写，`-D dmprobe` 在 ping 阶段就报 `Error -2103: 无效的模式名[dmprobe]`（实测，六类对象一致），得写 `-D DMPROBE`；目录查询里虽然用 `UPPER(OWNER) = UPPER(?)` 比较，但那层容错发生在登录之后，够不着这个错。`list schemas` 上 `-D` 过滤 `OBJECT_NAME`、`list databases` 上过滤库名 `NAME`，这两条命令不把 `-D` 写进 DSN（不存在的名字回 0 行，而不是登录失败），也只有在这两条上小写是认的。不给 `-D` 时 `list schemas`/`list tables` 默认排除服务端自带的系统模式 `SYS`、`SYSDBA`、`SYSSSO`、`SYSAUDITOR`、`CTISYS`（实测名单：前四个在 `DBA_USERS` 里，`CTISYS` 是全文检索用的内置模式、无登录账号但持有 `SYSCONTEXTINDEXES`），`--all` 取消排除。`-u` 不能为空，为空在建连之前退出 `2`（`--user is required for --engine dm`）。标识符用双引号包裹、内部双引号翻倍（`a"b` → `"a""b"`）；Oracle 模式把未加引号的名字折成大写，要保住原名大小写唯有加引号这一条路。
 
-`list views`／`list triggers`／`list routines` 读 `ALL_VIEWS`／`ALL_TRIGGERS`／`ALL_PROCEDURES` 而不是 `DBA_*`：实测同一台服务器上，只持 `RESOURCE` 的普通账号查 `SYS.DBA_VIEWS`／`DBA_TRIGGERS`／`DBA_PROCEDURES` 一律 `Error -5504: 没有 […] 对象的查询权限`，而三张 `ALL_*` 视图正常返回它有权看到的行。三者的列名与 MySQL 侧逐列相同，但达梦目录缺的信息印成空格子、不猜：`list views` 的 `check_option` 无处可读——`ALL_VIEWS.TEXT` 只有查询文本，`CREATE VIEW … WITH CASCADED CHECK OPTION` 只在 `DBMS_METADATA.GET_DDL` 的产物里（`show vw` 打的就是它）；`is_updatable` 只有一个候选列 `READ_ONLY`，本构建 244 行全是 `NULL`，映射写好但当前恒空；`security_type` 是实测常量 `DEFINER`（普通账号拿到视图的 `SELECT` 授权后能读视图、读基表却报 `-5504`，即按属主权限执行）。`list triggers` 的 `timing` 由 `TRIGGERING_TYPE` 折掉行模式（`BEFORE ROW`→`BEFORE`、`INSTEAD OF ROW`→`INSTEAD OF`），`event` 原样输出——达梦允许一个触发器挂多个事件，存成 `DELETE OR INSERT OR UPDATE` 这样的一格，MySQL 的一触发器一事件表达不了；`statement` 是 `TRIGGER_BODY`——它在本构建里存的是整段触发器源码（含 `CREATE OR REPLACE TRIGGER …` 头），与 MySQL 的 `ACTION_STATEMENT` 只放 body 不同；达梦没有 body-only 的列，故原样输出、不在 SQL 里猜切点。`list routines` 没有 `DBA_ROUTINES` 可用（`SELECT COUNT(*) FROM SYS.DBA_ROUTINES` 报 `-2106 无效的表或视图名`），改读 `ALL_PROCEDURES` 并只取顶层例程（`PROCEDURE_NAME IS NULL`）：包本身是 `OBJECT_TYPE='PACKAGE'`、包子程序各占一行并带自己的 `PROCEDURE_NAME`，不过滤会把一个包当成一个例程；`security` 由 `AUTHID` 映射成 `DEFINER`／`INVOKER`，`deterministic` 目录里就是 `YES`／`NO`，`data_access` 没有对应列、留空。
+`list views`／`list triggers`／`list procedures`／`list functions` 读 `ALL_VIEWS`／`ALL_TRIGGERS`／`ALL_PROCEDURES` 而不是 `DBA_*`：实测同一台服务器上，只持 `RESOURCE` 的普通账号查 `SYS.DBA_VIEWS`／`DBA_TRIGGERS`／`DBA_PROCEDURES` 一律 `Error -5504: 没有 […] 对象的查询权限`，而三张 `ALL_*` 视图正常返回它有权看到的行。四者的列名与 MySQL 侧逐列相同，但达梦目录缺的信息印成空格子、不猜：`list views` 的 `check_option` 无处可读——`ALL_VIEWS.TEXT` 只有查询文本，`CREATE VIEW … WITH CASCADED CHECK OPTION` 只在 `DBMS_METADATA.GET_DDL` 的产物里（`show vw` 打的就是它）；`is_updatable` 只有一个候选列 `READ_ONLY`，本构建 244 行全是 `NULL`，映射写好但当前恒空；`security_type` 是实测常量 `DEFINER`（普通账号拿到视图的 `SELECT` 授权后能读视图、读基表却报 `-5504`，即按属主权限执行）。`list triggers` 的 `timing` 由 `TRIGGERING_TYPE` 折掉行模式（`BEFORE ROW`→`BEFORE`、`INSTEAD OF ROW`→`INSTEAD OF`），`event` 原样输出——达梦允许一个触发器挂多个事件，存成 `DELETE OR INSERT OR UPDATE` 这样的一格，MySQL 的一触发器一事件表达不了；`statement` 是 `TRIGGER_BODY`——它在本构建里存的是整段触发器源码（含 `CREATE OR REPLACE TRIGGER …` 头），与 MySQL 的 `ACTION_STATEMENT` 只放 body 不同；达梦没有 body-only 的列，故原样输出、不在 SQL 里猜切点。`list procedures`／`list functions` 没有 `DBA_ROUTINES` 可用（`SELECT COUNT(*) FROM SYS.DBA_ROUTINES` 报 `-2106 无效的表或视图名`），改读 `ALL_PROCEDURES` 并只取顶层例程（`PROCEDURE_NAME IS NULL`）：包本身是 `OBJECT_TYPE='PACKAGE'`、包子程序各占一行并带自己的 `PROCEDURE_NAME`，不过滤会把一个包当成一个例程；`security` 由 `AUTHID` 映射成 `DEFINER`／`INVOKER`，`deterministic` 目录里就是 `YES`／`NO`，`data_access` 没有对应列、留空。
 
 `list indexes` 只列**声明过的**索引，达梦给每张表自动建的那一个聚簇索引不在其中：它叫 `INDEX335554xx`、`INDEX_TYPE` 是 `CLUSTER`，`DBMS_METADATA.GET_DDL` 的产物里根本没有列清单（`CREATE OR REPLACE CLUSTER INDEX … ON "DMPROBE"."FX_DST"( STORAGE(ON "MAIN", CLUSTERBTR) ;`），`DBA_IND_COLUMNS` 因此没有它的行，与 `DBA_IND_COLUMNS` 的内连接自然把它挡在外面。这样才对得上 MySQL：`information_schema.STATISTICS` 也不会为一张没声明索引的表虚构一行（实测 MySQL 8.0.46 同形状的表只回表头）。所以 `list indexes -D DMPROBE -t FX_DST` 回 0 行不是漏行——那张表确实只有聚簇索引，没有主键也没有二级索引；建表时写了 `CLUSTER PRIMARY KEY` 的另算，它的索引有列清单（一行，`UNIQUE`／`CLUSTER`），照常出现。`seq` 原样输出，函数索引在达梦里是 `-1`、`index_type` 是 `FUNCTION-BASED NORMAL`，不折成 MySQL 的从 1 开始。
 
@@ -841,7 +844,7 @@ imex list --engine dm -h 127.0.0.1 -u dmprobe -p pass -D DMPROBE tables
 | 命令 / 选项 | 拒绝理由 |
 |-------------|----------|
 | `show evt` | DM8 Oracle 模式没有 MySQL 式的事件调度器，没有可打印的事件定义；定时任务在 DM 的 job 包里 |
-| `list events` | DM8 Oracle 模式没有事件调度器，没有可列的事件；定时任务在 DM 的 job 包里。其余八个对象都可用（`views`／`triggers`／`routines` 读 `ALL_*`，见上） |
+| `list events` | DM8 Oracle 模式没有事件调度器，没有可列的事件；定时任务在 DM 的 job 包里。其余九个对象都可用（`views`／`triggers`／`procedures`／`functions` 读 `ALL_*`，见上） |
 | `--mode insert_update` | 方言层的 upsert 在达梦上根本没实现，绕过 CLI 直接调库的调用方同样失败 |
 | `--blob-encoding raw` | 达梦拒绝文本值里出现 NUL 字节，二进制列恒以 `0x` 十六进制写出，关不掉 |
 
@@ -871,7 +874,7 @@ imex list --engine dm -h 127.0.0.1 -u dmprobe -p pass -D DMPROBE tables
 
 为什么不改写原文：本轮把达梦 `GET_DDL` 的原文（一张 18 列表，521 B）直接喂给 `imex exec -E mysql`，服务端第一件事就是把它退回——`Error 1064 (42000) ... right syntax to use near '"IMEXIT"."DDL194OK"'`。达梦的 `IDENTITY(1, 1)`、`"双引号"."对象"`、`STORAGE(ON "MAIN", CLUSTERBTR)`、`NOT CLUSTERBTR` 这些形态在 MySQL 里没有一个同义写法，逐 token 改写等于把「读不懂」换成「读得懂但猜」，猜错的一方永远是拿这份 DDL 建表的人。由目录重建则相反：每一格事实都来自服务器的目录，打印不出来的一格就报错、不静默省略。
 
-**两种对象可转**（`--sql-dialect mysql`）：`show tab`（表，下面详述，走目录重建）与 `show vws`（视图）。视图没有可重建的结构化目录形态，唯一权威是 `GET_DDL('VIEW',…)` 的原文，因此它走**受控的方言转换**：拆出 `CREATE [OR REPLACE] VIEW <名> AS <SELECT> [WITH … CHECK OPTION]` 外壳，把 `"双引号标识符"` 改成 MySQL 的反引号、`NVL` 改成 `COALESCE`，SELECT 体经词法扫描逐 token 透传；凡遇到 MySQL 无对等物或语义相反的 Oracle 构造就**点名拒绝、不猜**——`||`（Oracle 拼接、MySQL 是逻辑 OR）、`ROWNUM`、`DECODE`、`NVL2`、`(+)` 外连接、`CONNECT BY`、`SYSDATE`/`SYSTIMESTAMP`、`MINUS` 都在拒绝清单里，字符串字面量里的同名词不算。真库取证：达梦 `FX_V`／`FX_V_CO`／`FX_V_FIXED` 三个视图（含带 `WITH CASCADED CHECK OPTION`、带 schema 限定的）转出的 MySQL DDL 在真实 MySQL 8.0 上全部建成且查询返回正确行；带 `||` 的视图按上述理由被拒绝。**其余五种对象明确拒绝**（在建连前即报，文案点名障碍）：触发器（PL/SQL 体、`INSTEAD OF`、多事件无 MySQL 对等）、存储过程与函数（PL/SQL 声明与控制流）、schema（达梦的 schema 是 user、MySQL 是 database，且口令在目录里已脱敏为 `<PASSWORD>`）、event（达梦无事件调度器、无源可转）。
+**两种对象可转**（`--sql-dialect mysql`）：`show table`（表，下面详述，走目录重建）与 `show view`（视图）。视图没有可重建的结构化目录形态，唯一权威是 `GET_DDL('VIEW',…)` 的原文，因此它走**受控的方言转换**：拆出 `CREATE [OR REPLACE] VIEW <名> AS <SELECT> [WITH … CHECK OPTION]` 外壳，把 `"双引号标识符"` 改成 MySQL 的反引号、`NVL` 改成 `COALESCE`，SELECT 体经词法扫描逐 token 透传；凡遇到 MySQL 无对等物或语义相反的 Oracle 构造就**点名拒绝、不猜**——`||`（Oracle 拼接、MySQL 是逻辑 OR）、`ROWNUM`、`DECODE`、`NVL2`、`(+)` 外连接、`CONNECT BY`、`SYSDATE`/`SYSTIMESTAMP`、`MINUS` 都在拒绝清单里，字符串字面量里的同名词不算。真库取证：达梦 `FX_V`／`FX_V_CO`／`FX_V_FIXED` 三个视图（含带 `WITH CASCADED CHECK OPTION`、带 schema 限定的）转出的 MySQL DDL 在真实 MySQL 8.0 上全部建成且查询返回正确行；带 `||` 的视图按上述理由被拒绝。**其余五种对象明确拒绝**（在建连前即报，文案点名障碍）：触发器（PL/SQL 体、`INSTEAD OF`、多事件无 MySQL 对等）、存储过程与函数（PL/SQL 声明与控制流）、schema（达梦的 schema 是 user、MySQL 是 database，且口令在目录里已脱敏为 `<PASSWORD>`）、event（达梦无事件调度器、无源可转）。
 
 **读的六条目录语句**（面⑤，每条都照 `db interaction` 回显并带参数标记，实现见 `internal/ddl/catalog_dameng.go`）：`ALL_TABLES`＋`ALL_TAB_COMMENTS`（表名、分区/临时表两个形状、表注释）、`ALL_TAB_COLS`（列名、类型词、字节长与字符长、精度与标度、可空、默认值原文、虚拟列与隐藏列）、`SYS.SYSCOLUMNS`＋`SYS.SYSOBJECTS`（自增列标记——Oracle 兼容视图里没有这个事实，实测 `ALL_TAB_COLUMNS` 无自增列、`ALL_TAB_IDENTITY_COLS` 报 `-2106`，而 `INFO2=1` 恰好只指标记列；`IDENTITY(种子, 增量)` 的种子与增量在目录里读不到，因此打印 `AUTO_INCREMENT` 时记一条 `WARN`，不编一个起点）、`ALL_COL_COMMENTS`、`ALL_CONSTRAINTS`＋`ALL_CONS_COLUMNS`（主键/唯一/外键/检查四类，先按约束名聚列再分类，并记下约束已占用哪个索引）、`ALL_INDEXES`＋`ALL_IND_COLUMNS`（约束占过的索引在此扣掉，不重复打印；`INDEX_TYPE='CLUSTER'` 是达梦给每张表自己的聚簇存储键、每表恰一条——实测全库 **343** 条 CLUSTER 对 **59** 条 NORMAL 与 **8** 条 VIRTUAL，连没有任何约束的 `T_ID_B` 也有一条——而 InnoDB 的主键本就是同一件东西，故这一条扣掉不打印；其余非 `NORMAL` 的写法一律拒绝，`VIRTUAL` 就是这台服务器上外键支撑索引的写法）。`ALL_PART_TABLES`／`ALL_TAB_PARTITIONS` 刻意不读：`ALL_TABLES.PARTITIONED` 在这台服务器上已经回答了分区这个问题，一个事实放两处就是两处会不一致。
 
@@ -906,7 +909,7 @@ imex import -E gauss -h 127.0.0.1 -P 5432 -u gaussdb -p pass -D omm \
 
 **`-f sql` 的方言**：`--sql-dialect auto` 现在把 gauss 归到 **pg 语法**（旧版本曾落到 MySQL 语法，产物里的反引号与 `0x` 十六进制在真库上直接报 `syntax error`）。同一张表用 `-E gauss` 与 `-E pg` 导出的 SQL **逐字节相同**，且这五行 `INSERT` 交给 openGauss 客户端回放时 5/5 落库。导入侧读取器按同一判定解析，因此 gauss 的 dump 能导回 gauss。
 
-**能用的**：`export -f del|sql|parquet`（含 `--threads 1–256` 并行分片，分片键与统计改用 `information_schema`）、`import -f del|sql|parquet` 的 `--mode insert|replace` 与 `--threads`、`list` 的八个对象（`dbs sch tab vws col idx trg rtn`）、`show tab`（`tab`/`table` 两个拼法）。`export`／`import`／`list idx`／`show tab` 与 `-E pg` 的实测结果一致：10 列 5 行（含中文、引号、换行、NULL、`bytea`、`NUMERIC`、`CHAR` 补空格）三种格式往返，双向 `EXCEPT ALL` 差异均为 0。
+**能用的**：`export -f del|sql|parquet`（含 `--threads 1–256` 并行分片，分片键与统计改用 `information_schema`）、`import -f del|sql|parquet` 的 `--mode insert|replace` 与 `--threads`、`list` 的十个对象（`dbs`/`sche`/`tab`/`col`/`idx`/`trg`/`proc`/`func`/`evt`，`views` 无简称用全名）、`show tab`（`tab`/`table` 两个拼法）。`export`／`import`／`list idx`／`show tab` 与 `-E pg` 的实测结果一致：10 列 5 行（含中文、引号、换行、NULL、`bytea`、`NUMERIC`、`CHAR` 补空格）三种格式往返，双向 `EXCEPT ALL` 差异均为 0。
 
 **被拒的**（都在连库前退出 `2`，不拨号）：`--mode insert_update`（服务端无 `ON CONFLICT`）、`--blob-encoding raw`（服务端拒绝文本值里的 NUL，`bytea` 恒写 `0x…`）、`list events`（无事件调度器）、`show` 除 `tab` 外的六个 kind（没有等价的定义函数，提示改用 `pg_dump`）。`--default-charset` 与 pg 用同一张 `client_encoding` 映射表，文案里点的是 `--engine gauss`。
 
@@ -1259,7 +1262,7 @@ imex export -h 127.0.0.1 -u root -p password -D mydb \
 加注释的范围是**工具对数据/结构/元数据主动发起的语句**：
 
 - 导出：主 `SELECT`、并行分片查询、列探测（`LIMIT 0`）、主键/唯一键/列类型/min-max 探测
-- 结构定义：`show tab|vws|trg|evt|prc|fcn` 的 `SHOW CREATE …`（导出不在此列——SQL 产物只有数据）
+- 结构定义：`show table|view|trigger|event|procedure|function` 的 `SHOW CREATE …`（导出不在此列——SQL 产物只有数据）
 - 导入：`INSERT` / `REPLACE` / `INSERT … ON DUPLICATE KEY UPDATE` / `DELETE` / `CREATE TABLE`、目标表与列的存在性/类型校验查询
 
 **不加**注释的是工具的连接期与事务期内部控制语句：`SET NAMES` 与 `--session-var`（不进普通语句执行路径：MySQL 由 DSN 在建连时发出、pg 由 AfterConnect 钩子、dm 由装饰过的 Connector）、`SET FOREIGN_KEY_CHECKS`，以及 `START TRANSACTION` / `SET TRANSACTION` / `COMMIT` / `ROLLBACK`。

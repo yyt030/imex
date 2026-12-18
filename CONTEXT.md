@@ -1598,4 +1598,15 @@ done
 - **定级**：面①帮助面变（新增 `sqlfuzz sample --help`、`sqlfuzz --help` 命令列表与 Long）、面③退出码面变（sample usage exit 2 路径）；面②产物字节、面④ `IMEX_*`、面⑤服务端语句不变 ⇒ Y 档 minor `0.81.0 → 0.82.0`。
 - **验证**：gofmt/`git diff --check`/vet 净、`go build` 成、`go test -race ./...` 16 包全绿；oracle 重基线 `## sqlfuzz`、新增 `## sqlfuzz sample` 段（两处逐字节比对通过），20 MATCH/21 历史遗留 DIFF（新增 1 MATCH 段）；真机 MariaDB10.6 采样产物含真实 DECIMAL/DATE 类型族、`--xml` 推断出 `tables=[users]`、stdout/`--no-overwrite` 正确，离线 `gen --sample-file` 零 DB flag 消费快照出 SQL、gen 在线两次同 seed 逐字节一致。
 - **记账**：requirements 变更记录 284（代码轮）/285（发版轮）、README 版本横幅、oracle note 49、CONTEXT 本快照。
-- **状态**：代码轮 284 + 发版轮 285 随本版单笔 release 收口；上版 v0.81.0 真值 `b5be14a` 本轮回填 README。
+- **状态**：代码轮 284 + 发版轮 285 随本版单笔 release 收口；上版 v0.81.0 真值 `b5be14a` 本轮回填 README。 **收口真值（v0.83.0 轮回填）**：release 提交 `b7163fd`（全 `b7163fd5797b26414c9e1404a634881ed50f3a49`）＋轻量 tag `v0.82.0`，本地/远端四值逐项相等。
+
+## 快照更新 — v0.83.0（2026-12-18）
+
+- **触发**：用户连续九轮指令收口——「cmp variables 实现下 + 全量端到端测试」「cmp 子命令简称」「object/obj 删除」「定义类规范名/简称对调」「show 参考 cmp」「list 参考 cmp」「list routines 拆分」「简称 3–4 字母化」「所有子命令端到端测试」「发版」。
+- **新命令**：`compare variables`（简称 `vars`）连两库实时读全部系统变量、逐字比对，实例级、不需表/库；四引擎分别走 `SHOW GLOBAL VARIABLES`/`pg_settings`/`v$parameter`/`sys.configurations`。`list routines`（含 `--type`）拆为 `procedures`/`functions`（简称 `proc`/`func`），新旧查询路径在五引擎上 SQL 逐字节一致（catalog 内部 `--type` 路径不变）。
+- **三族命名统一**：`compare`/`show`/`list` 一律「全名规范名 + 短名简称」，父命令帮助只列全名、短名仍可输入；简称统一 3–4 字母——`schema→sche`、`procedure→proc`、`function→func`，`data`/`view` 无简称；`compare table` 的 `obj`/`object` 兼容别名删除。关键设计：`show.Kind.Short` 作为内部引擎校验 key 稳定不变（gauss 用 `ShowKind != ""` 拒绝非 table 对象，view key 置空会错误放行），新增 `Alias` 字段专供 CLI 注册。
+- **端到端**：新增 `test/integration/all_subcommands_e2e_test.go`，补齐 39 叶子命令中此前缺覆盖的 12 个；真机 MariaDB10.6 `TestE2E*` 7 测试全 PASS。
+- **定级**：面①帮助面变（三族帮助面/别名行、新增 variables 与两个拆分命令、退役别名与旧简称）、面③退出码面变（新 usage/exit 3 路径、退役别名与旧简称落 usage exit 2）；面②产物字节、面④ `IMEX_*`、面⑤服务端语句不变（引擎校验 key 与 SQL 构建代码零改动）⇒ Y 档 minor `0.82.0 → 0.83.0`。
+- **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；oracle 重基线 28 段+新增 2 段（MATCH 20→40、段 42→44、历史 DIFF 21→3，export/import/exec 与冻结 version 不动）；真机 MariaDB10.6 三族新简称解析与旧简称退役、五引擎查询路径 parity。
+- **记账**：requirements 变更记录 286–294（代码轮）/295（发版轮）、README 版本横幅与命令表简称、oracle note 50、CONTEXT 本快照。
+- **状态**：代码轮 286–294 随本版单笔 release 收口；上版 v0.82.0 真值 `b7163fd` 本轮回填 README/CONTEXT。收口真值（本版 release hash 与 tag）待 push 后随下一轮带上。

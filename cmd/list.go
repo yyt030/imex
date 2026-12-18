@@ -16,18 +16,18 @@ import (
 
 // newListCmd builds the list command tree with a fresh ListConfig per object.
 // The tree is rebuilt instead of sharing one package-level config because each
-// object has its own flag defaults (tables default to base, routines to all) and
-// flag parsing writes those defaults into the bound struct.
+// object has its own flag defaults (tables default to base) and flag parsing
+// writes those defaults into the bound struct.
 func newListCmd() *cobra.Command {
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List databases and schema objects",
-		Long: `List databases, schemas, tables, views, columns, indexes, triggers, routines or events.
+		Long: `List databases, schemas, tables, views, columns, indexes, triggers, procedures, functions or events.
 
 The result goes to --output when it names a file, and to stdout otherwise.
 --messages only takes the log and the errors; it never receives the result:
-  imex list tab -D mydb
-  imex list tab -D mydb -o /backup/tables.txt
+  imex list tables -D mydb
+  imex list tables -D mydb -o /backup/tables.txt
 
 list databases names the databases the server holds (one row on Dameng, where an
 instance owns a single database); list schemas names the schemas inside them.
@@ -40,7 +40,7 @@ and indexes need both --database and --table.`,
 			if len(args) == 0 {
 				return common.Usagef("%s", dispatchParentHint(cmd))
 			}
-			return common.Usagef("unknown object subcommand %q: expected one of %s", args[0], strings.Join(list.ShortNames(), ", "))
+			return common.Usagef("unknown object subcommand %q: expected one of %s", args[0], strings.Join(list.FullNames(), ", "))
 		},
 	}
 
@@ -66,8 +66,10 @@ and indexes need both --database and --table.`,
 			f.StringVarP(&cfg.Table, "table", "t", "", "Only list triggers of this table")
 			f.BoolVar(&cfg.All, "all", false, "Include system schemas when --database is not given")
 		}),
-		newListObjectCmd(list.ObjectRoutines, "List stored procedures and functions", func(cfg *config.ListConfig, f *pflag.FlagSet) {
-			f.StringVar(&cfg.Type, "type", "all", "Routine type: procedure, function or all")
+		newListObjectCmd(list.ObjectProcedures, "List stored procedures", func(cfg *config.ListConfig, f *pflag.FlagSet) {
+			f.BoolVar(&cfg.All, "all", false, "Include system schemas when --database is not given")
+		}),
+		newListObjectCmd(list.ObjectFunctions, "List stored functions", func(cfg *config.ListConfig, f *pflag.FlagSet) {
 			f.BoolVar(&cfg.All, "all", false, "Include system schemas when --database is not given")
 		}),
 		newListObjectCmd(list.ObjectEvents, "List scheduled events", func(cfg *config.ListConfig, f *pflag.FlagSet) {
@@ -80,19 +82,22 @@ and indexes need both --database and --table.`,
 func newListObjectCmd(object, short string, extra func(*config.ListConfig, *pflag.FlagSet)) *cobra.Command {
 	cfg := config.NewListConfig()
 	cmd := &cobra.Command{
-		// Aligned with `show`: the three-letter name is canonical (it is what
-		// `imex list --help` lists) and the long name stays a valid alias, so
-		// both `imex list tab -D mydb` and `imex list tables -D mydb` keep
+		// Aligned with `show` and `compare`: the full name is canonical (it is
+		// what `imex list --help` lists) and the short name stays a valid alias,
+		// so both `imex list tables -D mydb` and `imex list tab -D mydb` keep
 		// parsing to the same leaf. RunE receives the long `object`, which is
 		// what the query builders key on, so nothing downstream changes.
-		Use:          list.ShortName(object),
-		Aliases:      []string{object},
+		Use:          object,
 		Short:        short,
 		Args:         exactArgs(0),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runList(cmd, cfg, object)
 		},
+	}
+	// An object without a short name (views) registers no alias at all.
+	if alias := list.ShortName(object); alias != "" {
+		cmd.Aliases = []string{alias}
 	}
 	registerListFlags(cmd, cfg)
 	if extra != nil {
@@ -298,7 +303,8 @@ func validateListConfig(cfg *config.ListConfig) error {
 		return err
 	}
 	switch cfg.Object {
-	case list.ObjectDatabases, list.ObjectSchemas, list.ObjectViews, list.ObjectTriggers, list.ObjectEvents:
+	case list.ObjectDatabases, list.ObjectSchemas, list.ObjectViews, list.ObjectTriggers,
+		list.ObjectProcedures, list.ObjectFunctions, list.ObjectEvents:
 		return nil
 	case list.ObjectTables:
 		switch cfg.Type {
@@ -306,13 +312,6 @@ func validateListConfig(cfg *config.ListConfig) error {
 			return nil
 		default:
 			return common.Usagef("invalid --type %q: must be one of base/view/all", cfg.Type)
-		}
-	case list.ObjectRoutines:
-		switch cfg.Type {
-		case "procedure", "function", "all":
-			return nil
-		default:
-			return common.Usagef("invalid --type %q: must be one of procedure/function/all", cfg.Type)
 		}
 	case list.ObjectColumns, list.ObjectIndexes:
 		if cfg.Database == "" {
@@ -323,7 +322,7 @@ func validateListConfig(cfg *config.ListConfig) error {
 		}
 		return nil
 	default:
-		return common.Usagef("unknown object %q: expected one of %s", cfg.Object, strings.Join(list.ShortNames(), ", "))
+		return common.Usagef("unknown object %q: expected one of %s", cfg.Object, strings.Join(list.FullNames(), ", "))
 	}
 }
 

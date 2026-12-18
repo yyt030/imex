@@ -46,26 +46,36 @@ import (
 // engine had to be taught, and `show` the one command the dialect layer could not
 // answer for.
 type Kind struct {
-	// Short is the three-letter name the CLI registers as the subcommand, and the
-	// name help text and error messages use.
+	// Short is the stable internal key for the kind. It is passed to the engine
+	// as backend.RunOptions.ShowKind for refusals, and it labels log fields and
+	// error messages. It deliberately keeps its original spelling even when the
+	// CLI short name changes: the dialect refusal tables match on these values
+	// (gauss refuses every non-empty kind that is not table/tab), so renaming one
+	// here would silently change which objects an engine refuses. It is NOT what
+	// the CLI registers as an alias — use Alias for that.
 	Short string
 
-	// Full is the English word kept as an alias, so `show table` and `show tab`
-	// parse to the same command exactly like `list tables` and `list tab`. It is
-	// also the key the dialect table is looked up by.
+	// Alias is the CLI short name (three or four letters) registered with Cobra.
+	// An empty Alias means the kind has no short name and is reachable only by
+	// its Full name. It is intentionally decoupled from Short for the reason
+	// above, and both `show` and `compare` register exactly this alias.
+	Alias string
+
+	// Full is the canonical command name and the key the dialect table is looked
+	// up by. `show table` (canonical) and `show tab` (alias) parse to one command.
 	Full string
 }
 
 // kindOrder is the registration order, and the order the parent command lists in
 // its help and in its "unknown kind" message.
 var kindOrder = []Kind{
-	{Short: "sch", Full: "schema"},
-	{Short: "tab", Full: "table"},
-	{Short: "vws", Full: "view"},
-	{Short: "trg", Full: "trigger"},
-	{Short: "evt", Full: "event"},
-	{Short: "prc", Full: "procedure"},
-	{Short: "fcn", Full: "function"},
+	{Short: "sch", Alias: "sche", Full: "schema"},
+	{Short: "tab", Alias: "tab", Full: "table"},
+	{Short: "vws", Alias: "", Full: "view"},
+	{Short: "trg", Alias: "trg", Full: "trigger"},
+	{Short: "evt", Alias: "evt", Full: "event"},
+	{Short: "prc", Alias: "proc", Full: "procedure"},
+	{Short: "fcn", Alias: "func", Full: "function"},
 }
 
 // SingleName reports whether the reference this kind takes is one whole name with
@@ -84,22 +94,50 @@ func Kinds() []Kind {
 	return out
 }
 
-// Lookup resolves a kind by its three-letter name or its full English alias.
+// Lookup resolves a kind by its CLI alias, its full name, or its legacy
+// three-letter key. Accepting the key as well as the (possibly different) CLI
+// alias keeps library callers and older spellings working; a kind with no alias
+// (view) is still reachable by its full name and its Short. An empty name never
+// resolves: the Alias arm is guarded so a kind without one cannot match "".
 func Lookup(name string) (Kind, bool) {
 	for _, k := range kindOrder {
-		if name == k.Short || name == k.Full {
+		if name == k.Short || name == k.Full || (k.Alias != "" && name == k.Alias) {
 			return k, true
 		}
 	}
 	return Kind{}, false
 }
 
-// ShortNames returns the three-letter names in help order, for the parent
-// command's usage message.
+// ShortNames returns every kind's stable internal key in help order. These are
+// the engine-refusal/log keys, which need not equal the CLI aliases; use
+// Aliases() for the names Cobra actually registers.
 func ShortNames() []string {
 	out := make([]string, len(kindOrder))
 	for i, k := range kindOrder {
 		out[i] = k.Short
+	}
+	return out
+}
+
+// Aliases returns the CLI short names that actually exist, in help order. Kinds
+// without a short name (view) are omitted, so this is the exact set Cobra
+// registers as aliases.
+func Aliases() []string {
+	out := make([]string, 0, len(kindOrder))
+	for _, k := range kindOrder {
+		if k.Alias != "" {
+			out = append(out, k.Alias)
+		}
+	}
+	return out
+}
+
+// FullNames returns the canonical full names in help order, for the show
+// parent command's usage message now that full names are canonical there.
+func FullNames() []string {
+	out := make([]string, len(kindOrder))
+	for i, k := range kindOrder {
+		out[i] = k.Full
 	}
 	return out
 }

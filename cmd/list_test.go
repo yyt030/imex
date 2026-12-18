@@ -15,19 +15,17 @@ func validListCfg(object string) *config.ListConfig {
 	cfg := config.NewListConfig()
 	cfg.Object = object
 	cfg.Password = "pass"
-	// --type is bound with a per-object default; mirror it here because these
-	// tests build the config directly instead of parsing flags.
+	// --type is bound only on tables (default base); mirror it here because
+	// these tests build the config directly instead of parsing flags.
 	switch object {
 	case "tables":
 		cfg.Type = "base"
-	case "routines":
-		cfg.Type = "all"
 	}
 	return cfg
 }
 
 func TestValidateListConfigAcceptsEveryObject(t *testing.T) {
-	for _, object := range []string{"databases", "tables", "views", "triggers", "routines", "events"} {
+	for _, object := range []string{"databases", "tables", "views", "triggers", "procedures", "functions", "events"} {
 		cfg := validListCfg(object)
 		if err := validateListConfig(cfg); err != nil {
 			t.Errorf("%s: %v", object, err)
@@ -95,70 +93,108 @@ func TestValidateListConfigRejectsBadValues(t *testing.T) {
 	}
 }
 
-func TestValidateListConfigRoutineType(t *testing.T) {
-	for _, typ := range []string{"all", "procedure", "function"} {
-		cfg := validListCfg("routines")
-		cfg.Type = typ
+func TestValidateListConfigProceduresAndFunctions(t *testing.T) {
+	// procedures and functions are separate subcommands: no --type flag, so a
+	// hand-built config with the zero Type must validate for both.
+	for _, object := range []string{"procedures", "functions"} {
+		cfg := validListCfg(object)
+		if cfg.Type != "" {
+			t.Errorf("%s: expected no preset --type, got %q", object, cfg.Type)
+		}
 		if err := validateListConfig(cfg); err != nil {
-			t.Errorf("type %q: %v", typ, err)
+			t.Errorf("%s: %v", object, err)
 		}
 	}
-	cfg := validListCfg("routines")
-	cfg.Type = "trigger"
-	if err := validateListConfig(cfg); err == nil {
-		t.Error("bad routine type accepted")
+	// The retired routines class is no longer a CLI object.
+	if err := validateListConfig(validListCfg("routines")); err == nil {
+		t.Error("retired routines object must not validate")
 	}
 }
 
 func TestListCommandTree(t *testing.T) {
 	cmd := newListCmd()
-	// Aligned with `show`: the three-letter name is the canonical Use and the
-	// long name is a registered alias, so both spellings resolve to one leaf.
+	// Aligned with `show` and `compare`: the full name is the canonical Use and
+	// the short name is a registered alias, so both spellings resolve to one
+	// leaf. An empty alias (views) means only the full name resolves.
 	want := map[string]string{
-		"databases": "dbs", "schemas": "sch", "tables": "tab", "views": "vws",
-		"columns": "col", "indexes": "idx", "triggers": "trg", "routines": "rtn",
-		"events": "evt",
+		"databases": "dbs", "schemas": "sche", "tables": "tab", "views": "",
+		"columns": "col", "indexes": "idx", "triggers": "trg",
+		"procedures": "proc", "functions": "func", "events": "evt",
 	}
 	if len(cmd.Commands()) != len(want) {
 		t.Fatalf("subcommands = %d, want %d", len(cmd.Commands()), len(want))
 	}
-	for full, short := range want {
-		byShort, _, e1 := cmd.Find([]string{short})
+	for full, alias := range want {
 		byFull, _, e2 := cmd.Find([]string{full})
-		if e1 != nil || e2 != nil {
-			t.Errorf("%q / %q: find errors %v / %v", short, full, e1, e2)
+		if e2 != nil {
+			t.Errorf("%q: find error %v", full, e2)
 			continue
 		}
-		if byShort != byFull {
-			t.Errorf("%q and %q resolved to different commands", short, full)
+		if byFull.Name() != full {
+			t.Errorf("%q canonical Name = %q, want %q", full, byFull.Name(), full)
 		}
-		if byShort.Name() != short {
-			t.Errorf("%q canonical Name = %q, want %q", full, byShort.Name(), short)
+		if alias != "" {
+			byAlias, _, e1 := cmd.Find([]string{alias})
+			if e1 != nil {
+				t.Errorf("%q / %q: find error %v", alias, full, e1)
+				continue
+			}
+			if byAlias != byFull {
+				t.Errorf("%q and %q resolved to different commands", alias, full)
+			}
 		}
 	}
 }
 
 func TestListCommandAliases(t *testing.T) {
-	// After the flip the short name is canonical and the long name is the alias,
-	// so each leaf must carry its long name in Aliases and print short names in
-	// `imex list --help`, exactly the way `show` presents its kinds.
+	// The full name is canonical and the short name is the alias, so each leaf
+	// with a short name carries it in Aliases. Views has none and must register
+	// no alias at all.
 	want := map[string]string{
-		"dbs": "databases", "sch": "schemas", "tab": "tables", "vws": "views",
-		"col": "columns", "idx": "indexes", "trg": "triggers", "rtn": "routines",
-		"evt": "events",
+		"databases": "dbs", "schemas": "sche", "tables": "tab", "views": "",
+		"columns": "col", "indexes": "idx", "triggers": "trg",
+		"procedures": "proc", "functions": "func", "events": "evt",
 	}
 	cmd := newListCmd()
-	for short, full := range want {
-		found, _, err := cmd.Find([]string{short})
+	for full, alias := range want {
+		found, _, err := cmd.Find([]string{full})
 		if err != nil {
-			t.Errorf("short %q: %v", short, err)
+			t.Errorf("full %q: %v", full, err)
 			continue
 		}
-		if found.Name() != short {
-			t.Errorf("short %q resolved to leaf %q, want canonical %q", short, found.Name(), short)
+		if found.Name() != full {
+			t.Errorf("full %q resolved to leaf %q, want canonical %q", full, found.Name(), full)
 		}
-		if !containsName(found.Aliases, full) {
-			t.Errorf("leaf %q aliases = %v, want to include %q", short, found.Aliases, full)
+		if alias == "" {
+			if len(found.Aliases) != 0 {
+				t.Errorf("leaf %q aliases = %v, want none (no short name)", full, found.Aliases)
+			}
+			continue
+		}
+		if !containsName(found.Aliases, alias) {
+			t.Errorf("leaf %q aliases = %v, want to include %q", full, found.Aliases, alias)
+		}
+	}
+}
+
+// TestListRetiredAliases pins that the old short spellings (sch/vws/prc/fcn)
+// no longer resolve on the list command tree.
+func TestListRetiredAliases(t *testing.T) {
+	cmd := newListCmd()
+	// A matched short name resolves to a real object leaf; an unmatched one
+	// falls through to the parent command ("list"). Accepting any object leaf
+	// here would mean the retired alias still works.
+	objects := map[string]bool{}
+	for _, o := range list.Objects() {
+		objects[o] = true
+	}
+	for _, old := range []string{"sch", "vws", "prc", "fcn", "rtn"} {
+		leaf, _, err := cmd.Find([]string{old})
+		if err != nil {
+			continue
+		}
+		if objects[leaf.Name()] {
+			t.Errorf("list %s still resolves to object %s (retired alias)", old, leaf.Name())
 		}
 	}
 }
@@ -195,7 +231,8 @@ func TestListHelpLinesStayWithinTheLimit(t *testing.T) {
 		{"columns", "--help"},
 		{"indexes", "--help"},
 		{"triggers", "--help"},
-		{"routines", "--help"},
+		{"procedures", "--help"},
+		{"functions", "--help"},
 		{"events", "--help"},
 	} {
 		cmd := newListCmd()
@@ -223,7 +260,7 @@ func TestListWithoutObjectIsUsageError(t *testing.T) {
 	if err == nil || !common.IsUsageError(err) {
 		t.Fatalf("got %v, want a usage error", err)
 	}
-	if !strings.Contains(err.Error(), "needs an object subcommand: "+strings.Join(list.ShortNames(), ", ")) {
+	if !strings.Contains(err.Error(), "needs an object subcommand: "+strings.Join(list.FullNames(), ", ")) {
 		t.Errorf("error = %v", err)
 	}
 }

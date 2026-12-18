@@ -8,20 +8,31 @@ import (
 // Object names accepted by `imex list`. They are also the subcommand names, so
 // the command tree and this list cannot drift apart without a test failing.
 const (
-	ObjectDatabases = "databases"
-	ObjectSchemas   = "schemas"
-	ObjectTables    = "tables"
-	ObjectViews     = "views"
-	ObjectColumns   = "columns"
-	ObjectIndexes   = "indexes"
-	ObjectTriggers  = "triggers"
-	ObjectRoutines  = "routines"
-	ObjectEvents    = "events"
+	ObjectDatabases  = "databases"
+	ObjectSchemas    = "schemas"
+	ObjectTables     = "tables"
+	ObjectViews      = "views"
+	ObjectColumns    = "columns"
+	ObjectIndexes    = "indexes"
+	ObjectTriggers   = "triggers"
+	ObjectProcedures = "procedures"
+	ObjectFunctions  = "functions"
+	ObjectEvents     = "events"
+
+	// ObjectRoutines is the internal query class used by `catalog capture` only:
+	// it enumerates procedures and functions together, then splits each row by
+	// its "type" attribute. It is NOT a `list` subcommand -- the CLI exposes the
+	// two kinds separately as ObjectProcedures and ObjectFunctions. Because the
+	// query builders key the procedure/function filter on cfg.Type, catalog
+	// keeps using this class with Type set per kind; the CLI subcommands set the
+	// same filter from their object name instead, so the server sees byte-identical
+	// statements either way.
+	ObjectRoutines = "routines"
 )
 
 var objectOrder = []string{
 	ObjectDatabases, ObjectSchemas, ObjectTables, ObjectViews, ObjectColumns,
-	ObjectIndexes, ObjectTriggers, ObjectRoutines, ObjectEvents,
+	ObjectIndexes, ObjectTriggers, ObjectProcedures, ObjectFunctions, ObjectEvents,
 }
 
 // Objects returns the accepted object names in help/error order.
@@ -67,4 +78,20 @@ func BuildQuery(cfg *config.ListConfig) (string, []any, []string, error) {
 		return build(cfg)
 	}
 	return buildMySQLQuery(cfg)
+}
+
+// routineType returns the procedure/function filter value for a routine query.
+// The two CLI subcommands carry the kind in cfg.Object (procedures/functions),
+// while catalog's internal ObjectRoutines class carries it in cfg.Type. Mapping
+// both to one value lets every engine builder keep a single switch, and the
+// statement each path emits stays byte-identical to the pre-split version.
+func routineType(cfg *config.ListConfig) string {
+	switch cfg.Object {
+	case ObjectProcedures:
+		return "procedure"
+	case ObjectFunctions:
+		return "function"
+	default: // ObjectRoutines from catalog, or a hand-built config
+		return cfg.Type
+	}
 }

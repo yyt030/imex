@@ -188,9 +188,9 @@ func isDispatchParent(c *cobra.Command) bool {
 func dispatchParentObjects(c *cobra.Command) []string {
 	switch c.Name() {
 	case "list":
-		return list.ShortNames()
+		return list.FullNames()
 	case "show":
-		return show.ShortNames()
+		return show.FullNames()
 	}
 	names := make([]string, 0, len(c.Commands()))
 	for _, sub := range c.Commands() {

@@ -138,7 +138,7 @@ func TestDMRefusesUnmeasuredObjects(t *testing.T) {
 	for _, object := range []string{ObjectEvents} {
 		cfg := dmListCfg(object)
 		_, _, _, err := buildDMQuery(cfg)
-		want := "list " + object + " is not supported with --engine dm: this object has not been measured against Dameng Oracle-mode catalog; supported objects are databases, schemas, tables, views, columns, indexes, triggers and routines"
+		want := "list " + object + " is not supported with --engine dm: this object has not been measured against Dameng Oracle-mode catalog; supported objects are databases, schemas, tables, views, columns, indexes, triggers, procedures and functions"
 		if err == nil || err.Error() != want {
 			t.Errorf("list %s refusal = %v, want %q", object, err, want)
 		}
@@ -551,7 +551,7 @@ func TestDMRoutinesReadTheAllProceduresCatalog(t *testing.T) {
 
 	cfg = dmListCfg(ObjectRoutines)
 	cfg.Type = "nonsense"
-	if _, _, _, err := buildDMQuery(cfg); err == nil || !strings.Contains(err.Error(), "invalid --type") {
+	if _, _, _, err := buildDMQuery(cfg); err == nil || !strings.Contains(err.Error(), "invalid routine type") {
 		t.Errorf("bad routine type should be rejected, got %v", err)
 	}
 
