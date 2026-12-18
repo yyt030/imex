@@ -43,7 +43,7 @@ func TestSqlfuzzBareIsPureParent(t *testing.T) {
 
 func TestSqlfuzzSubcommandsRegistered(t *testing.T) {
 	root := newSqlfuzzCmd()
-	want := map[string]bool{"gen": false, "run": false, "cmp": false}
+	want := map[string]bool{"sample": false, "gen": false, "run": false, "cmp": false}
 	for _, c := range root.Commands() {
 		if _, ok := want[c.Name()]; ok {
 			want[c.Name()] = true
@@ -52,6 +52,33 @@ func TestSqlfuzzSubcommandsRegistered(t *testing.T) {
 	for name, found := range want {
 		if !found {
 			t.Errorf("sqlfuzz subcommand %q not registered", name)
+		}
+	}
+}
+
+func TestSqlfuzzSampleAliasAndNoSQLGeneration(t *testing.T) {
+	cmd := newSqlfuzzSampleCmd()
+	if cmd.Use != "sample" {
+		t.Errorf("sample command Use = %q, want sample", cmd.Use)
+	}
+	found := false
+	for _, a := range cmd.Aliases {
+		if a == "samp" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("sample command missing alias %q: %v", "samp", cmd.Aliases)
+	}
+	// sample owns only sampling/output flags — never any SQL-generation flag.
+	for _, name := range []string{"out-dir", "seed", "iterations-per-id", "select-id", "dedup", "sql-dir", "report"} {
+		if cmd.Flags().Lookup(name) != nil {
+			t.Errorf("sample must not own SQL-generation flag --%s", name)
+		}
+	}
+	for _, name := range []string{"output", "no-overwrite", "xml", "sample-table", "sample-rows", "engine", "host", "database"} {
+		if cmd.Flags().Lookup(name) == nil {
+			t.Errorf("sample missing flag --%s", name)
 		}
 	}
 }
@@ -119,6 +146,56 @@ func TestValidateSqlfuzzGenConfig(t *testing.T) {
 			cfg := base()
 			tt.mutate(cfg)
 			err := validateSqlfuzzGenConfig(cfg)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestValidateSqlfuzzSampleConfig(t *testing.T) {
+	base := func() *config.SqlfuzzSampleConfig {
+		c := config.NewSqlfuzzSampleConfig()
+		c.Left.Engine = "mysql"
+		c.Left.Host = "127.0.0.1"
+		c.Left.User = "root"
+		c.Left.Password = "pw"
+		c.Left.Database = "db1"
+		c.Out = "/tmp/sample.json"
+		c.SampleTables = []string{"users"}
+		return c
+	}
+	tests := []struct {
+		name    string
+		mutate  func(*config.SqlfuzzSampleConfig)
+		wantErr string
+	}{
+		{"valid", func(*config.SqlfuzzSampleConfig) {}, ""},
+		{"xml only also valid", func(c *config.SqlfuzzSampleConfig) {
+			c.SampleTables = nil
+			c.XML = "/tmp/m.xml"
+		}, ""},
+		{"no tables and no xml", func(c *config.SqlfuzzSampleConfig) {
+			c.SampleTables = nil
+		}, "--sample-table"},
+		{"no output is fine (stdout)", func(c *config.SqlfuzzSampleConfig) {
+			c.Out = ""
+		}, ""},
+		{"sample rows zero", func(c *config.SqlfuzzSampleConfig) { c.SampleRows = 0 }, "--sample-rows"},
+		{"no password", func(c *config.SqlfuzzSampleConfig) { c.Left.Password = "" }, "--password"},
+		{"no database", func(c *config.SqlfuzzSampleConfig) { c.Left.Database = "" }, "--database"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := base()
+			tt.mutate(cfg)
+			err := validateSqlfuzzSampleConfig(cfg)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)

@@ -716,6 +716,16 @@
 # v0.74.0 (tag+push+package) is kept and this is a fresh Y-档 minor v0.75.0.
 # note 47 is retained as append-only history. See requirements.md 265-266 /
 # CONTEXT.md 八十五、八十六节.
+# Re-baselined note 49 (2026-12-18): new subcommand `sqlfuzz sample` (alias `samp`)
+# samples values/columns from one database into a JSON snapshot and generates no
+# SQL — the standalone form of gen's --dump-sample. The `## sqlfuzz` body is
+# regenerated (Long gains the sample stage + prose, and Available Commands gains
+# `sample`), and a new `## sqlfuzz sample` body is added verbatim from the binary.
+# gen/run/cmp bodies are byte-identical: gen's live-DB sampling was refactored
+# into the shared sampleFromDB helper with unchanged behaviour. Y-档 minor
+# v0.81.0 -> v0.82.0. MATCH sections go 19 -> 20 (the added sample body); the 21
+# historical DIFF sections and the frozen `## version` body stay untouched.
+# See requirements.md 284/285 and CONTEXT.md.
 ## compare
 Compare two tables with a dedicated subcommand for each kind of check.
 
@@ -2182,11 +2192,14 @@ Generate random SELECTs from a MyBatis mapper and compare two databases.
 
 The work is a three-stage file pipeline; pick one stage as a subcommand:
 
+  sqlfuzz sample sample values/columns into a reusable JSON snapshot (alias: samp)
   sqlfuzz gen   parse XML, sample values, write <id>.<seq>.sql files + manifest
   sqlfuzz run   execute a SQL file set on one database, write a JSONL report
   sqlfuzz cmp   compare two run reports row by row, write a difference analysis
 
-Each stage is an independent file-to-file filter. Run gen once, run the result
+sample is optional: run it once to capture a snapshot, then hand that snapshot
+to gen with --sample-file and generate SQL offline, as many times as you like.
+gen/run/cmp are independent file-to-file filters. Run gen once, run the result
 against each database, then cmp the two reports:
 
   imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
@@ -2196,7 +2209,7 @@ against each database, then cmp the two reports:
   imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl --fail-on-diff
 
 Running "imex sqlfuzz" without a subcommand prints this hint and does not
-connect to either database. Pick gen, run or cmp to run a stage.
+connect to either database. Pick sample, gen, run or cmp to run a stage.
 
 Usage:
   imex sqlfuzz [flags]
@@ -2206,6 +2219,7 @@ Available Commands:
   cmp         Compare two sqlfuzz run reports and analyse differences
   gen         Generate executable SQL files from a MyBatis mapper
   run         Execute a generated SQL file set on one database and write a report
+  sample      Sample values/columns from a database into a reusable JSON snapshot
 
 Flags:
   -h, --help   help for sqlfuzz
@@ -2216,6 +2230,64 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 Use "imex sqlfuzz [command] --help" for more information about a command.
+
+## sqlfuzz sample
+Sample values and columns from one database and write them as a JSON
+snapshot — the same file `sqlfuzz gen --sample-file` reads. This command
+only samples: it parses no mapper and generates no SQL. Run it once, then feed
+the snapshot to gen as many times as you like, fully offline.
+
+Tables to sample come from --sample-table. When that flag is absent and --xml
+is given, the tables are inferred from the mapper's FROM/JOIN/UPDATE/INTO
+clauses (the same inference gen uses); explicit --sample-table always wins.
+At least one of --sample-table or --xml is required.
+
+For each table the command runs SELECT * FROM <table> LIMIT n and folds the
+values to text, recording three things in the snapshot: per-column value pools
+(for #{} binds), real column names (for ${} substitutions), and each column's
+refined type family (so gen can quote literals correctly). The same lower-cased
+column name across tables shares one pool.
+
+  imex sqlfuzz sample --sample-table users --sample-table orders \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw -o ./sample.json
+  imex sqlfuzz sample --xml UserMapper.xml \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw -o ./sample.json --sample-rows 100
+
+With no --output the snapshot is written to stdout, so it composes with a shell
+redirect. --messages takes only the log and errors; the snapshot never goes
+there, exactly as for the other commands.
+
+Usage:
+  imex sqlfuzz sample [flags]
+
+Aliases:
+  sample, samp
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database to sample from (also IMEX_DATABASE)
+      --default-charset string          Connection charset for the sampling side (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+  -?, --help                            help for sample
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; the snapshot never goes here
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the snapshot JSON here (stdout otherwise)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --sample-rows int                 Rows to sample per table (LIMIT) (default 50)
+      --sample-table strings            Table to sample values/columns from (repeatable or comma-separated)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+      --xml string                      Optional MyBatis mapper XML to infer sample tables from
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## sqlfuzz gen
 Parse a single MyBatis mapper XML and write one executable SQL file per

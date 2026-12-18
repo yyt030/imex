@@ -225,14 +225,25 @@ func sampleText(v any) string {
 	}
 }
 
+// SamplerJSON renders a sampler snapshot as the canonical JSON bytes used by
+// every snapshot file: two-space indent, trailing newline. SaveSampler and the
+// `sqlfuzz sample` command both use it so file and stdout output are identical.
+func SamplerJSON(s *Sampler) ([]byte, error) {
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
 // SaveSampler writes a sampler snapshot as JSON so gen can run fully offline:
 // a fixed sample file makes generation byte-for-byte reproducible without a DB.
 func SaveSampler(path string, s *Sampler) error {
-	b, err := json.MarshalIndent(s, "", "  ")
+	b, err := SamplerJSON(s)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0644)
+	return os.WriteFile(path, b, 0644)
 }
 
 // LoadSampler reads a sampler snapshot written by SaveSampler.
@@ -241,9 +252,19 @@ func LoadSampler(path string) (*Sampler, error) {
 	if err != nil {
 		return nil, err
 	}
+	s, err := LoadSamplerBytes(b)
+	if err != nil {
+		return nil, fmt.Errorf("sample file %s: %w", path, err)
+	}
+	return s, nil
+}
+
+// LoadSamplerBytes decodes a sampler snapshot from JSON bytes. It backs both
+// LoadSampler and tests that exercise the sample -> gen snapshot contract.
+func LoadSamplerBytes(b []byte) (*Sampler, error) {
 	var s Sampler
 	if err := json.Unmarshal(b, &s); err != nil {
-		return nil, fmt.Errorf("sample file %s: %w", path, err)
+		return nil, err
 	}
 	return &s, nil
 }

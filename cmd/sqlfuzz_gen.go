@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"math/rand"
 	"os"
 	"strings"
@@ -152,21 +151,9 @@ func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
 		}
 		common.Logger.Info("sqlfuzz gen sampling", "source", "sample-file", "file", cfg.SampleFile)
 	} else {
-		leftDB, err := openDatabase(leftEngine, &cfg.Left)
+		sampler, err = sampleFromDB(cmd.Context(), leftEngine, &cfg.Left, cfg.SampleTables, cfg.SampleRows)
 		if err != nil {
-			return errors.Wrap(err, "failed to connect to sampling database")
-		}
-		defer leftDB.Close()
-		pingCtx, cancel := context.WithTimeout(cmd.Context(), cfg.Left.ConnectTimeout)
-		defer cancel()
-		if err := common.PingWithRetry(pingCtx, leftDB, backend.Must(leftEngine).TransientError); err != nil {
 			return err
-		}
-		sampleCtx, cancelSample := context.WithTimeout(cmd.Context(), cfg.Left.SocketReadTimeout)
-		defer cancelSample()
-		sampler, err = sqlfuzz.Sample(sampleCtx, leftDB, string(leftEngine), cfg.SampleTables, cfg.SampleRows)
-		if err != nil {
-			return errors.Wrap(err, "failed to sample database")
 		}
 		common.Logger.Info("sqlfuzz gen sampling", "source", "database", "tables", cfg.SampleTables)
 	}

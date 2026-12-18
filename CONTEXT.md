@@ -1589,3 +1589,13 @@ done
 - **定级**：面①帮助面变（export help 去一行 flag）、面③退出码面变（该 flag 由 usage exit 2 变 unknown flag）；面②③④⑤不变 ⇒ Y 档 minor `0.80.0 → 0.81.0`。
 - **验证**：gofmt/`git diff --check`/vet 净、`go build` 成、`go test -race ./...` 16 包全绿；帮助快照 19 MATCH/21 历史遗留 DIFF 不变（oracle 本不含该 flag，删除零新增 DIFF、无需重基线）；正式二进制 export help 已无该 flag、shard-rows/shard-key 仍在；12 文件 +1/−268 行。
 - **状态**：代码轮 282 + 发版轮 283 随本版单笔 release 收口；收口真值待 push 后随下轮回填；上版 v0.80.0 真值 `c059ab2` 本轮回填 README。
+
+## 快照更新 — v0.82.0（2026-12-18）
+
+- **触发**：用户指令「添加一个 sample 简称 samp，实现只采样、不生成 sql 的功能」，随后「发版」。
+- **新命令**：`cmd/sqlfuzz_sample.go` 的 `sqlfuzz sample`（别名 `samp`）——只连库采样、产出与 `gen --sample-file` 字节兼容的 JSON 快照（Columns/ColumnNames/TypeFamily），不解析 mapper、不生成 SQL。表来源显式 `--sample-table` 优先、否则从可选 `--xml` 的 FROM/JOIN/UPDATE/INTO 推断（复用 `ExtractSampleTables`），皆无则 usage exit 2；输出走 resultSink（`--output/-o` 可选、缺省 stdout、`--no-overwrite`、`--messages` 只收日志）。新增 `config.SqlfuzzSampleConfig`。
+- **复用与零回归**：把 gen 连库采样逻辑抽成公共 `sampleFromDB`，gen 在线分支改调它、行为逐字不变；`SaveSampler`/`LoadSampler` 抽 `SamplerJSON`/`LoadSamplerBytes` 保证 stdout/file/落盘同构。
+- **定级**：面①帮助面变（新增 `sqlfuzz sample --help`、`sqlfuzz --help` 命令列表与 Long）、面③退出码面变（sample usage exit 2 路径）；面②产物字节、面④ `IMEX_*`、面⑤服务端语句不变 ⇒ Y 档 minor `0.81.0 → 0.82.0`。
+- **验证**：gofmt/`git diff --check`/vet 净、`go build` 成、`go test -race ./...` 16 包全绿；oracle 重基线 `## sqlfuzz`、新增 `## sqlfuzz sample` 段（两处逐字节比对通过），20 MATCH/21 历史遗留 DIFF（新增 1 MATCH 段）；真机 MariaDB10.6 采样产物含真实 DECIMAL/DATE 类型族、`--xml` 推断出 `tables=[users]`、stdout/`--no-overwrite` 正确，离线 `gen --sample-file` 零 DB flag 消费快照出 SQL、gen 在线两次同 seed 逐字节一致。
+- **记账**：requirements 变更记录 284（代码轮）/285（发版轮）、README 版本横幅、oracle note 49、CONTEXT 本快照。
+- **状态**：代码轮 284 + 发版轮 285 随本版单笔 release 收口；上版 v0.81.0 真值 `b5be14a` 本轮回填 README。

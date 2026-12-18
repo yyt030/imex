@@ -31,6 +31,30 @@ func NewSqlfuzzGenConfig() *SqlfuzzGenConfig {
 	}
 }
 
+// SqlfuzzSampleConfig carries the options of `imex sqlfuzz sample`: sample
+// values/columns from a database and persist them as a JSON snapshot, with no
+// SQL generation. The snapshot is exactly what `sqlfuzz gen --sample-file`
+// consumes, so sampling can be done once and replayed offline many times.
+type SqlfuzzSampleConfig struct {
+	// Left is the sampling source; unlike gen there is no offline path — this
+	// command's whole job is to dial the database and produce a snapshot.
+	Left Config
+
+	Out          string   // path of the sampler JSON snapshot to write (required)
+	XML          string   // optional mapper to infer sample tables from
+	SampleTables []string // tables to sample on the left side
+	SampleRows   int      // LIMIT per sample table
+	NoOverwrite  bool     // refuse to overwrite an existing snapshot file
+}
+
+// NewSqlfuzzSampleConfig seeds the sample command's defaults.
+func NewSqlfuzzSampleConfig() *SqlfuzzSampleConfig {
+	return &SqlfuzzSampleConfig{
+		Left:       defaultConfig(),
+		SampleRows: DefaultSqlfuzzSampleRows,
+	}
+}
+
 // SqlfuzzRunConfig carries the options of `imex sqlfuzz run`: execute one
 // SQL file set against a single database and write a structured report.
 type SqlfuzzRunConfig struct {
