@@ -742,7 +742,10 @@
 # See requirements.md 286-295 and CONTEXT.md.
 # Re-baselined note 55 (2026-12-18): sqlfuzz sample and the live-DB branch of gen gained --stratify-by and --stratify-groups. Head sampling stays the default; stratified mode discovers distinct values of each named column and samples every stratum so a small account is not drowned out by a large one. The `## sqlfuzz sample` and `## sqlfuzz gen` bodies were regenerated verbatim from the binary. Y-档 minor, pending release. See requirements.md 303 and CONTEXT.md.
 
+# Re-baselined note 56 (2026-12-18): the Available Commands list now shows each command's aliases in BOTH English and Chinese help (previously Chinese-only), and the Short column is realigned to the widest name+alias label. Six sections (root, compare, list, show, sqlfuzz, catalog) were regenerated verbatim from the binary under LC_ALL=C. Runtime output is unchanged. Y-档 minor, pending release. See requirements.md 304 and CONTEXT.md.
+
 ## compare
+
 Compare two tables with a dedicated subcommand for each kind of check.
 
   imex compare table    compare structure: table attributes, columns, keys, indexes
@@ -778,17 +781,17 @@ Aliases:
   compare, cmp
 
 Available Commands:
-  catalog     Compare two catalog snapshots (offline, file to file)
-  data        Compare two tables' full-table data digests (order-independent)
-  event       Compare two event definitions (normalised text)
-  function    Compare two function definitions (normalised text)
-  procedure   Compare two procedure definitions (normalised text)
-  profile     Compare two data profiles (offline, file to file)
-  schema      Compare two schema definitions (normalised text)
-  table       Compare two tables' structure (attributes, columns, keys, indexes)
-  trigger     Compare two trigger definitions (normalised text)
-  variables   Compare all server variables of two databases (live, byte-exact)
-  view        Compare two view definitions (normalised text)
+  catalog, cat    Compare two catalog snapshots (offline, file to file)
+  data            Compare two tables' full-table data digests (order-independent)
+  event, evt      Compare two event definitions (normalised text)
+  function, func  Compare two function definitions (normalised text)
+  procedure, proc Compare two procedure definitions (normalised text)
+  profile, prof   Compare two data profiles (offline, file to file)
+  schema, sche    Compare two schema definitions (normalised text)
+  table, tab      Compare two tables' structure (attributes, columns, keys, indexes)
+  trigger, trg    Compare two trigger definitions (normalised text)
+  variables, vars Compare all server variables of two databases (live, byte-exact)
+  view            Compare two view definitions (normalised text)
 
 Flags:
   -h, --help   help for compare
@@ -1526,6 +1529,7 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## list
+
 List databases, schemas, tables, views, columns, indexes, triggers, procedures, functions or events.
 
 The result goes to --output when it names a file, and to stdout otherwise.
@@ -1544,16 +1548,16 @@ Usage:
   imex list [command]
 
 Available Commands:
-  columns     List columns of a table
-  databases   List databases
-  events      List scheduled events
-  functions   List stored functions
-  indexes     List indexes of a table
-  procedures  List stored procedures
-  schemas     List schemas
-  tables      List tables
-  triggers    List triggers
-  views       List views
+  columns, col     List columns of a table
+  databases, dbs   List databases
+  events, evt      List scheduled events
+  functions, func  List stored functions
+  indexes, idx     List indexes of a table
+  procedures, proc List stored procedures
+  schemas, sche    List schemas
+  tables, tab      List tables
+  triggers, trg    List triggers
+  views            List views
 
 Flags:
   -h, --help   help for list
@@ -1914,6 +1918,7 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## show
+
 Show the CREATE statement the server holds for one schema, table, view,
 trigger, event, procedure or function.
 
@@ -1943,13 +1948,13 @@ Usage:
   imex show [command]
 
 Available Commands:
-  event       Show the definition of one event
-  function    Show the definition of one function
-  procedure   Show the definition of one procedure
-  schema      Show the definition of one schema
-  table       Show the definition of one table
-  trigger     Show the definition of one trigger
-  view        Show the definition of one view
+  event, evt      Show the definition of one event
+  function, func  Show the definition of one function
+  procedure, proc Show the definition of one procedure
+  schema, sche    Show the definition of one schema
+  table, tab      Show the definition of one table
+  trigger, trg    Show the definition of one trigger
+  view            Show the definition of one view
 
 Flags:
   -h, --help   help for show
@@ -2244,6 +2249,7 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## root
+
 imex is a table-level logical import/export tool.
 
 Engines: MySQL (including MariaDB and OceanBase MySQL mode), PostgreSQL,
@@ -2273,18 +2279,18 @@ Usage:
   imex [command]
 
 Available Commands:
-  catalog     Capture an offline snapshot of database objects
-  compare     Compare two tables (choose table for structure or data for row digests)
-  encrypt     Encrypt password for secure automation
-  exec        Execute SQL statements and report each result
-  export      Export table data to DEL, SQL or Parquet
-  help        Help about any command
-  import      Import table data from DEL, SQL or Parquet
-  list        List databases and schema objects
-  profile     Profile table data (nulls, distinct, min/max, encoding sentinels)
-  show        Show the definition of one object
-  sqlfuzz     MyBatis random-SQL two-database comparison (gen/run/cmp pipeline)
-  version     Print version information
+  catalog      Capture an offline snapshot of database objects
+  compare, cmp Compare two tables (choose table for structure or data for row digests)
+  encrypt      Encrypt password for secure automation
+  exec         Execute SQL statements and report each result
+  export, exp  Export table data to DEL, SQL or Parquet
+  help         Help about any command
+  import, imp  Import table data from DEL, SQL or Parquet
+  list         List databases and schema objects
+  profile      Profile table data (nulls, distinct, min/max, encoding sentinels)
+  show         Show the definition of one object
+  sqlfuzz      MyBatis random-SQL two-database comparison (gen/run/cmp pipeline)
+  version      Print version information
 
 Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
@@ -2295,6 +2301,7 @@ Flags:
 Use "imex [command] --help" for more information about a command.
 
 ## sqlfuzz
+
 Generate random SELECTs from a MyBatis mapper and compare two databases.
 
 The work is a three-stage file pipeline; pick one stage as a subcommand:
@@ -2323,10 +2330,10 @@ Usage:
   imex sqlfuzz [command]
 
 Available Commands:
-  cmp         Compare two sqlfuzz run reports and analyse differences
-  gen         Generate executable SQL files from a MyBatis mapper
-  run         Execute a generated SQL file set on one database and write a report
-  sample      Sample values/columns from a database into a reusable JSON snapshot
+  cmp          Compare two sqlfuzz run reports and analyse differences
+  gen          Generate executable SQL files from a MyBatis mapper
+  run          Execute a generated SQL file set on one database and write a report
+  sample, samp Sample values/columns from a database into a reusable JSON snapshot
 
 Flags:
   -h, --help   help for sqlfuzz
@@ -2584,6 +2591,7 @@ Build time: 2026-10-22_04:30:38
 Go version: go1.26.9
 
 ## catalog
+
 Capture a portable snapshot of a database's object inventory, definitions
 and attributes, for comparing across a version upgrade or migration.
 
@@ -2609,7 +2617,7 @@ Usage:
   imex catalog [command]
 
 Available Commands:
-  snapshot    Capture a database object snapshot to JSONL
+  snapshot, snap Capture a database object snapshot to JSONL
 
 Flags:
   -h, --help   help for catalog

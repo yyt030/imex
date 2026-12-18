@@ -221,6 +221,12 @@ func envTruthy(name string) bool {
 
 // Execute runs the root command and surfaces errors, optionally with stack traces.
 func Execute() error {
+	// When the effective locale is zh_CN, render the whole --help surface in
+	// Simplified Chinese (including command aliases); every other locale keeps
+	// the byte-identical English tree and templates. Restore afterwards so a
+	// second Execute in the same process (tests) starts clean.
+	restore := localizeHelp(rootCmd)
+	defer restore()
 	err := rootCmd.Execute()
 	// A compare --fail-on-diff result is a successful run whose report simply
 	// found real differences; it is not a command failure. main.go turns it

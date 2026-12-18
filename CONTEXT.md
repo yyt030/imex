@@ -1678,3 +1678,19 @@ done
 - **契约（相对 v0.85.0）**：面①帮助面变（两命令新 flag/Long/示例）；面⑤服务端语句变（仅分层模式新增 DISTINCT/分层查询，默认头部采样 SQL 不变）；面②分层模式 sample JSON/SQL 产物按真实数据变化，默认路径不变；面③退出码新增 usage 校验（空分层列名、`--stratify-groups<1`、offline 冲突）；面④ `IMEX_*` 不变 ⇒ Y 档 minor。
 - **验证**：新增 `sample_stratified_test.go`（大/小账号值池、默认头部采样不变、缺列报错）、cmd 校验与 flag 注册测试；新增 `TestE2ESqlfuzzStratifiedSkew`（40 行 BIG + 1 行 SMALL → sample→gen→run×2→cmp 全过）。MariaDB 10.6 真机该 E2E PASS；gofmt/`git diff --check`/vet 净；`go test -race ./...` 16 包全绿（完整门禁结果随本轮收口记录）。
 - **状态**：代码轮 303 已在树、**未 commit／未 tag／未 push／未 bump**。与 302 同挂 `0.85.0 → 0.86.0` 待用户「发版」兑现；当前 HEAD 仍 `18dd118` / v0.85.0。
+
+## 快照更新 — v0.86.0 代码轮（2026-12-18，--help 按 LANG 自动中英切换）
+
+- **触发**：用户「根据 Linux 设置的 lang 自动显示英文还是中文帮助」+「命令行帮助连带显示 alias」；中途收敛为「中文仅限于命令行层，其它地方还是英文，已修改的回滚」（本轮此前仅创建临时 dump 测试文件，已删，工作区回到 8eb12be 干净态）。确认卡定：整页 help 中文 / 仅 zh_CN 精确判定 / alias 仅中文帮助显示。
+- **实现**：新增 `cmd/help_zh.go` + 生成文件 `cmd/help_zh_text.go`（263 条文本映射）。`zhLocaleEnabled()`：LC_ALL 优先 LANG，仅 `zh_CN[.enc][@mod]` 命中；显式 `LC_ALL=C/POSIX` 权威覆盖不回退。`localizeHelp(root)` 在 `Execute()` 前经 locale 门禁后运行：先补 Cobra 自带 help 命令/flag 再遍历替换 Short/Long/Example/flag.Usage（`help for <name>` 兜底规则），装中文 help/usage 模板并注册 `zhName` 模板函数（可用命令列表显示 `name, alias`），返回 restore 闭包。中文只作用于 `--help`，运行时输出一律英文；英文路径完全不触发，oracle 逐字节不变。
+- **契约**：面①帮助面——英文路径零变（oracle 40 MATCH/0 DIFF），仅 zh_CN 新增中文帮助；面②③④⑤不变（运行时输出、退出码、IMEX_*、服务端语句均不受 locale 影响）⇒ Y 档 minor，与 302/303 同挂 `0.85.0 → 0.86.0` 待发版。
+- **验证**：新增 `cmd/help_zh_test.go`（17 例 locale 边界 + 命令树文本 100% 覆盖 + 英文 no-op + 中文替换/还原 + alias 显示）；实测中文 root/compare help 全中文且带简称，`version`/日志/错误在 zh_CN 下仍英文；gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿。
+- **状态**：代码轮 304 已在树、**未 commit／未 tag／未 push／未 bump**；当前 HEAD 仍 `8eb12be`（已 push 到 origin/main）。
+
+## 快照更新 — v0.86.0 代码轮（2026-12-18，英文帮助也显示 alias + 对齐修复）
+
+- **触发**：用户「英文打印命令或子命令也要显式alias」。304 的 alias 显示仅中文，本轮扩展到英文。
+- **实现**：`cmd/help_zh.go` 新增 `enUsageTemplate`（Cobra 默认模板的可用命令行改用 `cmdLabel .`）；非 zh_CN 分支安装英文 alias 模板但**不翻译文本**；`localizeHelp`/`localizeFlagSet` 加 `zh` 参数分流。`zhName` 参与中英文，新增 `cmdLabel` 按同级最大 name+alias 宽度右填充（下限 11），修复错位。
+- **契约**：面①帮助面变——英文 root/compare/list/show/sqlfuzz/catalog 六段重基线（oracle note 56），英文 oracle 重回 40 MATCH/0 DIFF；面②③④⑤不变（运行时输出、退出码、IMEX_*、服务端语句均不受影响）⇒ Y 档 minor，与 302/303/304 同挂 `0.85.0 → 0.86.0` 待发版。
+- **验证**：新增 `TestEnglishPathShowsAliasesWithoutTranslation`、`TestCmdLabelAlignsAliases`；实测英文 root/compare/list 带 alias 且 Short 列对齐、zh_CN 下 version 运行时仍英文；门禁全绿。
+- **状态**：代码轮 305 已在树、**未 commit／未 tag／未 push／未 bump**；当前 HEAD 仍 `8eb12be`（已 push）。

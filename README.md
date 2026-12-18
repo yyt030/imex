@@ -204,6 +204,19 @@ imex import -h 127.0.0.1 -u root -p password -D mydb \
 
 ## 命令说明
 
+### 帮助语言（--help）
+
+`--help` 页面随系统区域设置自动切换语言：
+
+| 条件 | 帮助语言 |
+|------|----------|
+| `LC_ALL` 或 `LANG` 为 `zh_CN`（可带 `.UTF-8` / `.GBK` 等编码后缀，如 `zh_CN.UTF-8`） | 中文 |
+| 其它一切情况（`zh_TW`、`zh_HK`、`zh`、`en_US`、`C`、`POSIX`、未设置等） | 英文 |
+
+`LC_ALL` 优先于 `LANG`；显式设置的 `LC_ALL=C` / `POSIX` 会覆盖 `LANG` 而不回退。中文帮助覆盖命令简介、长说明、flag 描述与示例。**语言切换只作用于 `--help`**：版本信息、日志、错误、报告等运行时输出一律保持英文，不受区域设置影响。
+
+命令与子命令的**简称（alias）在英文和中文帮助里都会显示**——「可用命令」列表中呈现为 `compare, cmp`、`export, exp`、`function, func` 等，Short 列按含简称的最长名字对齐。英文帮助的文本与英文基线逐字节一致（见 `docs/cli-oracle.txt`），仅可用命令列表增加了简称显示。
+
 ### export - 数据导出
 
 ```bash
