@@ -278,3 +278,32 @@ func TestRoundMs3(t *testing.T) {
 		t.Errorf("non-numeric passthrough = %v", got)
 	}
 }
+
+// TestRound2 confirms the Excel ratio helper rounds to two decimals without
+// changing the multiplier's magnitude (ratio is right/left, not a percentage),
+// and passes non-numeric values through.
+func TestRound2(t *testing.T) {
+	cases := []struct {
+		in   interface{}
+		want float64
+	}{
+		{float64(1.4631), 1.46},
+		{float64(3.0), 3.0},
+		{float64(0.005), 0.01}, // rounds up at the half
+		{float64(12.345), 12.35},
+		{"2.0000", 2.0}, // detail string field
+		{"1.555", 1.56},
+	}
+	for _, c := range cases {
+		got, ok := round2(c.in).(float64)
+		if !ok {
+			t.Fatalf("round2(%v) did not return float64: %T", c.in, round2(c.in))
+		}
+		if math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("round2(%v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+	if got := round2("n/a"); got != "n/a" {
+		t.Errorf("non-numeric passthrough = %v", got)
+	}
+}

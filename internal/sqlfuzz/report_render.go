@@ -74,7 +74,7 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 			{Value: s.ExitCode, Style: xlsx.StyleCellRight},
 			{Value: roundMs3(s.LeftAvgMS), Style: xlsx.StyleNum3Right},
 			{Value: roundMs3(s.RightAvgMS), Style: xlsx.StyleNum3Right},
-			{Value: s.RatioAvg, Style: xlsx.StyleCellRight},
+			{Value: round2(s.RatioAvg), Style: xlsx.StyleNum2Right},
 			{Value: s.FlaggedSlower, Style: xlsx.StyleCellRight},
 			{Value: s.ResultSameRows, Style: xlsx.StyleCellRight},
 			{Value: s.DiffRowCount, Style: xlsx.StyleCellRight},
@@ -159,7 +159,7 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 			{Value: roundMs3(parseF(d.RightMin)), Style: xlsx.StyleNum3Right},
 			{Value: roundMs3(parseF(d.RightMedian)), Style: xlsx.StyleNum3Right},
 			{Value: roundMs3(parseF(d.RightMax)), Style: xlsx.StyleNum3Right},
-			{Value: parseF(d.Ratio), Style: xlsx.StyleCellRight},
+			{Value: round2(parseF(d.Ratio)), Style: xlsx.StyleNum2Right},
 			{Value: d.ResultSame, Style: sameStyle},
 			{Value: d.DiffCause, Style: kindStyle},
 			{Value: d.Flagged, Style: xlsx.StyleCell},
@@ -238,6 +238,24 @@ func roundMs3(v interface{}) interface{} {
 	return v
 }
 
+// round2 rounds a dimensionless ratio to two decimals for display. The ratio
+// is a multiplier (right/left), not a percentage; its magnitude is unchanged,
+// only precision is reduced from the data layer's four decimals. It accepts
+// float64 (summary) and string (detail) so both Excel views are uniform;
+// non-numeric values pass through. The data layer keeps the raw ratio.
+func round2(v interface{}) interface{} {
+	r2 := func(x float64) float64 { return math.Round(x*100) / 100 }
+	switch x := v.(type) {
+	case float64:
+		return r2(x)
+	case string:
+		if f, err := strconv.ParseFloat(x, 64); err == nil {
+			return r2(f)
+		}
+	}
+	return v
+}
+
 func renderMarkdown(data *ReportData, opts RenderReportOptions) error {
 	var b strings.Builder
 	b.WriteString("# " + data.Title + "\n\n")
@@ -248,7 +266,7 @@ func renderMarkdown(data *ReportData, opts RenderReportOptions) error {
 	b.WriteString("| XML | 场景 | 动态标签 | select数 | gen形态 | 左run | 右run | cmp相同 | cmp差异 | 退出码 | 左均ms | 右均ms | 耗时比 |\n")
 	b.WriteString("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, s := range data.Summary {
-		fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %s | %s | %.4f |\n",
+		fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %s | %s | %.2f |\n",
 			s.XML, s.Scene, s.Tags, s.Selects, s.Shapes, s.LeftCases, s.RightCases,
 			s.CmpSame, s.CmpDiff, s.ExitCode, formatMs3(s.LeftAvgMS), formatMs3(s.RightAvgMS), s.RatioAvg)
 	}

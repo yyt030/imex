@@ -424,7 +424,8 @@ func TestRenderPerfReportCSV(t *testing.T) {
 	}
 	// Columns: 0 id, 1 seq, 2..5 left avg/min/median/max, 6..9 right avg/min/median/max,
 	// 10 ratio, 11 result_same, 12 flagged, 13 note. First statement: 2->6 avg, ratio 3.
-	// Timings are milliseconds, three decimals with thousands separators; ratio stays four.
+	// Timings are milliseconds, three decimals with thousands separators; ratio stays a
+	// dimensionless multiplier with two decimals.
 	r1 := rows[1]
 	if r1[0] != "q" || r1[1] != "1" {
 		t.Errorf("statement id/seq wrong: %v", r1)
@@ -434,7 +435,7 @@ func TestRenderPerfReportCSV(t *testing.T) {
 	if !equalStrings(r1[2:6], wantLeft) || !equalStrings(r1[6:10], wantRight) {
 		t.Errorf("four statistics wrong (ms): left=%v right=%v", r1[2:6], r1[6:10])
 	}
-	if r1[10] != "3.0000" || r1[11] != "是" || r1[12] != "是" || r1[13] != "偏慢，需复查,slow" {
+	if r1[10] != "3.00" || r1[11] != "是" || r1[12] != "是" || r1[13] != "偏慢，需复查,slow" {
 		t.Errorf("ratio/flags/note wrong (comma must round-trip): %v", r1)
 	}
 	// Second statement is missing on the right: left stats present, right zeroed.

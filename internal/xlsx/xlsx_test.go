@@ -159,8 +159,15 @@ func TestRightAlignedStyles(t *testing.T) {
 	if xf := xfAt(t, styles, 14); !strings.Contains(xf, `fontId="4"`) {
 		t.Errorf("StyleTotalRight lost bold font: %s", xf)
 	}
-	if !strings.Contains(styles, `<cellXfs count="15">`) {
-		t.Errorf("cellXfs count not bumped to 15")
+	if !strings.Contains(styles, `<cellXfs count="16">`) {
+		t.Errorf("cellXfs count not bumped to 16")
+	}
+	// StyleNum2Right (15) must be right-aligned with the 0.00 number format.
+	if xf := xfAt(t, styles, 15); !strings.Contains(xf, `horizontal="right"`) || !strings.Contains(xf, `numFmtId="165"`) {
+		t.Errorf("StyleNum2Right lost right alignment or 0.00 format: %s", xf)
+	}
+	if !strings.Contains(styles, `numFmtId="165" formatCode="0.00"`) {
+		t.Errorf("numFmt 165 (0.00) not declared")
 	}
 	// Constants must match the xf indices.
 	for _, c := range []struct {
@@ -173,6 +180,7 @@ func TestRightAlignedStyles(t *testing.T) {
 		{"StyleGreenRight", StyleGreenRight, 12},
 		{"StyleRedRight", StyleRedRight, 13},
 		{"StyleTotalRight", StyleTotalRight, 14},
+		{"StyleNum2Right", StyleNum2Right, 15},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s = %d, want %d", c.name, c.got, c.want)

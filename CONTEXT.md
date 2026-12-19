@@ -1826,3 +1826,20 @@ done
 - **验证**：`TestRightAlignedStyles`；gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 10 XML 529 shapes/0 diff，openpyxl 校验数字右对齐/文本左对齐/布尔居中，构造差异场景红色填充数字右对齐。
 - **记账回填**：上版 v0.90.0 收口真值 `2717ebd`（全 `2717ebdb76b918ab251fa127400addec64a84e78`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.91.0`）待 push 后随下一轮回填。
 - **状态**：v0.91.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。
+
+## 代码轮快照 — 322（2026-12-19，sqlfuzz 耗时比展示精度 4 位→2 位）
+
+- **触发**：用户「耗时比是不是百分比？是的话就显示为百分比，保留两位小数」。确认耗时比是倍数（右/左，非百分比），确认卡选「保持倍数，只改 2 位」——不 ×100、不加 %。
+- **内容**：仅展示面——perf.csv f4→f2；report_render.go 新增 round2，Excel 总览/明细 ratio 走 round2 + 新 StyleNum2Right（xlsx numFmtId 165 `0.00`、右对齐、仍数值）；Markdown %.4f→%.2f；cmp 终端本就 %.2f 倍不变。数据层（PerfStatement.Ratio/RatioAvg round4/ReportDetail.Ratio f4/阈值）零改动，只在渲染出口降精度。
+- **契约**：面②产物字节变（ratio 精度 4→2 位），面①帮助面零变化（oracle 仅 note 65）、面③退出码、面④ IMEX_*、面⑤服务端语句不变 ⇒ Y 档 minor，挂 `0.91.0 → 0.92.0`。
+- **验证**：`TestRound2`、`TestRightAlignedStyles` 15 号 xf、perf 断言 3.00；gofmt/`git diff --check`/vet 净、`go test -race` 绿；真机 rpt openpyxl 校验 Excel ratio 两位+numFmt 0.00、perf.csv/Markdown 2 位、倍数语义未变。
+- **状态**：v0.91.0 已发版（HEAD `fc726ca` + 轻量 tag，已 push）；本轮代码在树、**未 commit／未 tag／未 push／未 bump**，挂账 `0.91.0 → 0.92.0`。
+
+## 发版快照 — v0.92.0（2026-12-19，代码轮 322 耗时比展示精度 4 位→2 位）
+
+- **触发**：用户「发版」。单笔 `release:` 提交收口 322 代码轮 + oracle note 65 + 三处记账（纪律 8）。
+- **内容**：322 `sqlfuzz`「耗时比」展示精度 4→2 位（倍数语义非百分比，不 ×100 不加 %）。仅展示面——perf.csv f4→f2、round2 + StyleNum2Right（numFmtId 165 `0.00`）、Markdown %.4f→%.2f；数据层（Ratio/RatioAvg/ReportDetail.Ratio/阈值）零改动。详见 requirements 322。
+- **契约**：面②产物字节变（ratio 精度 4→2 位），面①帮助面零变化（oracle 仅 note 65）、面③退出码、面④ IMEX_*、面⑤服务端语句不变 ⇒ Y 档 minor `0.91.0 → 0.92.0`。
+- **验证**：`TestRound2`、xlsx 15 号样式、perf 断言 3.00；gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 10 XML 529 shapes/0 diff，四展示面一致（perf.csv 1.39、Excel 1.46/1.39、Markdown 1.46/1.28/1.35、终端 1.39 倍）、倍数语义未变。
+- **记账回填**：上版 v0.91.0 收口真值 `fc726ca`（全 `fc726ca2dadd9a837725d99dd1062cb562300da2`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.92.0`）待 push 后随下一轮回填。
+- **状态**：v0.92.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。

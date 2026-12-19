@@ -483,8 +483,8 @@ func BuildPerfReportWithOptions(res CompareResult, opts CompareOptions) PerfRepo
 // spreadsheets; note fields containing commas are quoted by encoding/csv.
 //
 // Timings are shown in milliseconds with three decimals and thousands
-// separators (formatMs3); the ratio is dimensionless and stays at four
-// decimals. The underlying PerfStatement / ElapsedMS values remain raw
+// separators (formatMs3); the ratio is a dimensionless multiplier shown with
+// two decimals. The underlying PerfStatement / ElapsedMS values remain raw
 // milliseconds.
 func RenderPerfReport(out io.Writer, rep PerfReport) error {
 	w := csv.NewWriter(out)
@@ -496,14 +496,14 @@ func RenderPerfReport(out io.Writer, rep PerfReport) error {
 	}); err != nil {
 		return err
 	}
-	f4 := func(v float64) string { return strconv.FormatFloat(v, 'f', 4, 64) }
+	f2 := func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
 	for _, st := range rep.Statements {
 		row := []string{
 			st.ID,
 			strconv.Itoa(st.Seq),
 			formatMs3(st.LeftMS), formatMs3(st.LeftMinMS), formatMs3(st.LeftMedianMS), formatMs3(st.LeftMaxMS),
 			formatMs3(st.RightMS), formatMs3(st.RightMinMS), formatMs3(st.RightMedianMS), formatMs3(st.RightMaxMS),
-			f4(st.Ratio),
+			f2(st.Ratio),
 			cnBool(st.ResultSame),
 			cnBool(st.FlaggedSlower),
 			st.Note,
