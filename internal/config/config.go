@@ -150,6 +150,12 @@ const (
 	// DefaultSqlfuzzIterationsPerID is how many random shapes gen emits per
 	// <select id> by default.
 	DefaultSqlfuzzIterationsPerID = 10
+	// DefaultSqlfuzzGenMode is the default shape exploration strategy: random
+	// draws IterationsPerID shapes; exhaustive enumerates every branch combo.
+	DefaultSqlfuzzGenMode = "random"
+	// DefaultSqlfuzzMaxShapes caps the number of combinations emitted per
+	// <select id> in exhaustive mode, guarding against combinatorial blow-up.
+	DefaultSqlfuzzMaxShapes = 10000
 	// DefaultSqlfuzzRepeat is the number of timed executions run does per
 	// statement; avg/min/max/p95 are reported over these samples.
 	DefaultSqlfuzzRepeat = 5

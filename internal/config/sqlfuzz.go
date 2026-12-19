@@ -19,9 +19,12 @@ type SqlfuzzGenConfig struct {
 	DumpSample     string   // optional path to persist the sampler used (for offline replay)
 
 	Seed            int64  // 0 = current time; fixed seed reproduces a run byte-for-byte
-	IterationsPerID int    // number of random shapes per <select id>
+	IterationsPerID int    // number of random shapes per <select id> (random mode)
 	SelectID        string // restrict generation to one <select id>
 	Dedup           bool   // drop duplicate generated SQL (by text) within each id
+
+	GenMode   string // "random" (default) or "exhaustive"
+	MaxShapes int    // exhaustive: cap on branch combinations per <select id>
 }
 
 // NewSqlfuzzGenConfig seeds the gen command's defaults.
@@ -31,6 +34,8 @@ func NewSqlfuzzGenConfig() *SqlfuzzGenConfig {
 		SampleRows:      DefaultSqlfuzzSampleRows,
 		StratifyGroups:  DefaultSqlfuzzStratifyGroups,
 		IterationsPerID: DefaultSqlfuzzIterationsPerID,
+		GenMode:         DefaultSqlfuzzGenMode,
+		MaxShapes:       DefaultSqlfuzzMaxShapes,
 	}
 }
 

@@ -15,6 +15,10 @@ import (
 type Generator struct {
 	rng     *rand.Rand
 	sampler *Sampler
+	// decisions supplies structural choices. Default is randomDecisions (the
+	// historical RNG-driven behaviour); exhaustive mode swaps in a precomputed
+	// per-node assignment.
+	decisions decisionSource
 	// foreachItems is the max number of items a <foreach> emits.
 	foreachItems int
 	// foreachItem/foreachIndex track the active <foreach> loop so #{item}
@@ -24,7 +28,19 @@ type Generator struct {
 }
 
 func NewGenerator(rng *rand.Rand, sampler *Sampler) *Generator {
-	return &Generator{rng: rng, sampler: sampler, foreachItems: 5}
+	return &Generator{rng: rng, sampler: sampler, decisions: randomDecisions{rng: rng}, foreachItems: 5}
+}
+
+// SetExhaustive makes the generator consume structural decisions from a
+// precomputed per-node assignment instead of the RNG. Value sampling still
+// uses the RNG, so a fixed seed stays reproducible.
+func (g *Generator) SetExhaustive(values map[*Node]int) {
+	g.decisions = exhaustiveDecisions{values: values}
+}
+
+// SetRandom restores the historical RNG-driven structural decisions.
+func (g *Generator) SetRandom() {
+	g.decisions = randomDecisions{rng: g.rng}
 }
 
 // Generate expands one statement into one concrete SELECT string.
@@ -54,7 +70,7 @@ func (g *Generator) render(b *strings.Builder, n *Node, refs map[string]*Node, d
 	case "placeholder":
 		b.WriteString(g.placeholderValue(n.Text))
 	case "substitution":
-		b.WriteString(g.substitutionValue(n.Text))
+		b.WriteString(g.substitutionValueAt(n, n.Text))
 	case "include":
 		refid := strings.TrimSpace(n.Attrs["refid"])
 		// A dynamic refid (e.g. <include refid="${sqlToInclude}">) cannot be
@@ -75,8 +91,9 @@ func (g *Generator) render(b *strings.Builder, n *Node, refs map[string]*Node, d
 		}
 		return g.render(b, frag, refs, depth+1)
 	case "if":
-		// Random switch: emit the body about half the time.
-		if g.rng.Intn(2) == 0 {
+		// Random mode: emit the body about half the time. Exhaustive mode:
+		// follow the precomputed decision for this node.
+		if g.decisions.ifTake(n) {
 			for _, c := range n.Children {
 				if err := g.render(b, c, refs, depth+1); err != nil {
 					return err
@@ -95,8 +112,9 @@ func (g *Generator) render(b *strings.Builder, n *Node, refs map[string]*Node, d
 			}
 		}
 		var picked []*Node
-		if len(whens) > 0 && (g.rng.Intn(2) == 0 || len(otherwise) == 0) {
-			picked = whens[g.rng.Intn(len(whens))].Children
+		idx := g.decisions.chooseBranch(n, len(whens), len(otherwise))
+		if idx >= 0 && idx < len(whens) {
+			picked = whens[idx].Children
 		} else if len(otherwise) > 0 {
 			picked = otherwise[0].Children
 		}
@@ -141,7 +159,7 @@ func (g *Generator) renderForeach(b *strings.Builder, n *Node, refs map[string]*
 	if sep == "" {
 		sep = ","
 	}
-	count := g.rng.Intn(g.foreachItems) + 1 // 1..foreachItems
+	count := g.decisions.foreachCount(n, g.foreachItems) // 1..foreachItems
 	if count > 10 {
 		count = 10
 	}
@@ -290,7 +308,14 @@ func (g *Generator) resolveDynamicRefid(refs map[string]*Node) (string, bool) {
 	return candidates[g.rng.Intn(len(candidates))], true
 }
 
-// substitutionValue returns a safe candidate for a ${...} expression. Raw
+// substitutionValue is the node-less entry point used by direct unit tests.
+// Runtime rendering uses substitutionValueAt so ORDER BY direction decisions
+// can be bound to the node in exhaustive mode.
+func (g *Generator) substitutionValue(expr string) string {
+	return g.substitutionValueAt(nil, expr)
+}
+
+// substitutionValueAt returns a safe candidate for a ${...} expression. Raw
 // substitution is most often used for column names or ORDER BY direction, so
 // we pick a real column name or an ASC/DESC keyword from the sampled schema
 // rather than a random string (which would be a syntax error or an
@@ -304,7 +329,7 @@ func (g *Generator) resolveDynamicRefid(refs map[string]*Node) (string, bool) {
 // (dir, direction, sort, order, sortDir, ...) plus the historical asc/desc
 // suffix兼容. Anything unrecognised falls back to a column name, the safe
 // default that keeps the generated SQL parseable.
-func (g *Generator) substitutionValue(expr string) string {
+func (g *Generator) substitutionValueAt(n *Node, expr string) string {
 	name := normalizeSubstName(expr)
 	// Column semantics take precedence: ${orderBy} in "ORDER BY ${orderBy}"
 	// is a column, not a direction. Never turn these into ASC/DESC.
@@ -314,7 +339,7 @@ func (g *Generator) substitutionValue(expr string) string {
 		}
 	}
 	if isDirectionName(name) {
-		if g.rng.Intn(2) == 0 {
+		if g.decisions.directionAsc(n) {
 			return "ASC"
 		}
 		return "DESC"

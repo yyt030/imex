@@ -136,7 +136,7 @@ func TestSqlfuzzSampleAliasAndNoSQLGeneration(t *testing.T) {
 
 func TestSqlfuzzGenHelpHasRequiredFlags(t *testing.T) {
 	cmd := newSqlfuzzGenCmd()
-	for _, name := range []string{"xml", "out-dir", "sample-table", "sample-file", "dump-sample", "iterations-per-id", "seed", "select-id", "dedup", "engine", "host", "database"} {
+	for _, name := range []string{"xml", "out-dir", "sample-table", "sample-file", "dump-sample", "iterations-per-id", "seed", "select-id", "dedup", "gen-mode", "max-shapes", "engine", "host", "database"} {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Errorf("gen missing flag --%s", name)
 		}
@@ -191,6 +191,8 @@ func TestValidateSqlfuzzGenConfig(t *testing.T) {
 			c.Left.Password = ""
 		}, ""},
 		{"iterations zero", func(c *config.SqlfuzzGenConfig) { c.IterationsPerID = 0 }, "--iterations-per-id"},
+		{"bad gen-mode", func(c *config.SqlfuzzGenConfig) { c.GenMode = "bogus" }, "--gen-mode"},
+		{"max-shapes negative", func(c *config.SqlfuzzGenConfig) { c.MaxShapes = -1 }, "--max-shapes"},
 		{"stratify groups zero", func(c *config.SqlfuzzGenConfig) { c.StratifyGroups = 0 }, "--stratify-groups"},
 		{"stratify offline conflict", func(c *config.SqlfuzzGenConfig) {
 			c.SampleFile = "/tmp/s.json"

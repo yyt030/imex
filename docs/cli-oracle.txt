@@ -746,6 +746,8 @@
 
 # Re-baselined note 57 (2026-12-19): sqlfuzz subcommands now use canonical full names with the old short forms kept as aliases — cmp→compare (alias cmp), gen→generate (alias gen), run and sample unchanged. Long-text examples and the parent stage list were updated to the full names. Five sections (sqlfuzz, sqlfuzz sample, sqlfuzz gen, sqlfuzz run, sqlfuzz cmp) regenerated verbatim under LC_ALL=C. Legacy short forms still resolve. Y-档 minor, pending release. See requirements.md 306 and CONTEXT.md.
 
+# Re-baselined note 58 (2026-12-19): sqlfuzz generate gained --gen-mode (random|exhaustive) and --max-shapes. random is the seeded-RNG default (byte-identical to before); exhaustive enumerates every branch combination of <if>/<choose>/<foreach>/direction, capped by --max-shapes and rejecting dynamic <include refid>. The `## sqlfuzz gen` body was regenerated verbatim from the binary under LC_ALL=C. Runtime output, exit codes and other sections unchanged. Y-档 minor, pending release. See requirements.md 307 and CONTEXT.md.
+
 ## compare
 
 Compare two tables with a dedicated subcommand for each kind of check.
@@ -2436,10 +2438,13 @@ column's distinct values are sampled in turn, so small accounts are not drowned
 out by large ones. It is rejected together with --sample-file, because an
 offline snapshot already carries the final pools.
 
-MyBatis dynamics are random switches, not OGNL: <if> is a coin flip, <choose>
-picks a branch, <foreach> emits a few items and <include> expands a <sql> part.
-Only <select> bodies are used. With a fixed --seed the whole output directory is
-reproducible and can be diffed or committed.
+MyBatis dynamics are switches, not OGNL: <if> toggles, <choose> picks a branch,
+<foreach> emits a few items and <include> expands a <sql> part. --gen-mode random
+(the default) draws --iterations-per-id shapes per id from the seeded RNG;
+--gen-mode exhaustive enumerates every branch combination (capped by --max-shapes,
+and rejecting dynamic <include refid>). Only <select> bodies are used. With a
+fixed --seed the whole output directory is reproducible and can be diffed or
+committed.
 
   imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
@@ -2447,6 +2452,9 @@ reproducible and can be diffed or committed.
   imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
     --stratify-by account_id --stratify-groups 8 --sample-rows 20
+  imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
+    --gen-mode exhaustive --max-shapes 10000
 
 Tables to sample are read from the mapper's FROM/JOIN clauses; add
 --sample-table to override. Then run the set against each database with
@@ -2465,11 +2473,13 @@ Flags:
       --default-charset string          Connection charset for the sampling side (default "utf8mb4")
       --dump-sample string              Persist the sampler used to this JSON file (for offline replay)
   -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --gen-mode string                 Shape strategy: random (RNG draws) or exhaustive (all branch combinations) (default "random")
   -?, --help                            help for generate
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
-      --iterations-per-id int           Random SELECT shapes per <select id> (default 10)
+      --iterations-per-id int           Random SELECT shapes per <select id> (gen-mode random) (default 10)
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
+      --max-shapes int                  Max branch combinations per <select id> in exhaustive mode (0 = unlimited guard off) (default 10000)
   -m, --messages string                 Log/error file; the file manifest goes to --out-dir
       --out-dir string                  Directory for generated <id>.<seq>.sql files + manifest.jsonl (required)
   -p, --password string                 Database password (also IMEX_PASSWORD)
@@ -2490,7 +2500,6 @@ Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
-
 ## sqlfuzz run
 
 Execute every SQL file in --sql-dir against a single database and write a

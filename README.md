@@ -2,7 +2,9 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.86.0`**（2026-12-19，**Y 档 minor：兑现 302–306 五轮——性能报告四统计量、分层采样、帮助页按 LANG 中英切换并显式显示 alias、sqlfuzz 子命令全称/简称规范化**）。① **性能报告四统计量**：`sqlfuzz cmp --perf-report` CSV 扩为 14 列中文表头，增平均/最小/中值/最大（avg/min/median/max）毫秒，耗时比仍基于平均值；纯旁路、不改退出码。② **分层采样**：`sqlfuzz sample`/`gen` 新增 `--stratify-by`/`--stratify-groups`，先 `SELECT DISTINCT` 发现分层再逐层取样，适配大小账号数据分布不均；默认头部采样逐字不变。③ **帮助页 i18n**：`--help` 按 `LC_ALL`/`LANG` 仅 `zh_CN` 精确命中时整页中文，其余一律英文；中英文可用命令列表均显式显示 alias 且对齐；运行时输出不受影响。④ **sqlfuzz 全称**：`cmp→compare`（alias `cmp`）、`gen→generate`（alias `gen`）、`run`/`sample` 保持，旧缩写仍解析。⑤ **五面契约（相对 v0.85.0）**：面①帮助面变、面②产物字节变（CSV 14 列/分层产物）、面③新增分层 usage 校验、面⑤分层模式服务端语句变，面④ `IMEX_*` 不变 ⇒ Y 档 `0.85.0 → 0.86.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；英文 oracle 40 MATCH/0 DIFF、真机 MariaDB10.6 分层采样与全流程通过。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.86.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.85.0 真值 `18dd118`（全 `18dd11818154691705a840615d06ec6e041d7ae5`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」302–307。
+> **当前版本 `v0.87.0`**（2026-12-19，**Y 档 minor：兑现 308 代码轮——`sqlfuzz generate` 新增穷举组合模式 `--gen-mode random|exhaustive`，随机模式逐字节零回归**）。① **穷举组合模式**：`--gen-mode random`（默认）按 seed RNG 为每个 `<select id>` 抽 `--iterations-per-id` 个形态，输出与旧版逐字节一致；`--gen-mode exhaustive` 预扫描语句树收集 `<if>`/`<choose>`/`<foreach>`/`ORDER BY` 方向决策点，混合基数枚举全部分支组合，受 `--max-shapes`（默认 10000，`0` 关闭上限）防爆炸保护；值采样（`#{}`/列名/fallback）仍走 RNG，固定 seed 可复现；`<foreach>` 体内嵌套 `<if>` 只绑定一次不随迭代膨胀；动态 `<include refid="${...}">` 在 exhaustive 下报错（候选片段决策点不固定），random 不受影响。② **构建脚本**：Makefile 彻底移除 upx 压缩逻辑（commit `0cccf34`），`make` 永久纯 `go build`、产物由外层 tar.gz/zip 统一压缩。③ **五面契约（相对 v0.86.0）**：面①帮助面变（gen 两 flag＋Long 段＋示例，oracle `## sqlfuzz gen` 重基线 note 58）、面②产物字节变（仅显式 exhaustive 时，默认 random 逐字节不变）、面③新增 usage 校验（非法 gen-mode／负 max-shapes／组合超限），面④⑤不变 ⇒ Y 档 `0.86.0 → 0.87.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；随机模式 24 条固定 seed SQL 哈希与改动前基线逐字节一致（零回归）；离线端到端 exhaustive selectUsers 8 形态（2×2×2）＋selectById 5 形态（foreach 长度）共 13 个符合组合数预期。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.87.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.86.0 真值 `b81a9f1`（全 `b81a9f1ad7c2285d2044dcae1796b4c4a18a9ab0`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」308–309。
+>
+> **上版 `v0.86.0`**（2026-12-19，**Y 档 minor：兑现 302–306 五轮——性能报告四统计量、分层采样、帮助页按 LANG 中英切换并显式显示 alias、sqlfuzz 子命令全称/简称规范化**）。① **性能报告四统计量**：`sqlfuzz cmp --perf-report` CSV 扩为 14 列中文表头，增平均/最小/中值/最大（avg/min/median/max）毫秒，耗时比仍基于平均值；纯旁路、不改退出码。② **分层采样**：`sqlfuzz sample`/`gen` 新增 `--stratify-by`/`--stratify-groups`，先 `SELECT DISTINCT` 发现分层再逐层取样，适配大小账号数据分布不均；默认头部采样逐字不变。③ **帮助页 i18n**：`--help` 按 `LC_ALL`/`LANG` 仅 `zh_CN` 精确命中时整页中文，其余一律英文；中英文可用命令列表均显式显示 alias 且对齐；运行时输出不受影响。④ **sqlfuzz 全称**：`cmp→compare`（alias `cmp`）、`gen→generate`（alias `gen`）、`run`/`sample` 保持，旧缩写仍解析。⑤ **五面契约（相对 v0.85.0）**：面①帮助面变、面②产物字节变（CSV 14 列/分层产物）、面③新增分层 usage 校验、面⑤分层模式服务端语句变，面④ `IMEX_*` 不变 ⇒ Y 档 `0.85.0 → 0.86.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；英文 oracle 40 MATCH/0 DIFF、真机 MariaDB10.6 分层采样与全流程通过。**收口真值**：`release:` 提交 `b81a9f1`（全 `b81a9f1ad7c2285d2044dcae1796b4c4a18a9ab0`）＋轻量 tag `v0.86.0`，本地/远端四值逐项相等；上版 v0.85.0 真值 `18dd118`（全 `18dd11818154691705a840615d06ec6e041d7ae5`）已随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」302–307。
 >
 > **上版 `v0.85.0`**（2026-12-18，**Y 档 minor：兑现 299–300 代码轮——`sqlfuzz cmp --perf-report` 性能报告改为 CSV，且终端输出与 CSV 全面中文化**）。① **CSV 性能报告**：`--perf-report <path>` 写纯中文表头 `语句ID,序号,左侧毫秒,右侧毫秒,耗时比,结果相同,标记偏慢,备注`（布尔「是/否」），Excel 可直接导入；纯旁路、不影响退出码。② **报告中文化**：cmp 终端输出「相同/差异/汇总/性能：右侧较慢」全中文；`RenderReport`（run）、帮助面、oracle 段不动。③ **五面契约（相对 v0.84.0）**：面②产物字节变（stdout 与 CSV），面①③④⑤不变 ⇒ Y 档 `0.84.0 → 0.85.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；真机 MariaDB10.6 中文输出（全相同/有差异 exit 3）与纯中文表头 CSV 均正确。**收口真值**：`release:` 提交 `18dd118`（全 `18dd11818154691705a840615d06ec6e041d7ae5`）＋轻量 tag `v0.85.0`，本地/远端四值逐项相等；上版 v0.84.0 真值 `4044513`（全 `40445139e8d39f28f4403d5104c9d842106756bb`）已随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」299–301。
 >
@@ -695,7 +697,17 @@ imex sqlfuzz sample --sample-table orders --stratify-by account_id \
   -E mysql -h 127.0.0.1 -D db1 -u root -p pw -o ./sample.json
 ```
 
-**MyBatis 动态标签按随机开关处理，不求值 OGNL**：`<if>` 抛硬币决定取舍、`<choose>` 随机选一个分支、`<foreach>` 生成 1～5 个元素、`<include>` 展开 `<sql>` 片段；`#{...}` 绑定一个从采样真实数据取到的值（按列类型族决定是否加引号），`${...}` 替换为真实列名或 `ASC/DESC` 安全候选。只处理 `<select>` 语句体，`<insert>/<update>/<delete>` 忽略。`--dedup` 可去掉同一 id 内重复的 SQL 形态。
+**MyBatis 动态标签是开关而非 OGNL 求值**：`<if>` 决定取舍、`<choose>` 选一个分支、`<foreach>` 生成 1～5 个元素、`<include>` 展开 `<sql>` 片段；`#{...}` 绑定一个从采样真实数据取到的值（按列类型族决定是否加引号），`${...}` 替换为真实列名或 `ASC/DESC` 安全候选。只处理 `<select>` 语句体，`<insert>/<update>/<delete>` 忽略。`--dedup` 可去掉同一 id 内重复的 SQL 形态。
+
+**形态探索模式 `--gen-mode`**：`random`（默认）按 seed 从 RNG 为每个 id 抽 `--iterations-per-id` 个形态，输出与旧版逐字节一致；`exhaustive` 穷举所有动态分支组合（`<if>` 真假 × `<choose>` 各分支 × `<foreach>` 长度 × `ORDER BY` 方向），组合数受 `--max-shapes`（默认 10000，`0` 关闭上限）约束，超限报错并提示用 `--select-id` 缩小范围；动态 `<include refid="${...}">` 在 exhaustive 下报错（候选片段内决策点不固定），改用 random。两种模式下采样值仍走 seed 驱动的 RNG，固定 seed 均可复现。
+
+典型用法：
+
+```
+imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
+  -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
+  --gen-mode exhaustive --max-shapes 10000
+```
 
 比对是**逐行有序**的（列头大小写不敏感、数值与时间跨引擎规范化、`NULL` 与空串区分），因此行序变化也会被判为差异——这与 `compare data` 的顺序无关摘要互补。两侧都报同一个 SQL 错误视为相同，一侧成功一侧报错视为差异。`cmp` 默认 exit 0（差异只写进报告），加 `--fail-on-diff` 后有差异 exit 3，便于 CI 门禁；`--latency-ratio N` 把右侧耗时≥左侧 N 倍的语句标为性能提示（不改变 SAME/DIFF 判定）。`--perf-report <path>` 另写一份 **CSV 性能报告**到独立文件（默认关闭，可直接用 Excel 打开），每条语句一行、布尔值写「是/否」。耗时取 `sqlfuzz run` 对每条 SQL `--repeat` 次计时（先 `--warmup` 次预热不计）的墙钟毫秒统计，左右各出 **平均/最小/中值/最大** 四个维度；首行表头 `语句ID,序号,左侧平均毫秒,左侧最小毫秒,左侧中值毫秒,左侧最大毫秒,右侧平均毫秒,右侧最小毫秒,右侧中值毫秒,右侧最大毫秒,耗时比,结果相同,标记偏慢,备注`（14 列）。`耗时比`=右侧**平均**÷左侧**平均**（中值等仅作展示参照，不改变判定与阈值），`标记偏慢` 由 `--latency-ratio` 阈值标注，含逗号字段自动加引号转义。`cmp` 的终端分析输出与 CSV 报告均为中文（相同/差异/汇总/性能提示等）。性能报告只记录、不作门禁，绝不影响退出码。
 
@@ -713,7 +725,9 @@ imex sqlfuzz sample --sample-table orders --stratify-by account_id \
 | gen | `--sample-file` / `--dump-sample` | 空 | 离线采样快照的读 / 写路径 |
 | gen | `--sample-rows` | `50` | 每表采样行数；分层时为每分层行数 |
 | gen | `--stratify-by` / `--stratify-groups` | 空 / `16` | 在线采样分层；与 `--sample-file` 互斥 |
-| gen | `--iterations-per-id` | `10` | 每个 `<select id>` 生成的随机形态数 |
+| gen | `--iterations-per-id` | `10` | 每个 `<select id>` 生成的随机形态数（gen-mode random） |
+| gen | `--gen-mode` | `random` | `random` 抽形态 / `exhaustive` 穷举所有分支组合 |
+| gen | `--max-shapes` | `10000` | exhaustive 每 id 组合数上限，`0` 关闭；超限报错 |
 | gen | `--seed` | `0`（当前时间） | 固定值使整目录字节可复现 |
 | gen | `--select-id` | 空 | 只生成指定 id |
 | gen | `--dedup` | false | 同一 id 内去重并重新编号 |

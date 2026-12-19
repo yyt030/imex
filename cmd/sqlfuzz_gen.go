@@ -41,10 +41,13 @@ column's distinct values are sampled in turn, so small accounts are not drowned
 out by large ones. It is rejected together with --sample-file, because an
 offline snapshot already carries the final pools.
 
-MyBatis dynamics are random switches, not OGNL: <if> is a coin flip, <choose>
-picks a branch, <foreach> emits a few items and <include> expands a <sql> part.
-Only <select> bodies are used. With a fixed --seed the whole output directory is
-reproducible and can be diffed or committed.
+MyBatis dynamics are switches, not OGNL: <if> toggles, <choose> picks a branch,
+<foreach> emits a few items and <include> expands a <sql> part. --gen-mode random
+(the default) draws --iterations-per-id shapes per id from the seeded RNG;
+--gen-mode exhaustive enumerates every branch combination (capped by --max-shapes,
+and rejecting dynamic <include refid>). Only <select> bodies are used. With a
+fixed --seed the whole output directory is reproducible and can be diffed or
+committed.
 
   imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
@@ -52,6 +55,9 @@ reproducible and can be diffed or committed.
   imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
     --stratify-by account_id --stratify-groups 8 --sample-rows 20
+  imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
+    -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
+    --gen-mode exhaustive --max-shapes 10000
 
 Tables to sample are read from the mapper's FROM/JOIN clauses; add
 --sample-table to override. Then run the set against each database with
@@ -89,9 +95,11 @@ func registerSqlfuzzGenFlags(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) {
 	f.IntVar(&cfg.StratifyGroups, "stratify-groups", config.DefaultSqlfuzzStratifyGroups,
 		"Max distinct values sampled per --stratify-by column")
 	f.Int64Var(&cfg.Seed, "seed", 0, "Random seed (0 = current time; a fixed seed reproduces a run byte-for-byte)")
-	f.IntVar(&cfg.IterationsPerID, "iterations-per-id", config.DefaultSqlfuzzIterationsPerID, "Random SELECT shapes per <select id>")
+	f.IntVar(&cfg.IterationsPerID, "iterations-per-id", config.DefaultSqlfuzzIterationsPerID, "Random SELECT shapes per <select id> (gen-mode random)")
 	f.StringVar(&cfg.SelectID, "select-id", "", "Restrict generation to the <select id=...> with this id")
 	f.BoolVar(&cfg.Dedup, "dedup", false, "Drop duplicate generated SQL within an id, renumbering survivors")
+	f.StringVar(&cfg.GenMode, "gen-mode", config.DefaultSqlfuzzGenMode, "Shape strategy: random (RNG draws) or exhaustive (all branch combinations)")
+	f.IntVar(&cfg.MaxShapes, "max-shapes", config.DefaultSqlfuzzMaxShapes, "Max branch combinations per <select id> in exhaustive mode (0 = unlimited guard off)")
 }
 
 func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
@@ -188,7 +196,11 @@ func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
 		seed = time.Now().UnixNano()
 	}
 	rng := rand.New(rand.NewSource(seed))
-	entries, err := sqlfuzz.GenerateFiles(cfg.OutDir, rng, sampler, statements, cfg.IterationsPerID, cfg.Dedup)
+	genMode, err := sqlfuzz.ParseGenMode(cfg.GenMode)
+	if err != nil {
+		return common.Usagef("--gen-mode: %v", err)
+	}
+	entries, err := sqlfuzz.GenerateFilesWithMode(cfg.OutDir, rng, sampler, statements, genMode, cfg.IterationsPerID, cfg.Dedup, cfg.MaxShapes)
 	if err != nil {
 		return errors.Wrap(err, "failed to generate SQL files")
 	}
@@ -216,6 +228,12 @@ func validateSqlfuzzGenConfig(cfg *config.SqlfuzzGenConfig) error {
 	// FROM/JOIN clauses after ParseMapper; see runSqlfuzzGen.
 	if cfg.IterationsPerID < 1 {
 		return common.Usagef("--iterations-per-id must be >= 1")
+	}
+	if _, err := sqlfuzz.ParseGenMode(cfg.GenMode); err != nil {
+		return common.Usagef("--gen-mode: %v", err)
+	}
+	if cfg.MaxShapes < 0 {
+		return common.Usagef("--max-shapes must be >= 0")
 	}
 	if cfg.SampleRows < 1 {
 		return common.Usagef("--sample-rows must be >= 1")

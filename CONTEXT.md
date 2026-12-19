@@ -1711,3 +1711,19 @@ done
 - **契约**：面①帮助面变、面②产物字节变（CSV 14 列/分层产物）、面③新增分层 usage 校验、面⑤分层模式服务端语句变，面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.85.0 → 0.86.0`。
 - **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；英文 oracle 40 MATCH/0 DIFF；真机 MariaDB10.6 分层采样与全流程通过。
 - **记账回填**：上版 v0.85.0 收口真值 `18dd118`（全 `18dd11818154691705a840615d06ec6e041d7ae5`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.86.0`）待 push 后随下一轮回填。
+
+## 快照更新 — 代码轮 308（2026-12-19，sqlfuzz generate 穷举组合模式）
+
+- **触发**：用户连问「xml里含有sql，sql的test条件是不是全部会组合？」→「评估一下新增穷举组合模式的实现方案」→「使用gen-mode模式」。确认走 `--gen-mode random|exhaustive`，动态 refid 采用保守方案（exhaustive 下报错）。
+- **实现**：`decisionSource` 抽象（random 原样转发 RNG 保零回归 / exhaustive 读 per-node 决策）；`buildExhaustivePlan` 预扫描决策点 + 混合基数枚举；if/choose/foreach/direction 四处改走决策源，值采样仍走 RNG；`GenerateFilesWithMode` 统一两模式；新增 `--gen-mode`/`--max-shapes`（默认 10000，0 关闭）。
+- **契约**：面①帮助面变（oracle note 58）、面②仅 exhaustive 时产物变（默认 random 逐字节不变）、面③新增 usage 校验，面④⑤不变 ⇒ Y 档 minor，挂 `0.86.0 → 0.87.0` 待发版。
+- **验证**：新增 `exhaustive_test.go` 8 用例 + cmd flag/校验用例；随机模式 24 条固定 seed SQL 哈希与改动前基线逐字节一致（零回归）；gofmt/diff-check/vet 净、`go test -race ./...` 全绿。
+- **状态**：代码轮 308 已在树、**未 commit／未 tag／未 push／未 bump**；当前 HEAD 仍 `b81a9f1`（v0.86.0 release，已 push）。
+
+## 发版快照 — v0.87.0（2026-12-19，代码轮 308 穷举组合模式）
+
+- **触发**：用户「发版」。单笔 `release:` 提交收口 308 代码 + oracle note 58 重取 + 三处记账（纪律 8）。
+- **内容**：308 `sqlfuzz generate` 新增 `--gen-mode random|exhaustive`（默认 random 逐字节零回归）+ `--max-shapes`（默认 10000，0 关上限）；`decisionSource` 抽象 + `buildExhaustivePlan` 预扫描混合基数枚举；值采样仍走 RNG；动态 refid 在 exhaustive 下报错。Makefile 去 upx（前序 commit `0cccf34`）随本版带出。
+- **契约**：面①帮助面变（oracle note 58）、面②仅 exhaustive 时产物变（默认 random 逐字节不变）、面③新增 usage 校验，面④⑤不变 ⇒ Y 档 minor `0.86.0 → 0.87.0`。
+- **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；随机模式 24 条固定 seed SQL 哈希逐字节一致（零回归）；离线端到端 exhaustive 共 13 形态符合组合数预期。
+- **记账回填**：上版 v0.86.0 收口真值 `b81a9f1`（全 `b81a9f1ad7c2285d2044dcae1796b4c4a18a9ab0`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.87.0`）待 push 后随下一轮回填。
