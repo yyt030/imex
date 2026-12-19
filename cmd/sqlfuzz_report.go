@@ -48,6 +48,10 @@ compare -- cmp.txt and perf.csv are NOT read, so this command works even if a
 separate compare was never run. --latency-ratio mirrors compare's flag and
 controls only the "flagged slower" marker (0 = off).
 
+With --fail-on-diff the command writes the report as usual, then exits 3 if any
+case contains at least one difference (a CI gate). The exit code aggregates all
+cases; without the flag the command always exits 0 regardless of differences.
+
 Scene labels are inferred from the directory name (e.g. "03_if_multi" -> "if
 multi") or read from --scene-meta, a JSON object mapping case name to
 {"scene": ..., "tags": ...}. Use --env-note and --method-file to annotate the
@@ -80,6 +84,7 @@ func registerSqlfuzzReportFlags(cmd *cobra.Command, cfg *config.SqlfuzzReportCon
 	f.StringVar(&cfg.MethodFile, "method-file", "", "Optional file of environment/method rows (TSV: project<TAB>content)")
 	f.StringVar(&cfg.JSONDump, "json-dump", "", "Also dump collected data as JSON to this file (default: off)")
 	f.Float64Var(&cfg.LatencyRatio, "latency-ratio", 0, "Flag statements where right took >= N times left as a perf note (0 = off)")
+	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false, "Exit 3 when any difference is found (CI gate)")
 	f.BoolVar(&cfg.NoOverwrite, "no-overwrite", false, "Refuse to overwrite existing output files")
 }
 
@@ -156,6 +161,21 @@ func runSqlfuzzReport(cmd *cobra.Command, cfg *config.SqlfuzzReportConfig) error
 		"cases", len(data.Summary), "shapes", totalShapes, "differences", totalDiff)
 	fmt.Fprintf(cmd.OutOrStdout(), "Report written: %d cases, %d shapes, %d differences\n",
 		len(data.Summary), totalShapes, totalDiff)
+
+	// CI gate: mirror compare --fail-on-diff. The report was already written
+	// successfully; a nonzero exit is a signal about its contents, not a
+	// runtime failure, so reuse the same DifferencesError main.go maps to 3.
+	return reportExitError(totalDiff, cfg.FailOnDiff)
+}
+
+// reportExitError implements the --fail-on-diff gate as a pure function so it
+// can be unit-tested without a full report run. It mirrors compare's semantics:
+// a differences signal is returned only when the flag is set and at least one
+// aligned statement differed across all cases.
+func reportExitError(totalDiff int, failOnDiff bool) error {
+	if failOnDiff && totalDiff > 0 {
+		return &common.DifferencesError{Diff: totalDiff}
+	}
 	return nil
 }
 

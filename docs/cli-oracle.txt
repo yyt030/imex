@@ -750,6 +750,8 @@
 # Re-baselined note 59 (2026-12-19): added `sqlfuzz report` (alias rpt), an offline aggregator that scans a directory of per-XML gen/run/cmp artifacts and renders a unified Excel (+ optional Markdown) report via a zero-dependency standard-library xlsx writer. The parent `## sqlfuzz` section was regenerated (new stage + Available Commands entry) and a new `## sqlfuzz report` section was captured verbatim under LC_ALL=C. Runtime output, exit codes, artifact bytes and all other sections unchanged. Y-档 minor, pending release. See requirements.md and CONTEXT.md.
 # Re-baselined note 60 (2026-12-19): `sqlfuzz report` now recomputes the same/diff verdict and per-statement timings from left.jsonl/right.jsonl via the SAME CompareReports+BuildPerfReport core as `sqlfuzz compare` — it no longer parses cmp.txt/perf.csv text, so it runs standalone and the ExitCode column reflects real diffs instead of a constant 0. Added --latency-ratio (0=off, mirrors compare) to control the "flagged slower" marker. The `## sqlfuzz report` body was regenerated verbatim under LC_ALL=C (new flag + Long text); the alias rpt and all other sections unchanged. Excel bytes are unchanged for zero-diff inputs (verified 10-XML regression, 0 differences across all three sheets). Y-档 minor, pending release. See requirements.md 310 and CONTEXT.md.
 
+# Re-baselined note 61 (2026-12-19): `sqlfuzz report` (alias rpt) gains --fail-on-diff, mirroring compare's CI gate. After writing the report normally, the command exits 3 when any case contains at least one difference (totalDiff aggregated across all cases); without the flag it always exits 0. The gate reuses the same common.DifferencesError that main.go maps to exit 3, so rpt and cmp now share identical exit-code semantics. The `## sqlfuzz report` body was regenerated verbatim under LC_ALL=C (new flag in the flag table + Long text paragraph describing the gate); flag description text "Exit 3 when any difference is found (CI gate)" is reused from compare so the help_zh_text mapping needs no new entry. Simulated with a 1-diff case: rpt --fail-on-diff exit 3, no-diff exit 0, diff without flag exit 0. Y-档 minor, pending release. See requirements.md and CONTEXT.md.
+
 ## compare
 
 Compare two tables with a dedicated subcommand for each kind of check.
@@ -2633,6 +2635,10 @@ compare -- cmp.txt and perf.csv are NOT read, so this command works even if a
 separate compare was never run. --latency-ratio mirrors compare's flag and
 controls only the "flagged slower" marker (0 = off).
 
+With --fail-on-diff the command writes the report as usual, then exits 3 if any
+case contains at least one difference (a CI gate). The exit code aggregates all
+cases; without the flag the command always exits 0 regardless of differences.
+
 Scene labels are inferred from the directory name (e.g. "03_if_multi" -> "if
 multi") or read from --scene-meta, a JSON object mapping case name to
 {"scene": ..., "tags": ...}. Use --env-note and --method-file to annotate the
@@ -2652,6 +2658,7 @@ Aliases:
 
 Flags:
       --env-note string       Optional one-line environment note under the title
+      --fail-on-diff          Exit 3 when any difference is found (CI gate)
   -?, --help                  help for report
   -i, --input-dir string      Root directory with one subdirectory per XML case (required)
       --json-dump string      Also dump collected data as JSON to this file (default: off)

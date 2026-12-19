@@ -1751,5 +1751,22 @@ done
 - **内容**：310 新增 `sqlfuzz report`（别名 `rpt`，本轮前由 `rep` 改 `rpt`），标准库零依赖 `internal/xlsx` 产出三页 Excel（总览/逐语句明细/环境与方法）+ 可选 Markdown/JSON；311 方案 B——`collectOne` 复用 `CompareReports`+`BuildPerfReport` 替代正则解析 cmp.txt/perf.csv，`ExitCode` 由 Diff>0→3 真实推导，新增 `--latency-ratio` 透传，删文本耦合死代码（cmpSummaryRe/readPerfCSV/scanJSONLCounts）。
 - **契约**：面①帮助面变（新 report 段+父命令 stage+中文映射，oracle note 59/60 + `## sqlfuzz report` 段重取）、面②新增离线产物字节（零差异输入报表逐字节稳定，10 XML v1/v2 三页 0 差异）、面③新增 `--latency-ratio<0` 校验，面④⑤不变 ⇒ Y 档 minor `0.87.0 → 0.88.0`。
 - **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；10 XML 真机全链路（sample→gen→run→cmp→rpt）529 形态/0 差异、删全部 cmp.txt/perf.csv 后报表仍 0 差异、中英帮助与阈值校验正确。
-- **记账回填**：上版 v0.87.0 收口真值 `5f87bb3`（全 `5f87bb312512f638f14f420338d6e59c3d69a85b`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.88.0`）待 push 后随下一轮回填。
-- **状态**：v0.88.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。
+- **记账回填**：上版 v0.87.0 收口真值 `5f87bb3`（全 `5f87bb312512f638f14f420338d6e59c3d69a85b`）随本轮回填；本版收口真值：`release:` 提交 `a055e3b`（全 `a055e3bd3f7c3750791ed762a6bd650ce0f6e0df`）＋轻量 tag `v0.88.0`，本地/远端四值逐项相等（已随 v0.89.0 发版轮回填）。
+- **状态**：v0.88.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值 `a055e3b` 已随 v0.89.0 发版轮回填。
+
+## 代码轮快照 — 313（2026-12-19，sqlfuzz report 新增 --fail-on-diff CI 门禁）
+
+- **触发**：用户「帮我把 rpt 也加上 --fail-on-diff 门禁」。承接上一轮评估（cmp 判定核心已融入 rpt，但 exit 3 门禁未融入）。
+- **内容**：`SqlfuzzReportConfig` 加 `FailOnDiff`；report 注册 flag（描述复用 cmp 原句，help_zh 无需新 key）+ Long 门禁段；纯函数 `reportExitError(totalDiff, failOnDiff)` 在 totalDiff>0 且开关开时返回 `DifferencesError`（main.go 映射 exit 3），报表始终先写出。
+- **契约**：面①帮助面变（report flag+Long、oracle note 61 + 段重取），面②产物字节不变，面③退出码面新增 exit 3 路径（仅显式 flag 且有差异），面④⑤不变 ⇒ Y 档 minor，挂 `0.88.0 → 0.89.0`。
+- **验证**：`TestSqlfuzzReportFailOnDiff` 四组合；真机 1-diff 样例 rpt --fail-on-diff exit 3 / 无差异 exit 0 / 有差异不加 flag exit 0；中英帮助与覆盖率通过；gofmt/diff-check/vet 净、race 17 包全绿、oracle 逐字 MATCH。
+- **状态**：代码轮 313 已在树、**未 commit／未 tag／未 push／未 bump**；当前 HEAD 仍 `a055e3b`（v0.88.0 release，已 push）。
+
+## 发版快照 — v0.89.0（2026-12-19，代码轮 313 rpt --fail-on-diff CI 门禁）
+
+- **触发**：用户「发版」。单笔 `release:` 提交收口 313 代码 + oracle note 61 + 三处记账（纪律 8）。
+- **内容**：313 `sqlfuzz report`（别名 `rpt`）新增 `--fail-on-diff`——`SqlfuzzReportConfig` 加 `FailOnDiff`，纯函数 `reportExitError(totalDiff, failOnDiff)` 在跨案例累计差异>0 且开关开时返回 `common.DifferencesError`（main.go 映射 exit 3），报表始终先写出；flag 描述复用 cmp 原句、help_zh 无需新 key。
+- **契约**：面①帮助面变（report flag+Long 门禁段、oracle note 61 + 段重取），面②产物字节不变，面③退出码面新增 exit 3 路径（仅显式 flag 且有差异），面④⑤不变 ⇒ Y 档 minor `0.88.0 → 0.89.0`。
+- **验证**：`TestSqlfuzzReportFailOnDiff` 四组合；真机 1-diff 样例 rpt --fail-on-diff exit 3／无差异 exit 0／有差异不加 flag exit 0；中英帮助与覆盖率通过；gofmt/`git diff --check`/vet 净、race 17 包全绿、oracle 逐字 MATCH。
+- **记账回填**：上版 v0.88.0 收口真值 `a055e3b`（全 `a055e3bd3f7c3750791ed762a6bd650ce0f6e0df`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.89.0`）待 push 后随下一轮回填。
+- **状态**：v0.89.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。

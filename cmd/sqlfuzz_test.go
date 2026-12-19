@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/imex/internal/common"
 	"github.com/imex/internal/config"
 )
 
@@ -345,6 +346,7 @@ func TestSqlfuzzReportCommand(t *testing.T) {
 	for _, name := range []string{
 		"input-dir", "output", "markdown", "title", "scene-meta",
 		"env-note", "method-file", "json-dump", "latency-ratio", "no-overwrite",
+		"fail-on-diff",
 	} {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Errorf("report missing flag --%s", name)
@@ -405,5 +407,26 @@ func TestSqlfuzzReportRegistered(t *testing.T) {
 	}
 	if !found {
 		t.Error("report subcommand not registered under sqlfuzz")
+	}
+}
+
+func TestSqlfuzzReportFailOnDiff(t *testing.T) {
+	// Gate off: never signals, regardless of differences.
+	if err := reportExitError(0, false); err != nil {
+		t.Errorf("gate off / no diff: want nil, got %v", err)
+	}
+	if err := reportExitError(5, false); err != nil {
+		t.Errorf("gate off / 5 diffs: want nil, got %v", err)
+	}
+	// Gate on: signal only when there is at least one difference.
+	if err := reportExitError(0, true); err != nil {
+		t.Errorf("gate on / no diff: want nil, got %v", err)
+	}
+	err := reportExitError(7, true)
+	if err == nil || !common.IsDifferencesError(err) {
+		t.Fatalf("gate on / 7 diffs: want DifferencesError, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "7") {
+		t.Errorf("DifferencesError should carry diff count 7: %v", err)
 	}
 }
