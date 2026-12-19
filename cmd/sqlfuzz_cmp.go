@@ -12,13 +12,14 @@ import (
 	"github.com/imex/internal/sqlfuzz"
 )
 
-// newSqlfuzzCmpCmd builds `imex sqlfuzz cmp`: read two run reports, align their
+// newSqlfuzzCmpCmd builds `imex sqlfuzz compare` (alias `cmp`): read two run reports, align their
 // cases, compare results row by row in order, and write a difference analysis.
 func newSqlfuzzCmpCmd() *cobra.Command {
 	cfg := config.NewSqlfuzzCmpConfig()
 	cmd := &cobra.Command{
-		Use:   "cmp",
-		Short: "Compare two sqlfuzz run reports and analyse differences",
+		Use:     "compare",
+		Aliases: []string{"cmp"},
+		Short:   "Compare two sqlfuzz run reports and analyse differences",
 		Long: `Read two reports produced by sqlfuzz run, align their cases on (id, seq)
 (falling back to SQL SHA-256), and compare the two result sets row by row in
 order. Column headers are matched case-insensitively; values are compared after
@@ -37,10 +38,10 @@ report (one row per aligned statement: id, seq, left_ms, right_ms, ratio,
 result_same, flagged_slower, note) to a separate file, ready to open in Excel.
 It is off by default and never affects the exit code.
 
-  imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl \
+  imex sqlfuzz compare --left-report ./left.jsonl --right-report ./right.jsonl \
     --show-same --fail-on-diff
 
-  imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl \
+  imex sqlfuzz compare --left-report ./left.jsonl --right-report ./right.jsonl \
     --latency-ratio 1.5 --perf-report ./perf.csv
 
 With --fail-on-diff the command exits 3 when any difference is found (a CI
@@ -57,7 +58,7 @@ gate); otherwise it exits 0 and only writes the analysis.`,
 
 func registerSqlfuzzCmpFlags(cmd *cobra.Command, cfg *config.SqlfuzzCmpConfig) {
 	f := cmd.Flags()
-	f.BoolP("help", "?", false, "help for cmp")
+	f.BoolP("help", "?", false, "help for compare")
 	f.StringVar(&cfg.LeftReport, "left-report", "", "Left side's JSONL report from sqlfuzz run (required)")
 	f.StringVar(&cfg.RightReport, "right-report", "", "Right side's JSONL report from sqlfuzz run (required)")
 	f.StringVarP(&cfg.Output, "output", "o", "", "Write the analysis to this file (default: stdout)")
@@ -105,7 +106,7 @@ func runSqlfuzzCmp(cmd *cobra.Command, cfg *config.SqlfuzzCmpConfig) error {
 		}
 	}
 
-	common.Logger.Info("sqlfuzz cmp completed", "same", result.Same, "different", result.Diff)
+	common.Logger.Info("sqlfuzz compare completed", "same", result.Same, "different", result.Diff)
 
 	if cfg.FailOnDiff && result.Diff > 0 {
 		return &common.DifferencesError{Diff: result.Diff}

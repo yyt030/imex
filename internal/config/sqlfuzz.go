@@ -1,6 +1,6 @@
 package config
 
-// SqlfuzzGenConfig carries the options of `imex sqlfuzz gen`: parse one
+// SqlfuzzGenConfig carries the options of `imex sqlfuzz generate`: parse one
 // MyBatis mapper, sample values from a database (or an offline sample file),
 // and write one executable SQL file per generated shape plus a manifest.
 type SqlfuzzGenConfig struct {
@@ -36,7 +36,7 @@ func NewSqlfuzzGenConfig() *SqlfuzzGenConfig {
 
 // SqlfuzzSampleConfig carries the options of `imex sqlfuzz sample`: sample
 // values/columns from a database and persist them as a JSON snapshot, with no
-// SQL generation. The snapshot is exactly what `sqlfuzz gen --sample-file`
+// SQL generation. The snapshot is exactly what `sqlfuzz generate --sample-file`
 // consumes, so sampling can be done once and replayed offline many times.
 type SqlfuzzSampleConfig struct {
 	// Left is the sampling source; unlike gen there is no offline path — this
@@ -86,7 +86,7 @@ func NewSqlfuzzRunConfig() *SqlfuzzRunConfig {
 	}
 }
 
-// SqlfuzzCmpConfig carries the options of `imex sqlfuzz cmp`: compare two
+// SqlfuzzCmpConfig carries the options of `imex sqlfuzz compare`: compare two
 // run reports row by row in order and write a difference analysis.
 type SqlfuzzCmpConfig struct {
 	LeftReport  string // left side's JSONL report (required)

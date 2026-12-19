@@ -8,7 +8,7 @@ import (
 )
 
 // TestSamplerJSONRoundTrip guards the contract between `sqlfuzz sample` and
-// `sqlfuzz gen --sample-file`: the bytes SamplerJSON emits must reload to the
+// `sqlfuzz generate --sample-file`: the bytes SamplerJSON emits must reload to the
 // same snapshot, and must match what SaveSampler writes to a file.
 func TestSamplerJSONRoundTrip(t *testing.T) {
 	want := &Sampler{

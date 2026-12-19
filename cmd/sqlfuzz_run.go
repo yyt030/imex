@@ -29,13 +29,13 @@ JSONL report (one case per line) with status, wall-clock timings (avg/min/max/p9
 in ms) and the normalised result set.
 
 Run deliberately connects to one database. To compare two databases, run this
-command twice — once per side — and pass the two reports to sqlfuzz cmp. Every
+command twice — once per side — and pass the two reports to sqlfuzz compare. Every
 SQL file is executed --warmup times untimed, then --repeat times timed; the
 first successful result set is kept as the representative outcome. A SQL error
 is recorded in the report, not fatal, so one side erroring and the other not is
 itself a finding.
 
-By default the full normalised rows are stored so cmp can point at the first
+By default the full normalised rows are stored so sqlfuzz compare can point at the first
 differing cell. --digest-only stores a result digest instead, which is compact
 but can only say whether results match, not where they differ.
 

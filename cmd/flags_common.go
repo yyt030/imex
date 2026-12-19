@@ -104,7 +104,7 @@ func registerConnFlags(f *pflag.FlagSet, cfg *config.Config, o connFlagOpts) {
 }
 
 // registerOfflineLogFlags declares the two log-channel options shared by the
-// file-to-file comparison commands (compare catalog/profile and sqlfuzz cmp).
+// file-to-file comparison commands (compare catalog/profile and sqlfuzz compare).
 // Those commands dial no database, so they do not use registerConnFlags; they
 // previously repeated these two lines verbatim. noun is the word for the
 // command's stdout artifact ("report" or "analysis") — the only wording that

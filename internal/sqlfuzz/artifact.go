@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// ManifestEntry is one line of manifest.jsonl produced by `sqlfuzz gen`.
+// ManifestEntry is one line of manifest.jsonl produced by `sqlfuzz generate`.
 // It is the stable cross-stage identity of a generated SQL file: cmp aligns
 // the two run reports on (ID, Seq) and falls back to SQLSHA256.
 type ManifestEntry struct {

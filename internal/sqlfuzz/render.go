@@ -53,7 +53,7 @@ func RenderReport(out io.Writer, reports []CaseReport, seed int64) error {
 // controls whether matching statements are listed.
 func RenderCompare(out io.Writer, res CompareResult, showSame bool) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "sqlfuzz cmp：共 %d 条语句\n", len(res.Entries))
+	fmt.Fprintf(&b, "sqlfuzz compare：共 %d 条语句\n", len(res.Entries))
 	b.WriteString(strings.Repeat("=", 72))
 	b.WriteByte('\n')
 

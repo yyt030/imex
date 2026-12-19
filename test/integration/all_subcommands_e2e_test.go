@@ -255,7 +255,7 @@ func TestE2ESqlfuzzPipeline(t *testing.T) {
 	}
 
 	// 2. gen: replay the snapshot fully offline into executable SQL files.
-	args = []string{"sqlfuzz", "gen", "--xml", mapper, "--sample-file", sample,
+	args = []string{"sqlfuzz", "generate", "--xml", mapper, "--sample-file", sample,
 		"--out-dir", sqlDir, "--iterations-per-id", "3", "--seed", "42"}
 	stdout, stderr, code = runIMEXSplit(t, args)
 	mustExit0(t, args, stdout, stderr, code)
@@ -296,7 +296,7 @@ func TestE2ESqlfuzzPipeline(t *testing.T) {
 	}
 
 	// 4. cmp: the two identical runs must be all-same even under --fail-on-diff.
-	args = []string{"sqlfuzz", "cmp", "--left-report", leftReport,
+	args = []string{"sqlfuzz", "compare", "--left-report", leftReport,
 		"--right-report", rightReport, "--show-same", "--fail-on-diff"}
 	stdout, stderr, code = runIMEXSplit(t, args)
 	mustExit0(t, args, stdout, stderr, code)
@@ -316,7 +316,7 @@ func TestE2ESqlfuzzPipeline(t *testing.T) {
 	if err := os.WriteFile(rightReport, []byte(flipped), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	args = []string{"sqlfuzz", "cmp", "--left-report", leftReport,
+	args = []string{"sqlfuzz", "compare", "--left-report", leftReport,
 		"--right-report", rightReport, "--fail-on-diff"}
 	stdout, stderr, code = runIMEXSplit(t, args)
 	if code != 3 {
@@ -367,7 +367,7 @@ func TestE2ESqlfuzzStratifiedSkew(t *testing.T) {
 	}
 
 	// 2. gen offline: both account values must reach the generated SQL files.
-	args = []string{"sqlfuzz", "gen", "--xml", mapper, "--sample-file", sample,
+	args = []string{"sqlfuzz", "generate", "--xml", mapper, "--sample-file", sample,
 		"--out-dir", sqlDir, "--iterations-per-id", "12", "--dedup", "--seed", "42"}
 	stdout, stderr, code = runIMEXSplit(t, args)
 	mustExit0(t, args, stdout, stderr, code)
@@ -404,7 +404,7 @@ func TestE2ESqlfuzzStratifiedSkew(t *testing.T) {
 		stdout, stderr, code = runIMEXSplit(t, args)
 		mustExit0(t, args, stdout, stderr, code)
 	}
-	args = []string{"sqlfuzz", "cmp", "--left-report", leftReport, "--right-report", rightReport, "--fail-on-diff"}
+	args = []string{"sqlfuzz", "compare", "--left-report", leftReport, "--right-report", rightReport, "--fail-on-diff"}
 	stdout, stderr, code = runIMEXSplit(t, args)
 	mustExit0(t, args, stdout, stderr, code)
 	if !strings.Contains(stdout, "0 差异") {

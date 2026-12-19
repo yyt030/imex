@@ -33,7 +33,7 @@ func normaliseError(err string) string {
 	return dbQualifiedSameQuote.ReplaceAllString(s, "$1*.$3$1")
 }
 
-// CompareResult is the full result of a `sqlfuzz cmp` run: the aligned verdicts
+// CompareResult is the full result of a `sqlfuzz compare` run: the aligned verdicts
 // plus same/diff counts.
 type CompareResult struct {
 	Entries []EntryVerdict
@@ -227,7 +227,7 @@ func compareCells(lCols []string, lRows [][]any, rCols []string, rRows [][]any) 
 func idSeqKey(id string, seq int) string { return id + "#" + strconv.Itoa(seq) }
 
 // PerfReport is the optional structured performance comparison emitted by
-// `sqlfuzz cmp --perf-report`. It is deliberately separate from the
+// `sqlfuzz compare --perf-report`. It is deliberately separate from the
 // correctness analysis: a slower right-hand side is reported, never failed.
 // All timing values are wall-clock milliseconds taken from the run reports.
 type PerfReport struct {

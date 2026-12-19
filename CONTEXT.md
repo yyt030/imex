@@ -1694,3 +1694,20 @@ done
 - **契约**：面①帮助面变——英文 root/compare/list/show/sqlfuzz/catalog 六段重基线（oracle note 56），英文 oracle 重回 40 MATCH/0 DIFF；面②③④⑤不变（运行时输出、退出码、IMEX_*、服务端语句均不受影响）⇒ Y 档 minor，与 302/303/304 同挂 `0.85.0 → 0.86.0` 待发版。
 - **验证**：新增 `TestEnglishPathShowsAliasesWithoutTranslation`、`TestCmdLabelAlignsAliases`；实测英文 root/compare/list 带 alias 且 Short 列对齐、zh_CN 下 version 运行时仍英文；门禁全绿。
 - **状态**：代码轮 305 已在树、**未 commit／未 tag／未 push／未 bump**；当前 HEAD 仍 `8eb12be`（已 push）。
+
+## 快照更新 — v0.86.0 代码轮（2026-12-19，sqlfuzz 子命令全称/简称规范化）
+
+- **触发**：用户「sqlfuzz下的子命令全称和简称对应好」，确认走『定全称+简称』、run 保持全称。
+- **映射**：cmp→compare（alias cmp）、gen→generate（alias gen）、run 保持、sample 保持（samp）；旧缩写保留为 Cobra alias，历史脚本不失效。
+- **改动**：14 个 Go 文件 43 处精确替换（Use/Aliases、Long 示例、父命令 stage list、help label、日志、注释）；翻译表 key/value 同步；新增 `TestSqlfuzzFullNamesAndAliases`。
+- **契约**：面①帮助面变——英文 sqlfuzz/sample/gen/run/cmp 五段重基线（oracle note 57），英文 oracle 40 MATCH/0 DIFF；面④旧缩写仍解析；其余面不变 ⇒ Y 档 minor，与 302–305 同挂 `0.85.0 → 0.86.0` 待发版。
+- **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；实测全称与旧缩写均可解析、中英文帮助显示全称+简称且对齐。
+- **状态**：代码轮 306 已在树、**未 commit／未 tag／未 push／未 bump**；当前 HEAD 仍 `d4b8c73`（已 commit、未 push）。
+
+## 发版快照 — v0.86.0（2026-12-19，收口 302–306 五轮）
+
+- **触发**：用户「发版」。单笔 `release:` 提交收口 302–306 代码 + oracle note 55/56/57 重取 + 三处记账（纪律 8）。
+- **内容**：302/303 性能报告四统计量 + sample 分层采样；304/305 `--help` 按 LANG 中英切换 + 中英文 alias 显示；306 sqlfuzz 子命令全称/简称规范化（cmp→compare / gen→generate，旧缩写保留为 alias）。
+- **契约**：面①帮助面变、面②产物字节变（CSV 14 列/分层产物）、面③新增分层 usage 校验、面⑤分层模式服务端语句变，面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.85.0 → 0.86.0`。
+- **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；英文 oracle 40 MATCH/0 DIFF；真机 MariaDB10.6 分层采样与全流程通过。
+- **记账回填**：上版 v0.85.0 收口真值 `18dd118`（全 `18dd11818154691705a840615d06ec6e041d7ae5`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.86.0`）待 push 后随下一轮回填。

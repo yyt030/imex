@@ -54,7 +54,7 @@ type DefinitionComparison struct {
 //     does not produce a false difference.
 //
 // The result is ordered: line N on the left is compared with line N on the
-// right, exactly like sqlfuzz cmp compares result rows in order. This is a
+// right, exactly like sqlfuzz compare compares result rows in order. This is a
 // fuzz-grade equality test, not a semantic DDL parser — a string literal's
 // case is folded too, which is documented in the help text. An object whose
 // engine reformats whitespace or keyword case between two runs still matches;

@@ -15,14 +15,15 @@ import (
 	"github.com/imex/internal/sqlfuzz"
 )
 
-// newSqlfuzzGenCmd builds `imex sqlfuzz gen`: parse one MyBatis mapper XML,
+// newSqlfuzzGenCmd builds `imex sqlfuzz generate` (alias `gen`): parse one MyBatis mapper XML,
 // sample values from a database (or an offline sample file), and write one
 // executable SQL file per generated shape plus a manifest.jsonl.
 func newSqlfuzzGenCmd() *cobra.Command {
 	cfg := config.NewSqlfuzzGenConfig()
 	cmd := &cobra.Command{
-		Use:   "gen",
-		Short: "Generate executable SQL files from a MyBatis mapper",
+		Use:     "generate",
+		Aliases: []string{"gen"},
+		Short:   "Generate executable SQL files from a MyBatis mapper",
 		Long: `Parse a single MyBatis mapper XML and write one executable SQL file per
 randomly expanded SELECT shape, together with a manifest.jsonl that carries the
 stable identity of each file (id, sequence, seed, SQL SHA-256). No database is
@@ -45,16 +46,16 @@ picks a branch, <foreach> emits a few items and <include> expands a <sql> part.
 Only <select> bodies are used. With a fixed --seed the whole output directory is
 reproducible and can be diffed or committed.
 
-  imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
+  imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
     --iterations-per-id 10 --seed 42
-  imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
+  imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
     --stratify-by account_id --stratify-groups 8 --sample-rows 20
 
 Tables to sample are read from the mapper's FROM/JOIN clauses; add
 --sample-table to override. Then run the set against each database with
-sqlfuzz run and compare with cmp.`,
+sqlfuzz run and compare with sqlfuzz compare.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -68,7 +69,7 @@ sqlfuzz run and compare with cmp.`,
 func registerSqlfuzzGenFlags(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) {
 	f := cmd.Flags()
 	registerConnFlags(f, &cfg.Left, connFlagOpts{
-		HelpLabel:      "help for gen",
+		HelpLabel:      "help for generate",
 		DatabaseUsage:  "Database on the sampling side (also IMEX_DATABASE)",
 		CharsetTarget:  &cfg.Left.DefaultCharset,
 		CharsetDefault: config.DefaultCharset,
@@ -153,7 +154,7 @@ func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
 			return common.Usagef("no sample table given and none could be inferred from the mapper's FROM/JOIN clauses; pass --sample-table or --sample-file")
 		}
 		cfg.SampleTables = inferred
-		common.Logger.Info("sqlfuzz gen inferred sample tables from mapper", "tables", inferred)
+		common.Logger.Info("sqlfuzz generate inferred sample tables from mapper", "tables", inferred)
 	}
 
 	var sampler *sqlfuzz.Sampler
@@ -162,7 +163,7 @@ func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
 		if err != nil {
 			return errors.Wrap(err, "failed to load sample file")
 		}
-		common.Logger.Info("sqlfuzz gen sampling", "source", "sample-file", "file", cfg.SampleFile)
+		common.Logger.Info("sqlfuzz generate sampling", "source", "sample-file", "file", cfg.SampleFile)
 	} else {
 		sampler, err = sampleFromDB(cmd.Context(), leftEngine, &cfg.Left, sqlfuzz.SampleOptions{
 			Tables:         cfg.SampleTables,
@@ -173,7 +174,7 @@ func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
 		if err != nil {
 			return err
 		}
-		common.Logger.Info("sqlfuzz gen sampling", "source", "database", "tables", cfg.SampleTables, "stratify_by", cfg.StratifyBy)
+		common.Logger.Info("sqlfuzz generate sampling", "source", "database", "tables", cfg.SampleTables, "stratify_by", cfg.StratifyBy)
 	}
 
 	if cfg.DumpSample != "" {
@@ -198,7 +199,7 @@ func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
 		return errors.Wrap(err, "failed to write manifest")
 	}
 
-	common.Logger.Info("sqlfuzz gen completed",
+	common.Logger.Info("sqlfuzz generate completed",
 		"files", len(entries), "statements", len(statements), "out-dir", cfg.OutDir, "seed", seed)
 	return nil
 }
@@ -232,7 +233,7 @@ func validateSqlfuzzGenConfig(cfg *config.SqlfuzzGenConfig) error {
 		if cfg.Left.Database == "" {
 			return common.Usagef("--database (sampling side) is required")
 		}
-		if err := validateCharset(cfg.Left.DefaultCharset, "sqlfuzz gen", backend.Must(parseEngineOrMySQL(cfg.Left.Engine))); err != nil {
+		if err := validateCharset(cfg.Left.DefaultCharset, "sqlfuzz generate", backend.Must(parseEngineOrMySQL(cfg.Left.Engine))); err != nil {
 			return err
 		}
 	}

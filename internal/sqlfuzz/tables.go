@@ -17,7 +17,7 @@ var reservedTableTokens = map[string]bool{"dual": true}
 
 // ExtractSampleTables returns the table names referenced by a mapper's
 // <select> bodies and reusable <sql> fragments, in first-seen order (case
-// preserved, schema qualifier dropped). sqlfuzz gen uses it to infer
+// preserved, schema qualifier dropped). sqlfuzz generate uses it to infer
 // --sample-table from the XML itself: the sampler is keyed by bare column
 // name, so any table supplying the needed columns can fill #{}/${} with
 // realistic values. Explicit --sample-table still wins at the caller.

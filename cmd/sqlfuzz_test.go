@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/imex/internal/config"
 )
 
@@ -43,7 +45,7 @@ func TestSqlfuzzBareIsPureParent(t *testing.T) {
 
 func TestSqlfuzzSubcommandsRegistered(t *testing.T) {
 	root := newSqlfuzzCmd()
-	want := map[string]bool{"sample": false, "gen": false, "run": false, "cmp": false}
+	want := map[string]bool{"sample": false, "generate": false, "run": false, "compare": false}
 	for _, c := range root.Commands() {
 		if _, ok := want[c.Name()]; ok {
 			want[c.Name()] = true
@@ -52,6 +54,55 @@ func TestSqlfuzzSubcommandsRegistered(t *testing.T) {
 	for name, found := range want {
 		if !found {
 			t.Errorf("sqlfuzz subcommand %q not registered", name)
+		}
+	}
+}
+
+// TestSqlfuzzFullNamesAndAliases locks the canonical full names and the legacy
+// short aliases: compare/cmp, generate/gen, run (no alias), sample/samp. The
+// short forms must still resolve so existing scripts keep working.
+func TestSqlfuzzFullNamesAndAliases(t *testing.T) {
+	cases := []struct {
+		full    string
+		aliases []string
+	}{
+		{"compare", []string{"cmp"}},
+		{"generate", []string{"gen"}},
+		{"run", nil},
+		{"sample", []string{"samp"}},
+	}
+	for _, tc := range cases {
+		cmd, _, err := newSqlfuzzCmd().Find([]string{tc.full})
+		if err != nil || cmd == nil || cmd.Name() != tc.full {
+			t.Errorf("full name %q did not resolve: cmd=%v err=%v", tc.full, cmd, err)
+		}
+		for _, a := range tc.aliases {
+			got, _, err := newSqlfuzzCmd().Find([]string{a})
+			if err != nil || got == nil || got.Name() != tc.full {
+				t.Errorf("alias %q did not resolve to %q: cmd=%v err=%v", a, tc.full, got, err)
+			}
+		}
+	}
+	// Legacy short forms are registered as aliases, not separate commands.
+	for _, rel := range []struct{ full, short string }{{"compare", "cmp"}, {"generate", "gen"}} {
+		c := newSqlfuzzCmd()
+		var target *cobra.Command
+		for _, sub := range c.Commands() {
+			if sub.Name() == rel.full {
+				target = sub
+			}
+		}
+		if target == nil {
+			t.Fatalf("%s command missing", rel.full)
+		}
+		found := false
+		for _, a := range target.Aliases {
+			if a == rel.short {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s missing alias %q: %v", rel.full, rel.short, target.Aliases)
 		}
 	}
 }

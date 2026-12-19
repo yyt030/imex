@@ -16,7 +16,7 @@ import (
 
 // newSqlfuzzSampleCmd builds `imex sqlfuzz sample` (alias `samp`): sample
 // values and columns from one database and persist them as a JSON snapshot,
-// with no SQL generation. The snapshot is exactly what `sqlfuzz gen
+// with no SQL generation. The snapshot is exactly what `sqlfuzz generate
 // --sample-file` reads, so sampling can be done once and replayed offline.
 func newSqlfuzzSampleCmd() *cobra.Command {
 	cfg := config.NewSqlfuzzSampleConfig()
@@ -25,19 +25,19 @@ func newSqlfuzzSampleCmd() *cobra.Command {
 		Aliases: []string{"samp"},
 		Short:   "Sample values/columns from a database into a reusable JSON snapshot",
 		Long: `Sample values and columns from one database and write them as a JSON
-snapshot — the same file ` + "`sqlfuzz gen --sample-file`" + ` reads. This command
+snapshot — the same file ` + "`sqlfuzz generate --sample-file`" + ` reads. This command
 only samples: it parses no mapper and generates no SQL. Run it once, then feed
-the snapshot to gen as many times as you like, fully offline.
+the snapshot to generate as many times as you like, fully offline.
 
 Tables to sample come from --sample-table. When that flag is absent and --xml
 is given, the tables are inferred from the mapper's FROM/JOIN/UPDATE/INTO
-clauses (the same inference gen uses); explicit --sample-table always wins.
+clauses (the same inference generate uses); explicit --sample-table always wins.
 At least one of --sample-table or --xml is required.
 
 By default each table is read with SELECT * FROM <table> LIMIT n and values are
 folded to text, recording three things in the snapshot: per-column value pools
 (for #{} binds), real column names (for ${} substitutions), and each column's
-refined type family (so gen can quote literals correctly). The same lower-cased
+refined type family (so generate can quote literals correctly). The same lower-cased
 column name across tables shares one pool.
 
 --stratify-by turns on stratified sampling: for each named column the distinct
@@ -168,7 +168,7 @@ func runSqlfuzzSample(cmd *cobra.Command, cfg *config.SqlfuzzSampleConfig) error
 }
 
 // sampleFromDB is the shared sampling core for `sqlfuzz sample` and the live-DB
-// branch of `sqlfuzz gen`: connect, ping with retry, and sample the named
+// branch of `sqlfuzz generate`: connect, ping with retry, and sample the named
 // tables. Keeping it in one place makes the two commands answer identically.
 func sampleFromDB(ctx context.Context, engine backend.Engine, cfg *config.Config, opts sqlfuzz.SampleOptions) (*sqlfuzz.Sampler, error) {
 	db, err := openDatabase(engine, cfg)
