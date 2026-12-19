@@ -56,35 +56,35 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 	rows = append(rows, headerCells(overviewHeaders))
 	headerRow := len(rows) // 1-based row number of the header
 	for _, s := range data.Summary {
-		diffStyle := xlsx.StyleGreen
+		diffStyle := xlsx.StyleGreenRight
 		if s.CmpDiff > 0 {
-			diffStyle = xlsx.StyleRed
+			diffStyle = xlsx.StyleRedRight
 		}
 		rows = append(rows, []xlsx.Cell{
 			{Value: s.XML, Style: xlsx.StyleCellWrap},
 			{Value: s.Scene, Style: xlsx.StyleCellWrap},
 			{Value: s.Tags, Style: xlsx.StyleCellWrap},
-			{Value: s.Selects, Style: xlsx.StyleCell},
-			{Value: s.Shapes, Style: xlsx.StyleCell},
-			{Value: s.LeftCases, Style: xlsx.StyleCell},
-			{Value: s.RightCases, Style: xlsx.StyleCell},
-			{Value: s.CmpSame, Style: xlsx.StyleCell},
+			{Value: s.Selects, Style: xlsx.StyleCellRight},
+			{Value: s.Shapes, Style: xlsx.StyleCellRight},
+			{Value: s.LeftCases, Style: xlsx.StyleCellRight},
+			{Value: s.RightCases, Style: xlsx.StyleCellRight},
+			{Value: s.CmpSame, Style: xlsx.StyleCellRight},
 			{Value: s.CmpDiff, Style: diffStyle},
-			{Value: s.CmpTotal, Style: xlsx.StyleCell},
-			{Value: s.ExitCode, Style: xlsx.StyleCell},
-			{Value: roundMs3(s.LeftAvgMS), Style: xlsx.StyleNum3},
-			{Value: roundMs3(s.RightAvgMS), Style: xlsx.StyleNum3},
-			{Value: s.RatioAvg, Style: xlsx.StyleCell},
-			{Value: s.FlaggedSlower, Style: xlsx.StyleCell},
-			{Value: s.ResultSameRows, Style: xlsx.StyleCell},
-			{Value: s.DiffRowCount, Style: xlsx.StyleCell},
-			{Value: s.DiffColumnCount, Style: xlsx.StyleCell},
-			{Value: s.DiffHeader, Style: xlsx.StyleCell},
-			{Value: s.DiffRowOrder, Style: xlsx.StyleCell},
-			{Value: s.DiffCellValue, Style: xlsx.StyleCell},
-			{Value: s.DiffMissing, Style: xlsx.StyleCell},
-			{Value: s.DiffError, Style: xlsx.StyleCell},
-			{Value: s.DiffDigest, Style: xlsx.StyleCell},
+			{Value: s.CmpTotal, Style: xlsx.StyleCellRight},
+			{Value: s.ExitCode, Style: xlsx.StyleCellRight},
+			{Value: roundMs3(s.LeftAvgMS), Style: xlsx.StyleNum3Right},
+			{Value: roundMs3(s.RightAvgMS), Style: xlsx.StyleNum3Right},
+			{Value: s.RatioAvg, Style: xlsx.StyleCellRight},
+			{Value: s.FlaggedSlower, Style: xlsx.StyleCellRight},
+			{Value: s.ResultSameRows, Style: xlsx.StyleCellRight},
+			{Value: s.DiffRowCount, Style: xlsx.StyleCellRight},
+			{Value: s.DiffColumnCount, Style: xlsx.StyleCellRight},
+			{Value: s.DiffHeader, Style: xlsx.StyleCellRight},
+			{Value: s.DiffRowOrder, Style: xlsx.StyleCellRight},
+			{Value: s.DiffCellValue, Style: xlsx.StyleCellRight},
+			{Value: s.DiffMissing, Style: xlsx.StyleCellRight},
+			{Value: s.DiffError, Style: xlsx.StyleCellRight},
+			{Value: s.DiffDigest, Style: xlsx.StyleCellRight},
 		})
 	}
 	// totals row
@@ -150,16 +150,16 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 			{Value: d.XML, Style: xlsx.StyleCellWrap},
 			{Value: d.Scene, Style: xlsx.StyleCellWrap},
 			{Value: d.StmtID, Style: xlsx.StyleCellWrap},
-			{Value: d.Seq, Style: xlsx.StyleCell},
-			{Value: roundMs3(parseF(d.LeftAvg)), Style: xlsx.StyleNum3},
-			{Value: roundMs3(parseF(d.LeftMin)), Style: xlsx.StyleNum3},
-			{Value: roundMs3(parseF(d.LeftMedian)), Style: xlsx.StyleNum3},
-			{Value: roundMs3(parseF(d.LeftMax)), Style: xlsx.StyleNum3},
-			{Value: roundMs3(parseF(d.RightAvg)), Style: xlsx.StyleNum3},
-			{Value: roundMs3(parseF(d.RightMin)), Style: xlsx.StyleNum3},
-			{Value: roundMs3(parseF(d.RightMedian)), Style: xlsx.StyleNum3},
-			{Value: roundMs3(parseF(d.RightMax)), Style: xlsx.StyleNum3},
-			{Value: parseF(d.Ratio), Style: xlsx.StyleCell},
+			{Value: d.Seq, Style: xlsx.StyleCellRight},
+			{Value: roundMs3(parseF(d.LeftAvg)), Style: xlsx.StyleNum3Right},
+			{Value: roundMs3(parseF(d.LeftMin)), Style: xlsx.StyleNum3Right},
+			{Value: roundMs3(parseF(d.LeftMedian)), Style: xlsx.StyleNum3Right},
+			{Value: roundMs3(parseF(d.LeftMax)), Style: xlsx.StyleNum3Right},
+			{Value: roundMs3(parseF(d.RightAvg)), Style: xlsx.StyleNum3Right},
+			{Value: roundMs3(parseF(d.RightMin)), Style: xlsx.StyleNum3Right},
+			{Value: roundMs3(parseF(d.RightMedian)), Style: xlsx.StyleNum3Right},
+			{Value: roundMs3(parseF(d.RightMax)), Style: xlsx.StyleNum3Right},
+			{Value: parseF(d.Ratio), Style: xlsx.StyleCellRight},
 			{Value: d.ResultSame, Style: sameStyle},
 			{Value: d.DiffCause, Style: kindStyle},
 			{Value: d.Flagged, Style: xlsx.StyleCell},
@@ -207,7 +207,7 @@ func headerCells(headers []string) []xlsx.Cell {
 	return out
 }
 
-func cellT(v int) xlsx.Cell { return xlsx.Cell{Value: v, Style: xlsx.StyleTotal} }
+func cellT(v int) xlsx.Cell { return xlsx.Cell{Value: v, Style: xlsx.StyleTotalRight} }
 
 func parseF(s string) interface{} {
 	if s == "" {

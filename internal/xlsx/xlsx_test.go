@@ -130,3 +130,81 @@ func TestWriteFileExists(t *testing.T) {
 		t.Errorf("output too small: %d", fi.Size())
 	}
 }
+
+// TestRightAlignedStyles verifies the numeric right-aligned style variants
+// keep their formatting (thousands separator, fills, bold) while flushing
+// numbers right. Indices 10-14 must carry horizontal="right" and the num3
+// variants must keep numFmtId 164. This locks the accounting-style alignment
+// used by the sqlfuzz report's numeric cells.
+func TestRightAlignedStyles(t *testing.T) {
+	styles := stylesXml
+	// All five right-aligned xfs must specify horizontal="right".
+	for _, idx := range []int{10, 11, 12, 13, 14} {
+		xf := xfAt(t, styles, idx)
+		if !strings.Contains(xf, `horizontal="right"`) {
+			t.Errorf("style %d not right-aligned: %s", idx, xf)
+		}
+	}
+	// num3 variants (11) must keep the #,##0.000 number format.
+	if xf := xfAt(t, styles, 11); !strings.Contains(xf, `numFmtId="164"`) {
+		t.Errorf("StyleNum3Right lost numFmtId 164: %s", xf)
+	}
+	// Green/red right variants must keep their fills (3/4); total right keeps bold font 4.
+	if xf := xfAt(t, styles, 12); !strings.Contains(xf, `fillId="3"`) {
+		t.Errorf("StyleGreenRight lost green fill: %s", xf)
+	}
+	if xf := xfAt(t, styles, 13); !strings.Contains(xf, `fillId="4"`) {
+		t.Errorf("StyleRedRight lost red fill: %s", xf)
+	}
+	if xf := xfAt(t, styles, 14); !strings.Contains(xf, `fontId="4"`) {
+		t.Errorf("StyleTotalRight lost bold font: %s", xf)
+	}
+	if !strings.Contains(styles, `<cellXfs count="15">`) {
+		t.Errorf("cellXfs count not bumped to 15")
+	}
+	// Constants must match the xf indices.
+	for _, c := range []struct {
+		name string
+		got  int
+		want int
+	}{
+		{"StyleCellRight", StyleCellRight, 10},
+		{"StyleNum3Right", StyleNum3Right, 11},
+		{"StyleGreenRight", StyleGreenRight, 12},
+		{"StyleRedRight", StyleRedRight, 13},
+		{"StyleTotalRight", StyleTotalRight, 14},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s = %d, want %d", c.name, c.got, c.want)
+		}
+	}
+}
+
+// xfAt extracts the idx-th <xf .../> element inside <cellXfs> (idx 0-based).
+func xfAt(t *testing.T, styles string, idx int) string {
+	t.Helper()
+	start := strings.Index(styles, `<cellXfs`)
+	if start < 0 {
+		t.Fatal("no cellXfs")
+	}
+	body := styles[start:]
+	count := 0
+	for {
+		a := strings.Index(body, `<xf `)
+		if a < 0 {
+			break
+		}
+		b := strings.Index(body[a:], `/>`)
+		if b < 0 {
+			break
+		}
+		xf := body[a : a+b+2]
+		if count == idx {
+			return xf
+		}
+		count++
+		body = body[a+b+2:]
+	}
+	t.Fatalf("xf index %d not found", idx)
+	return ""
+}

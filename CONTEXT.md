@@ -1809,3 +1809,20 @@ done
 - **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 baseline 一致 exit 0／篡改 exit 3、min-abs-ms 1ms 阈值 2→0 条、归因分类正确、10 XML 529 same/0 diff、耗时 3 位＋千分位（≥1000ms 样例 CSV/终端/Excel/Markdown 一致）。
 - **记账回填**：上版 v0.89.0 收口真值 `4bc94af`（全 `4bc94afa267d39080597ab34312c386eebea7e34`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.90.0`）待 push 后随下一轮回填。
 - **状态**：v0.90.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。
+
+## 代码轮快照 — 320（2026-12-19，sqlfuzz report Excel 数字右对齐）
+
+- **触发**：用户「数字的写入要右对齐」。
+- **内容**：xlsx 库新增 5 个尾随右对齐样式变体（StyleCellRight/Num3Right/GreenRight/RedRight/TotalRight，索引 10–14，cellXfs 10→15），report_render.go 把总览统计/差异计数/耗时/耗时比/合计行、明细序号/耗时/耗时比改走右对齐；绿红填充、千分位 `#,##0.000`、加粗保留。文本/表头/布尔「是/否」保持原对齐。仅 Excel 展示面，数据层/CSV/终端/Markdown 零改动（Markdown 数字列本就右对齐）。
+- **契约**：面②产物字节变（Excel 对齐），面①帮助面零变化（oracle 仅 note 64）、面③退出码、面④ IMEX_*、面⑤服务端语句不变 ⇒ Y 档 minor，挂 `0.90.0 → 0.91.0`。
+- **验证**：`TestRightAlignedStyles`（5 xf horizontal=right、numFmt/fill/font 保留、常量索引、count=15）；gofmt/`git diff --check`/vet 净、`go test -race` 绿；真机 rpt 用 openpyxl 校验数字 alignment=right、文本列不变。
+- **状态**：v0.90.0 已发版（HEAD `2717ebd` + 轻量 tag，已 push）；本轮代码在树、**未 commit／未 tag／未 push／未 bump**，挂账 `0.90.0 → 0.91.0`。
+
+## 发版快照 — v0.91.0（2026-12-19，代码轮 320 Excel 数字右对齐）
+
+- **触发**：用户「发版」。单笔 `release:` 提交收口 320 代码轮 + oracle note 64 + 三处记账（纪律 8）。
+- **内容**：320 `sqlfuzz report` Excel 数字单元格改右对齐（xlsx 新增 5 个右对齐样式变体，report_render.go 数字列改走右对齐，格式保留）。详见 requirements 320。
+- **契约**：面②产物字节变（Excel 对齐），面①帮助面零变化（oracle 仅 note 64）、面③退出码、面④ IMEX_*、面⑤服务端语句不变 ⇒ Y 档 minor `0.90.0 → 0.91.0`。
+- **验证**：`TestRightAlignedStyles`；gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 10 XML 529 shapes/0 diff，openpyxl 校验数字右对齐/文本左对齐/布尔居中，构造差异场景红色填充数字右对齐。
+- **记账回填**：上版 v0.90.0 收口真值 `2717ebd`（全 `2717ebdb76b918ab251fa127400addec64a84e78`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.91.0`）待 push 后随下一轮回填。
+- **状态**：v0.91.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。

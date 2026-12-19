@@ -33,6 +33,16 @@ const (
 	StyleRed      = 7 // bordered, centered, red fill (failure / diff)
 	StyleTotal    = 8 // bordered, centered, bold (totals row)
 	StyleNum3     = 9 // bordered, centered, numeric with three decimals + thousands separator
+	// Right-aligned variants for numeric cells (accounting-style alignment).
+	// They mirror the corresponding centered styles above but keep numbers
+	// flush right; text/headers/boolean labels continue to use the centered or
+	// left-aligned styles. Kept as separate trailing entries so existing style
+	// indices are unchanged.
+	StyleCellRight  = 10 // bordered, right aligned (plain numbers)
+	StyleNum3Right  = 11 // bordered, right aligned, three decimals + thousands separator
+	StyleGreenRight = 12 // bordered, right aligned, green fill (same / success numbers)
+	StyleRedRight   = 13 // bordered, right aligned, red fill (diff / failure numbers)
+	StyleTotalRight = 14 // bordered, right aligned, bold (totals row numbers)
 )
 
 // Cell is one spreadsheet cell. Value may be a string (written as an inline
@@ -278,7 +288,7 @@ const stylesXml = xmlHeader + `<styleSheet xmlns="http://schemas.openxmlformats.
 	`<border><left style="thin"><color rgb="FFBBBBBB"/></left><right style="thin"><color rgb="FFBBBBBB"/></right><top style="thin"><color rgb="FFBBBBBB"/></top><bottom style="thin"><color rgb="FFBBBBBB"/></bottom><diagonal/></border>` +
 	`</borders>` +
 	`<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-	`<cellXfs count="10">` +
+	`<cellXfs count="15">` +
 	`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` + // 0 default
 	`<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` + // 1 title
 	`<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` + // 2 subtitle
@@ -289,6 +299,11 @@ const stylesXml = xmlHeader + `<styleSheet xmlns="http://schemas.openxmlformats.
 	`<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` + // 7 red
 	`<xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` + // 8 total
 	`<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` + // 9 num3 (#,##0.000)
+	`<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>` + // 10 cell right
+	`<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>` + // 11 num3 right (#,##0.000)
+	`<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>` + // 12 green right
+	`<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>` + // 13 red right
+	`<xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>` + // 14 total right
 	`</cellXfs>` +
 	`<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
 	`</styleSheet>`
