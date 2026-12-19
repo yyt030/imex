@@ -109,3 +109,23 @@ type SqlfuzzCmpConfig struct {
 func NewSqlfuzzCmpConfig() *SqlfuzzCmpConfig {
 	return &SqlfuzzCmpConfig{}
 }
+
+// SqlfuzzReportConfig carries the options of `imex sqlfuzz report`: scan a
+// directory of per-XML gen/run/cmp artifacts and render a unified report.
+type SqlfuzzReportConfig struct {
+	InputDir     string  // root directory containing one subdirectory per XML case (required)
+	Output       string  // .xlsx output path (default: sqlfuzz_report.xlsx)
+	Markdown     string  // optional .md output path (default: off)
+	Title        string  // report title (default: built-in)
+	SceneMeta    string  // optional JSON file mapping case name -> {scene,tags}
+	EnvNote      string  // optional one-line environment note under the title
+	MethodFile   string  // optional JSON/TSV file of {project,content} rows for the method sheet
+	NoOverwrite  bool    // refuse to overwrite existing output files
+	JSONDump     string  // optional path to dump collected data as JSON
+	LatencyRatio float64 // flag statements slower than this multiple as a perf note (0 = off); mirrors cmp
+}
+
+// NewSqlfuzzReportConfig seeds the report command's defaults.
+func NewSqlfuzzReportConfig() *SqlfuzzReportConfig {
+	return &SqlfuzzReportConfig{Output: "sqlfuzz_report.xlsx"}
+}

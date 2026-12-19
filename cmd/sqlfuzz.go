@@ -31,6 +31,7 @@ The work is a three-stage file pipeline; pick one stage as a subcommand:
   sqlfuzz generate parse XML, sample values, write <id>.<seq>.sql files + manifest
   sqlfuzz run      execute a SQL file set on one database, write a JSONL report
   sqlfuzz compare  compare two run reports row by row, write a difference analysis
+  sqlfuzz report   aggregate gen/run/cmp artifacts into a unified Excel report (alias: rpt)
 
 sample is optional: run it once to capture a snapshot, then hand that snapshot
 to generate with --sample-file and generate SQL offline, as many times as you like.
@@ -43,15 +44,19 @@ against each database, then compare the two reports:
   imex sqlfuzz run --sql-dir ./fuzzsql --report ./right.jsonl -E pg -h dbB -D db2 -u u -p pw
   imex sqlfuzz compare --left-report ./left.jsonl --right-report ./right.jsonl --fail-on-diff
 
+report is an optional offline aggregator: point it at a directory of per-XML
+gen/run/cmp artifacts and it renders one unified Excel report with an overview,
+per-statement detail and totals — no database connection needed.
+
 Running "imex sqlfuzz" without a subcommand prints this hint and does not
-connect to either database. Pick sample, generate, run or compare to run a stage.`,
+connect to either database. Pick sample, generate, run, compare or report to run a stage.`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
-				return common.Usagef("sqlfuzz needs a subcommand: sample, generate, run or compare")
+				return common.Usagef("sqlfuzz needs a subcommand: sample, generate, run, compare or report")
 			}
-			return common.Usagef("unknown subcommand %q: expected sample, generate, run or compare", args[0])
+			return common.Usagef("unknown subcommand %q: expected sample, generate, run, compare or report", args[0])
 		},
 	}
 
@@ -59,6 +64,7 @@ connect to either database. Pick sample, generate, run or compare to run a stage
 	cmd.AddCommand(newSqlfuzzGenCmd())
 	cmd.AddCommand(newSqlfuzzRunCmd())
 	cmd.AddCommand(newSqlfuzzCmpCmd())
+	cmd.AddCommand(newSqlfuzzReportCmd())
 	return cmd
 }
 

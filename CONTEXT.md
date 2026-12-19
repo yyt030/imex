@@ -1726,4 +1726,30 @@ done
 - **内容**：308 `sqlfuzz generate` 新增 `--gen-mode random|exhaustive`（默认 random 逐字节零回归）+ `--max-shapes`（默认 10000，0 关上限）；`decisionSource` 抽象 + `buildExhaustivePlan` 预扫描混合基数枚举；值采样仍走 RNG；动态 refid 在 exhaustive 下报错。Makefile 去 upx（前序 commit `0cccf34`）随本版带出。
 - **契约**：面①帮助面变（oracle note 58）、面②仅 exhaustive 时产物变（默认 random 逐字节不变）、面③新增 usage 校验，面④⑤不变 ⇒ Y 档 minor `0.86.0 → 0.87.0`。
 - **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 16 包全绿；随机模式 24 条固定 seed SQL 哈希逐字节一致（零回归）；离线端到端 exhaustive 共 13 形态符合组合数预期。
-- **记账回填**：上版 v0.86.0 收口真值 `b81a9f1`（全 `b81a9f1ad7c2285d2044dcae1796b4c4a18a9ab0`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.87.0`）待 push 后随下一轮回填。
+- **记账回填**：上版 v0.86.0 收口真值 `b81a9f1`（全 `b81a9f1ad7c2285d2044dcae1796b4c4a18a9ab0`）随本轮回填；本版收口真值：`release:` 提交 `5f87bb3`（全 `5f87bb312512f638f14f420338d6e59c3d69a85b`）＋轻量 tag `v0.87.0`，本地/远端四值逐项相等（已随 v0.88.0 发版轮回填）。
+
+## 代码轮快照 — 310（2026-12-19，sqlfuzz report 统一 Excel 报表命令）
+
+- **触发**：用户「这个Excel报表集成命令行工具中」——把此前 Python `build_report.py` 的报表能力做成 CLI 命令。
+- **内容**：新增 `imex sqlfuzz report`（别名 `rpt`），扫描 `--input-dir` 下各 XML 子目录的 gen/run/cmp 产物，产出统一 Excel（+可选 Markdown/JSON）。新增 `internal/xlsx`（标准库零依赖 xlsx 写入器：多 sheet、inlineStr、表头/条件绿红样式、列宽、冻结、筛选），不引入第三方库、二进制不膨胀（遵守去 upx 体积纪律）。新增 `internal/sqlfuzz/report.go`（CollectReport 数据汇总）+ `report_render.go`（三页渲染）。flag：`--input-dir/-i`、`--output/-o`、`--markdown`、`--title`、`--scene-meta`、`--env-note`、`--method-file`、`--json-dump`、`--no-overwrite`。
+- **契约**：面①帮助面变（父命令 Long+命令列表纳入 report、oracle 新增 `## sqlfuzz report` 段 + note 59、中英翻译全覆盖），面②新增离线产物字节，面③新增 usage 校验（缺 input-dir/无输出/非 .xlsx/拒覆盖），面④⑤不变（不连库、不重跑、`IMEX_*` 不变）⇒ Y 档 minor，挂 `0.87.0 → 0.88.0`。
+- **验证**：新增 xlsx/report/cmd 三组测试；gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；用 `/workspace/sqlfuzz_demo/out` 真机跑 report 生成 Excel，openpyxl 校验三页结构、100 select/529 形态/0 差异，与 Python 版数据一致；中英帮助与 `rpt` alias 显示正确。
+- **状态**：代码轮 310 已在树、**未 commit／未 tag／未 push／未 bump**；当前 HEAD 仍 `5f87bb3`（v0.87.0 release，已 push）。
+
+## 代码轮快照 — 311（2026-12-19，sqlfuzz report 数据层合并：复用 CompareReports 核心）
+
+- **触发**：用户「评估cmp和rpt合并」→「可以，按方案 B 实施，改完跑 10 个 XML 做回归对比」。
+- **评估结论**：命令层不合并（cmp=单次判定+CI gate exit3、rpt=批量汇总+Excel，职责/基数/退出码语义不同）。真正的问题是数据链路冗余：rpt 用正则解析 cmp.txt 中文汇总行 + 按中文表头读 perf.csv，脆弱且要求 cmp 先跑，ExitCode 恒 0 死字段。
+- **内容**：`collectOne` 改为读 left/right.jsonl 后直接复用 `CompareReports`+`BuildPerfReport`（与 cmp 同一核心），删 cmpSummaryRe/readPerfCSV/scanJSONLCounts 死代码；ExitCode 由 Diff>0→3 推导；新增 `--latency-ratio`（0=关，与 cmp 同名）透传 CollectReportOptions；help_zh_text 中英 key/value 同步。
+- **契约**：面①帮助面变（report Long+flag、oracle note 60 + `## sqlfuzz report` 段重取），面②零差异输入产物字节不变（10 XML 回归三页 0 差异），面③新增 --latency-ratio<0 校验，面④⑤不变（不连库、不重跑 gen/run）⇒ Y 档 minor，挂 `0.87.0 → 0.88.0`。
+- **验证**：report_test 新增 3 用例（阈值透传/无 cmp 产物/差异 exit3）+ 改 1 期望；gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 `out_e2e` 重跑 rpt，v1/v2 Excel 逐单元格 0 差异，删除全部 cmp.txt/perf.csv 后报表仍 0 差异；中英帮助与 --latency-ratio 校验正确。
+- **状态**：代码轮 311 已在树、**未 commit／未 tag／未 push／未 bump**；连同 310 一并挂 `0.87.0 → 0.88.0` 待发版；当前 HEAD 仍 `5f87bb3`（v0.87.0 release，已 push）。
+
+## 发版快照 — v0.88.0（2026-12-19，代码轮 310–311 sqlfuzz report 统一报表 + 数据层合并）
+
+- **触发**：用户「发版」。单笔 `release:` 提交收口 310–311 两轮 + oracle note 59/60 + 三处记账（纪律 8）。
+- **内容**：310 新增 `sqlfuzz report`（别名 `rpt`，本轮前由 `rep` 改 `rpt`），标准库零依赖 `internal/xlsx` 产出三页 Excel（总览/逐语句明细/环境与方法）+ 可选 Markdown/JSON；311 方案 B——`collectOne` 复用 `CompareReports`+`BuildPerfReport` 替代正则解析 cmp.txt/perf.csv，`ExitCode` 由 Diff>0→3 真实推导，新增 `--latency-ratio` 透传，删文本耦合死代码（cmpSummaryRe/readPerfCSV/scanJSONLCounts）。
+- **契约**：面①帮助面变（新 report 段+父命令 stage+中文映射，oracle note 59/60 + `## sqlfuzz report` 段重取）、面②新增离线产物字节（零差异输入报表逐字节稳定，10 XML v1/v2 三页 0 差异）、面③新增 `--latency-ratio<0` 校验，面④⑤不变 ⇒ Y 档 minor `0.87.0 → 0.88.0`。
+- **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；10 XML 真机全链路（sample→gen→run→cmp→rpt）529 形态/0 差异、删全部 cmp.txt/perf.csv 后报表仍 0 差异、中英帮助与阈值校验正确。
+- **记账回填**：上版 v0.87.0 收口真值 `5f87bb3`（全 `5f87bb312512f638f14f420338d6e59c3d69a85b`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.88.0`）待 push 后随下一轮回填。
+- **状态**：v0.88.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。

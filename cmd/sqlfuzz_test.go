@@ -327,3 +327,83 @@ func TestValidateSqlfuzzCmpConfig(t *testing.T) {
 		t.Fatalf("valid distinct perf-report rejected: %v", err)
 	}
 }
+
+func TestSqlfuzzReportCommand(t *testing.T) {
+	cmd := newSqlfuzzReportCmd()
+	if cmd.Use != "report" {
+		t.Errorf("report Use = %q, want report", cmd.Use)
+	}
+	found := false
+	for _, a := range cmd.Aliases {
+		if a == "rpt" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("report missing alias %q: %v", "rpt", cmd.Aliases)
+	}
+	for _, name := range []string{
+		"input-dir", "output", "markdown", "title", "scene-meta",
+		"env-note", "method-file", "json-dump", "latency-ratio", "no-overwrite",
+	} {
+		if cmd.Flags().Lookup(name) == nil {
+			t.Errorf("report missing flag --%s", name)
+		}
+	}
+	// report is a pure offline filter: no DB connection flags.
+	for _, name := range []string{"engine", "host", "database", "xml", "sql-dir"} {
+		if cmd.Flags().Lookup(name) != nil {
+			t.Errorf("report must not own DB/pipeline flag --%s", name)
+		}
+	}
+}
+
+func TestValidateSqlfuzzReportConfig(t *testing.T) {
+	base := func() *config.SqlfuzzReportConfig {
+		return &config.SqlfuzzReportConfig{InputDir: "/tmp/in", Output: "r.xlsx"}
+	}
+	if err := validateSqlfuzzReportConfig(base()); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+	c := base()
+	c.InputDir = ""
+	if err := validateSqlfuzzReportConfig(c); err == nil || !strings.Contains(err.Error(), "--input-dir") {
+		t.Fatalf("want --input-dir error, got %v", err)
+	}
+	c = base()
+	c.Output = ""
+	c.Markdown = ""
+	if err := validateSqlfuzzReportConfig(c); err == nil || !strings.Contains(err.Error(), "--output") {
+		t.Fatalf("want --output/--markdown error, got %v", err)
+	}
+	c = base()
+	c.Output = "report.txt"
+	if err := validateSqlfuzzReportConfig(c); err == nil || !strings.Contains(err.Error(), ".xlsx") {
+		t.Fatalf("want .xlsx extension error, got %v", err)
+	}
+	c = base()
+	c.LatencyRatio = -1
+	if err := validateSqlfuzzReportConfig(c); err == nil || !strings.Contains(err.Error(), "--latency-ratio") {
+		t.Fatalf("want --latency-ratio error, got %v", err)
+	}
+	// markdown-only is valid
+	c = base()
+	c.Output = ""
+	c.Markdown = "r.md"
+	if err := validateSqlfuzzReportConfig(c); err != nil {
+		t.Fatalf("markdown-only config rejected: %v", err)
+	}
+}
+
+func TestSqlfuzzReportRegistered(t *testing.T) {
+	cmd := newSqlfuzzCmd()
+	found := false
+	for _, sub := range cmd.Commands() {
+		if sub.Name() == "report" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("report subcommand not registered under sqlfuzz")
+	}
+}

@@ -747,6 +747,8 @@
 # Re-baselined note 57 (2026-12-19): sqlfuzz subcommands now use canonical full names with the old short forms kept as aliases — cmp→compare (alias cmp), gen→generate (alias gen), run and sample unchanged. Long-text examples and the parent stage list were updated to the full names. Five sections (sqlfuzz, sqlfuzz sample, sqlfuzz gen, sqlfuzz run, sqlfuzz cmp) regenerated verbatim under LC_ALL=C. Legacy short forms still resolve. Y-档 minor, pending release. See requirements.md 306 and CONTEXT.md.
 
 # Re-baselined note 58 (2026-12-19): sqlfuzz generate gained --gen-mode (random|exhaustive) and --max-shapes. random is the seeded-RNG default (byte-identical to before); exhaustive enumerates every branch combination of <if>/<choose>/<foreach>/direction, capped by --max-shapes and rejecting dynamic <include refid>. The `## sqlfuzz gen` body was regenerated verbatim from the binary under LC_ALL=C. Runtime output, exit codes and other sections unchanged. Y-档 minor, pending release. See requirements.md 307 and CONTEXT.md.
+# Re-baselined note 59 (2026-12-19): added `sqlfuzz report` (alias rpt), an offline aggregator that scans a directory of per-XML gen/run/cmp artifacts and renders a unified Excel (+ optional Markdown) report via a zero-dependency standard-library xlsx writer. The parent `## sqlfuzz` section was regenerated (new stage + Available Commands entry) and a new `## sqlfuzz report` section was captured verbatim under LC_ALL=C. Runtime output, exit codes, artifact bytes and all other sections unchanged. Y-档 minor, pending release. See requirements.md and CONTEXT.md.
+# Re-baselined note 60 (2026-12-19): `sqlfuzz report` now recomputes the same/diff verdict and per-statement timings from left.jsonl/right.jsonl via the SAME CompareReports+BuildPerfReport core as `sqlfuzz compare` — it no longer parses cmp.txt/perf.csv text, so it runs standalone and the ExitCode column reflects real diffs instead of a constant 0. Added --latency-ratio (0=off, mirrors compare) to control the "flagged slower" marker. The `## sqlfuzz report` body was regenerated verbatim under LC_ALL=C (new flag + Long text); the alias rpt and all other sections unchanged. Excel bytes are unchanged for zero-diff inputs (verified 10-XML regression, 0 differences across all three sheets). Y-档 minor, pending release. See requirements.md 310 and CONTEXT.md.
 
 ## compare
 
@@ -2314,6 +2316,7 @@ The work is a three-stage file pipeline; pick one stage as a subcommand:
   sqlfuzz generate parse XML, sample values, write <id>.<seq>.sql files + manifest
   sqlfuzz run      execute a SQL file set on one database, write a JSONL report
   sqlfuzz compare  compare two run reports row by row, write a difference analysis
+  sqlfuzz report   aggregate gen/run/cmp artifacts into a unified Excel report (alias: rpt)
 
 sample is optional: run it once to capture a snapshot, then hand that snapshot
 to generate with --sample-file and generate SQL offline, as many times as you like.
@@ -2326,8 +2329,12 @@ against each database, then compare the two reports:
   imex sqlfuzz run --sql-dir ./fuzzsql --report ./right.jsonl -E pg -h dbB -D db2 -u u -p pw
   imex sqlfuzz compare --left-report ./left.jsonl --right-report ./right.jsonl --fail-on-diff
 
+report is an optional offline aggregator: point it at a directory of per-XML
+gen/run/cmp artifacts and it renders one unified Excel report with an overview,
+per-statement detail and totals — no database connection needed.
+
 Running "imex sqlfuzz" without a subcommand prints this hint and does not
-connect to either database. Pick sample, generate, run or compare to run a stage.
+connect to either database. Pick sample, generate, run, compare or report to run a stage.
 
 Usage:
   imex sqlfuzz [flags]
@@ -2336,6 +2343,7 @@ Usage:
 Available Commands:
   compare, cmp  Compare two sqlfuzz run reports and analyse differences
   generate, gen Generate executable SQL files from a MyBatis mapper
+  report, rpt   Aggregate gen/run/cmp artifacts into a unified Excel report
   run           Execute a generated SQL file set on one database and write a report
   sample, samp  Sample values/columns from a database into a reusable JSON snapshot
 
@@ -2597,6 +2605,63 @@ Flags:
       --perf-report string    Write a CSV performance comparison report (per-statement timing, Excel-friendly) to this file (default: off)
       --right-report string   Right side's JSONL report from sqlfuzz run (required)
       --show-same             List matching statements too, not just differences
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
+
+## sqlfuzz report
+
+Scan a directory of per-XML artifacts and render one unified report.
+
+Each immediate subdirectory of --input-dir is treated as one mapper XML case.
+It must contain the artifacts produced by the sqlfuzz pipeline:
+  left.jsonl / right.jsonl  the two run reports (case counts + latencies)
+  sql/*.sql                 the generated shape files (shape count)
+
+cmp.txt and perf.csv are optional leftovers and are NOT read.
+
+The report has three sheets: an overview (one row per XML, plus totals), a
+per-statement detail sheet (left/right avg/min/median/max, ratio, same/flag),
+and an optional environment-and-method sheet. Excel-style header colouring,
+conditional green/red fills, a frozen header and an auto-filter are applied.
+
+The same/diff verdict and all per-statement timings are recomputed from
+left.jsonl / right.jsonl using the exact same comparison core as sqlfuzz
+compare -- cmp.txt and perf.csv are NOT read, so this command works even if a
+separate compare was never run. --latency-ratio mirrors compare's flag and
+controls only the "flagged slower" marker (0 = off).
+
+Scene labels are inferred from the directory name (e.g. "03_if_multi" -> "if
+multi") or read from --scene-meta, a JSON object mapping case name to
+{"scene": ..., "tags": ...}. Use --env-note and --method-file to annotate the
+report. Everything is optional except --input-dir; nothing is written to a
+database.
+
+  imex sqlfuzz report --input-dir ./out --output ./report.xlsx \
+    --markdown ./report.md --scene-meta ./scenes.json
+
+  imex sqlfuzz report --input-dir ./out --title "My comparison" --env-note "MariaDB vs MySQL"
+
+Usage:
+  imex sqlfuzz report [flags]
+
+Aliases:
+  report, rpt
+
+Flags:
+      --env-note string       Optional one-line environment note under the title
+  -?, --help                  help for report
+  -i, --input-dir string      Root directory with one subdirectory per XML case (required)
+      --json-dump string      Also dump collected data as JSON to this file (default: off)
+      --latency-ratio float   Flag statements where right took >= N times left as a perf note (0 = off)
+      --markdown string       Also write a Markdown summary to this file (default: off)
+      --method-file string    Optional file of environment/method rows (TSV: project<TAB>content)
+      --no-overwrite          Refuse to overwrite existing output files
+  -o, --output string         Write the Excel report to this file (default "sqlfuzz_report.xlsx")
+      --scene-meta string     Optional JSON mapping case name to {scene, tags}
+      --title string          Report title (default: built-in)
 
 Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
