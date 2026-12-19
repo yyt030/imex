@@ -46,7 +46,11 @@ The same/diff verdict and all per-statement timings are recomputed from
 left.jsonl / right.jsonl using the exact same comparison core as sqlfuzz
 compare -- cmp.txt and perf.csv are NOT read, so this command works even if a
 separate compare was never run. --latency-ratio mirrors compare's flag and
-controls only the "flagged slower" marker (0 = off).
+controls only the "flagged slower" marker (0 = off); --min-abs-ms additionally
+requires the right side's absolute average to reach N ms, filtering sub-ms
+jitter. The per-statement sheet also classifies each difference by cause
+(missing side, one-sided error, row/column count, header, row order, cell value
+or digest).
 
 With --fail-on-diff the command writes the report as usual, then exits 3 if any
 case contains at least one difference (a CI gate). The exit code aggregates all
@@ -84,6 +88,7 @@ func registerSqlfuzzReportFlags(cmd *cobra.Command, cfg *config.SqlfuzzReportCon
 	f.StringVar(&cfg.MethodFile, "method-file", "", "Optional file of environment/method rows (TSV: project<TAB>content)")
 	f.StringVar(&cfg.JSONDump, "json-dump", "", "Also dump collected data as JSON to this file (default: off)")
 	f.Float64Var(&cfg.LatencyRatio, "latency-ratio", 0, "Flag statements where right took >= N times left as a perf note (0 = off)")
+	f.Float64Var(&cfg.MinAbsMS, "min-abs-ms", 0, "Also require right avg latency >= N ms to flag slower (0 = off); filters sub-ms jitter")
 	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false, "Exit 3 when any difference is found (CI gate)")
 	f.BoolVar(&cfg.NoOverwrite, "no-overwrite", false, "Refuse to overwrite existing output files")
 }
@@ -100,6 +105,9 @@ func validateSqlfuzzReportConfig(cfg *config.SqlfuzzReportConfig) error {
 	}
 	if cfg.LatencyRatio < 0 {
 		return common.Usagef("--latency-ratio must be >= 0")
+	}
+	if cfg.MinAbsMS < 0 {
+		return common.Usagef("--min-abs-ms must be >= 0")
 	}
 	return nil
 }
@@ -127,6 +135,7 @@ func runSqlfuzzReport(cmd *cobra.Command, cfg *config.SqlfuzzReportConfig) error
 		Title:        cfg.Title,
 		SceneMeta:    meta,
 		LatencyRatio: cfg.LatencyRatio,
+		MinAbsMS:     cfg.MinAbsMS,
 	})
 	if err != nil {
 		return errors.Wrap(err, "failed to collect report data")

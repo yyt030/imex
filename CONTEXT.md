@@ -1770,3 +1770,42 @@ done
 - **验证**：`TestSqlfuzzReportFailOnDiff` 四组合；真机 1-diff 样例 rpt --fail-on-diff exit 3／无差异 exit 0／有差异不加 flag exit 0；中英帮助与覆盖率通过；gofmt/`git diff --check`/vet 净、race 17 包全绿、oracle 逐字 MATCH。
 - **记账回填**：上版 v0.88.0 收口真值 `a055e3b`（全 `a055e3bd3f7c3750791ed762a6bd650ce0f6e0df`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.89.0`）待 push 后随下一轮回填。
 - **状态**：v0.89.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。
+
+## 代码轮快照 — 315（2026-12-19，新增 sqlfuzz baseline 基线一致性预检）
+
+- **触发**：用户「完成如下功能 p0 基线数据一致性校验」。承接升级验证场景真实踩坑（两库数据不一致导致 392 假差异）。
+- **架构决策**：独立连库命令而非 cmp/rpt flag——cmp/rpt 是纯离线过滤器（面④不连库），加连库校验破坏契约；独立 stage-0 命令职责正交。
+- **内容**：`cmd/sqlfuzz_baseline.go`（alias bl）复用 `compare data` 同一摘要核心（DigestColumns/DigestTable/CompareData）比对两库同名表全表数据；`--fail-on-diff` 不一致 exit 3 + 中文结论；注册到 sqlfuzz 父命令。
+- **契约**：面①帮助面变（新 baseline 段 + 父命令 stage + 中文映射），面②③④⑤不变 ⇒ Y 档 minor，挂 `0.89.0 → 0.90.0`。
+- **验证**：`TestSqlfuzzBaselineCommand`/`TestSqlfuzzParentListsBaseline`；真机 5.7/8.0 一致 exit 0、篡改后 exit 3 + 提示、恢复后一致；oracle 四段逐字 MATCH。
+
+## 代码轮快照 — 316（2026-12-19，cmp/rpt 新增 --min-abs-ms 绝对性能阈值）
+
+- **触发**：用户「p1 性能指标加绝对阈值」。此前只看相对比值，亚毫秒抖动被误标。
+- **内容**：`CompareOptions{LatencyRatio, MinAbsMS}` 包装 + `CompareReportsWithOptions`/`BuildPerfReportWithOptions`；旧签名保留为 wrapper（零回归）；标记条件双条件 `ratio>=N && rightMS>=minAbsMS`；cmp/rpt config/flag/validate/透传 + 中文映射同步。
+- **契约**：面①帮助面变（cmp/report Long+flag+oracle 段），面②产物字节不变（默认 0 逐字节一致），面③新增负值校验，面④⑤不变 ⇒ Y 档 minor，挂 `0.89.0 → 0.90.0`。
+- **验证**：`TestCompareMinAbsMS`；真机 01_static 无阈值 2 条/1ms 阈值 0 条；10 XML 零差异回归 529 same/0 diff。
+
+## 代码轮快照 — 317（2026-12-19，比对核心新增差异归因分类）
+
+- **触发**：用户「p2 差异归因分类」。此前只有二元 same/diff。
+- **内容**：`DiffKind` 枚举（9 类）+ `Label()` + `DiffKindCounts`；`EntryVerdict.DiffKind`/`CompareResult.DiffKinds`；`sameRowMultiset` 判定行序变化；cmp 文本逐条+汇总归因，rpt Excel 总览 8 归因列 + 明细「差异归因」列 + JSON `diff_kinds`。
+- **契约**：面①帮助面变（cmp/report Long 归因说明 + oracle 段），面②产物字节变（新增归因列，功能增强非回归），面③④⑤不变 ⇒ Y 档 minor，挂 `0.89.0 → 0.90.0`。
+- **验证**：`TestDiffKindClassification`（8 类+missing+判定不变）；真机篡改制造单元格差异 → cmp/rpt/JSON 归因正确；10 XML 零差异回归 529 same/0 diff、三页完整。
+
+## 代码轮快照 — 318（2026-12-19，sqlfuzz 耗时展示 ms+3位+千分位）
+
+- **触发**：用户先提「耗时单位秒，保留三位小数ms」（确认卡选秒÷1000+3位），随后改口「单位修改成ms，保留3位小数，超过1000ms用逗号分割」——回退秒换算、保留 3 位、新增千分位。
+- **内容**：仅展示面——新增共享 `formatMs3`（毫秒 round 3 位 + 千分位 1234.567→"1,234.567"），作为 perf.csv／cmp 终端／Markdown 文本面唯一格式化源；Excel 新增 `StyleNum3`（numFmt `#,##0.000`，数值保留、显示千分位）。数据层零改动：PerfStatement/ElapsedMS/ReportSummary/ReportDetail、JSONL elapsed_ms、阈值 --min-abs-ms 全为毫秒原始值，换算只在渲染出口。表头维持「毫秒」/「ms」不变。
+- **契约**：面②产物字节变（4 位→3 位＋千分位），面①帮助面零变化、面③退出码、面④ IMEX_*、面⑤服务端语句不变 ⇒ Y 档 minor，挂 `0.89.0 → 0.90.0`（与 315–317 同批）。
+- **验证**：`TestFormatMs3`（千分位/进位/负数/多分组）、`TestRoundMs3`、perf 表头与 3 位值断言；gofmt/`git diff --check`/vet 净、`go test -race` 17 包全绿；真机 10 XML 重跑确认毫秒 3 位＋千分位、529 shapes/0 differences。
+- **状态**：四轮已随 v0.90.0 发版收口（release commit + 轻量 tag + push origin/main），详见下方「发版快照 — v0.90.0」。
+
+## 发版快照 — v0.90.0（2026-12-19，代码轮 315–318 升级验证三项增强＋耗时展示）
+
+- **触发**：用户「发版」。单笔 `release:` 提交收口 315–318 四轮 + oracle note 62/63 + 三处记账（纪律 8）。
+- **内容**：315 `sqlfuzz baseline`（bl）连库 stage-0 基线预检；316 `--min-abs-ms` 绝对性能阈值；317 `DiffKind` 九类归因分类；318 耗时 ms 3 位＋千分位。详见 requirements 315–318。
+- **契约**：面①帮助面变（oracle note 62 四段重取、parent stage、中文映射；note 63 帮助面零变化）、面②产物字节变（归因列＋耗时格式），面③新增校验（baseline --fail-on-diff、--min-abs-ms<0），面④⑤不变 ⇒ Y 档 minor `0.89.0 → 0.90.0`。
+- **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 baseline 一致 exit 0／篡改 exit 3、min-abs-ms 1ms 阈值 2→0 条、归因分类正确、10 XML 529 same/0 diff、耗时 3 位＋千分位（≥1000ms 样例 CSV/终端/Excel/Markdown 一致）。
+- **记账回填**：上版 v0.89.0 收口真值 `4bc94af`（全 `4bc94afa267d39080597ab34312c386eebea7e34`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.90.0`）待 push 后随下一轮回填。
+- **状态**：v0.90.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。

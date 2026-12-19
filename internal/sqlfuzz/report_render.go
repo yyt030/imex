@@ -2,6 +2,7 @@ package sqlfuzz
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -50,6 +51,7 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 	overviewHeaders := []string{
 		"XML 文件", "场景", "动态标签", "select数", "gen形态数", "左run语句", "右run语句",
 		"cmp相同", "cmp差异", "cmp总数", "退出码", "左均毫秒", "右均毫秒", "平均耗时比", "标记偏慢", "结果相同行",
+		"差异:行数", "差异:列数", "差异:列名", "差异:行序", "差异:值", "差异:缺失", "差异:报错", "差异:摘要",
 	}
 	rows = append(rows, headerCells(overviewHeaders))
 	headerRow := len(rows) // 1-based row number of the header
@@ -70,11 +72,19 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 			{Value: s.CmpDiff, Style: diffStyle},
 			{Value: s.CmpTotal, Style: xlsx.StyleCell},
 			{Value: s.ExitCode, Style: xlsx.StyleCell},
-			{Value: s.LeftAvgMS, Style: xlsx.StyleCell},
-			{Value: s.RightAvgMS, Style: xlsx.StyleCell},
+			{Value: roundMs3(s.LeftAvgMS), Style: xlsx.StyleNum3},
+			{Value: roundMs3(s.RightAvgMS), Style: xlsx.StyleNum3},
 			{Value: s.RatioAvg, Style: xlsx.StyleCell},
 			{Value: s.FlaggedSlower, Style: xlsx.StyleCell},
 			{Value: s.ResultSameRows, Style: xlsx.StyleCell},
+			{Value: s.DiffRowCount, Style: xlsx.StyleCell},
+			{Value: s.DiffColumnCount, Style: xlsx.StyleCell},
+			{Value: s.DiffHeader, Style: xlsx.StyleCell},
+			{Value: s.DiffRowOrder, Style: xlsx.StyleCell},
+			{Value: s.DiffCellValue, Style: xlsx.StyleCell},
+			{Value: s.DiffMissing, Style: xlsx.StyleCell},
+			{Value: s.DiffError, Style: xlsx.StyleCell},
+			{Value: s.DiffDigest, Style: xlsx.StyleCell},
 		})
 	}
 	// totals row
@@ -96,25 +106,35 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 		cellT(totals["same"]), cellT(totals["diff"]), cellT(totals["total"]), cellT(0),
 		cellT(0), cellT(0), cellT(0), cellT(0), cellT(totals["sameRows"]),
 	)
+	// P2: total row for the eight difference-cause columns.
+	kindTotals := []int{
+		data.DiffKinds[DiffKindRowCount], data.DiffKinds[DiffKindColumnCount],
+		data.DiffKinds[DiffKindHeader], data.DiffKinds[DiffKindRowOrder],
+		data.DiffKinds[DiffKindCellValue], data.DiffKinds[DiffKindMissing],
+		data.DiffKinds[DiffKindOneSidedErr] + data.DiffKinds[DiffKindStatus], data.DiffKinds[DiffKindDigest],
+	}
+	for _, v := range kindTotals {
+		tr = append(tr, cellT(v))
+	}
 	rows = append(rows, tr)
 
 	lastRow := len(rows)
 	s1 := xlsx.Sheet{
 		Name:      "总览",
 		Rows:      rows,
-		ColWidths: []float64{17, 14, 34, 10, 11, 11, 11, 10, 10, 10, 9, 11, 11, 11, 11, 12},
+		ColWidths: []float64{17, 14, 34, 10, 11, 11, 11, 10, 10, 10, 9, 11, 11, 11, 11, 12, 11, 11, 11, 11, 9, 11, 11, 11},
 		FreezeRow: headerRow,
 	}
 	if len(data.Summary) > 0 {
-		s1.AutoFilter = fmt.Sprintf("A%d:P%d", headerRow, headerRow+len(data.Summary))
+		s1.AutoFilter = fmt.Sprintf("A%d:X%d", headerRow, headerRow+len(data.Summary))
 	}
 	_ = lastRow
 
 	// ---- Sheet 2: 逐语句明细 ----
 	var drows [][]xlsx.Cell
 	dheaders := []string{
-		"XML 文件", "场景", "语句ID", "序号", "左均", "左最小", "左中值", "左最大",
-		"右均", "右最小", "右中值", "右最大", "耗时比", "结果相同", "标记偏慢", "备注",
+		"XML 文件", "场景", "语句ID", "序号", "左均毫秒", "左最小毫秒", "左中值毫秒", "左最大毫秒",
+		"右均毫秒", "右最小毫秒", "右中值毫秒", "右最大毫秒", "耗时比", "结果相同", "差异归因", "标记偏慢", "备注",
 	}
 	drows = append(drows, headerCells(dheaders))
 	for _, d := range data.Details {
@@ -122,21 +142,26 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 		if d.ResultSame != "是" {
 			sameStyle = xlsx.StyleRed
 		}
+		kindStyle := xlsx.StyleCell
+		if d.DiffKind != DiffKindNone {
+			kindStyle = xlsx.StyleRed
+		}
 		drows = append(drows, []xlsx.Cell{
 			{Value: d.XML, Style: xlsx.StyleCellWrap},
 			{Value: d.Scene, Style: xlsx.StyleCellWrap},
 			{Value: d.StmtID, Style: xlsx.StyleCellWrap},
 			{Value: d.Seq, Style: xlsx.StyleCell},
-			{Value: parseF(d.LeftAvg), Style: xlsx.StyleCell},
-			{Value: parseF(d.LeftMin), Style: xlsx.StyleCell},
-			{Value: parseF(d.LeftMedian), Style: xlsx.StyleCell},
-			{Value: parseF(d.LeftMax), Style: xlsx.StyleCell},
-			{Value: parseF(d.RightAvg), Style: xlsx.StyleCell},
-			{Value: parseF(d.RightMin), Style: xlsx.StyleCell},
-			{Value: parseF(d.RightMedian), Style: xlsx.StyleCell},
-			{Value: parseF(d.RightMax), Style: xlsx.StyleCell},
+			{Value: roundMs3(parseF(d.LeftAvg)), Style: xlsx.StyleNum3},
+			{Value: roundMs3(parseF(d.LeftMin)), Style: xlsx.StyleNum3},
+			{Value: roundMs3(parseF(d.LeftMedian)), Style: xlsx.StyleNum3},
+			{Value: roundMs3(parseF(d.LeftMax)), Style: xlsx.StyleNum3},
+			{Value: roundMs3(parseF(d.RightAvg)), Style: xlsx.StyleNum3},
+			{Value: roundMs3(parseF(d.RightMin)), Style: xlsx.StyleNum3},
+			{Value: roundMs3(parseF(d.RightMedian)), Style: xlsx.StyleNum3},
+			{Value: roundMs3(parseF(d.RightMax)), Style: xlsx.StyleNum3},
 			{Value: parseF(d.Ratio), Style: xlsx.StyleCell},
 			{Value: d.ResultSame, Style: sameStyle},
+			{Value: d.DiffCause, Style: kindStyle},
 			{Value: d.Flagged, Style: xlsx.StyleCell},
 			{Value: d.Note, Style: xlsx.StyleCellWrap},
 		})
@@ -144,11 +169,11 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 	s2 := xlsx.Sheet{
 		Name:      "逐语句明细",
 		Rows:      drows,
-		ColWidths: []float64{17, 14, 18, 7, 9, 9, 9, 9, 9, 9, 9, 9, 9, 10, 10, 14},
+		ColWidths: []float64{17, 14, 18, 7, 11, 11, 11, 11, 11, 11, 11, 11, 9, 10, 13, 10, 14},
 		FreezeRow: 1,
 	}
 	if len(data.Details) > 0 {
-		s2.AutoFilter = fmt.Sprintf("A1:P%d", len(data.Details)+1)
+		s2.AutoFilter = fmt.Sprintf("A1:Q%d", len(data.Details)+1)
 	}
 
 	sheets := []xlsx.Sheet{s1, s2}
@@ -194,6 +219,25 @@ func parseF(s string) interface{} {
 	return s
 }
 
+// roundMs3 rounds a millisecond timing to three decimals for the Excel
+// numeric cell, whose numFmt "#,##0.000" adds the thousands separator while
+// keeping the value numeric. It accepts both float64 (summary fields) and
+// string (detail fields) so the renderer can treat both views uniformly;
+// non-numeric values pass through. This mirrors formatMs3's rounding used by
+// the text surfaces (perf.csv / terminal / Markdown) so all surfaces agree.
+func roundMs3(v interface{}) interface{} {
+	r3 := func(ms float64) float64 { return math.Round(ms*1000) / 1000 }
+	switch x := v.(type) {
+	case float64:
+		return r3(x)
+	case string:
+		if f, err := strconv.ParseFloat(x, 64); err == nil {
+			return r3(f)
+		}
+	}
+	return v
+}
+
 func renderMarkdown(data *ReportData, opts RenderReportOptions) error {
 	var b strings.Builder
 	b.WriteString("# " + data.Title + "\n\n")
@@ -204,9 +248,9 @@ func renderMarkdown(data *ReportData, opts RenderReportOptions) error {
 	b.WriteString("| XML | 场景 | 动态标签 | select数 | gen形态 | 左run | 右run | cmp相同 | cmp差异 | 退出码 | 左均ms | 右均ms | 耗时比 |\n")
 	b.WriteString("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, s := range data.Summary {
-		fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %.4f | %.4f | %.4f |\n",
+		fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %s | %s | %.4f |\n",
 			s.XML, s.Scene, s.Tags, s.Selects, s.Shapes, s.LeftCases, s.RightCases,
-			s.CmpSame, s.CmpDiff, s.ExitCode, s.LeftAvgMS, s.RightAvgMS, s.RatioAvg)
+			s.CmpSame, s.CmpDiff, s.ExitCode, formatMs3(s.LeftAvgMS), formatMs3(s.RightAvgMS), s.RatioAvg)
 	}
 	tot := map[string]int{}
 	for _, s := range data.Summary {

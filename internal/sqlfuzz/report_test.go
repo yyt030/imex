@@ -1,6 +1,7 @@
 package sqlfuzz
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,8 +24,8 @@ func writeCaseDir(t *testing.T, root, name string) {
 `
 	cmp := "sqlfuzz compare：共 2 条语句\n================\n[q1.1] 相同\n[q2.1] 相同\n\n================\n汇总：2 相同，0 差异，共 2 条\n"
 	perf := "语句ID,序号,左侧平均毫秒,左侧最小毫秒,左侧中值毫秒,左侧最大毫秒,右侧平均毫秒,右侧最小毫秒,右侧中值毫秒,右侧最大毫秒,耗时比,结果相同,标记偏慢,备注\n" +
-		"q1,1,1.0000,0.5000,0.9000,2.0000,2.0000,1.0000,1.9000,3.0000,2.0000,是,否,\n" +
-		"q2,1,3.0000,2.0000,2.9000,4.0000,6.0000,4.0000,5.9000,8.0000,2.0000,是,是,\n"
+		"q1,1,1.000,0.500,0.900,2.000,2.000,1.000,1.900,3.000,2.0000,是,否,\n" +
+		"q2,1,3.000,2.000,2.900,4.000,6.000,4.000,5.900,8.000,2.0000,是,是,\n"
 	write := func(p, s string) {
 		if err := os.WriteFile(p, []byte(s), 0644); err != nil {
 			t.Fatal(err)
@@ -224,5 +225,56 @@ func TestRenderUnifiedReport(t *testing.T) {
 	}
 	if !strings.Contains(string(md), "## 一、总览") || !strings.Contains(string(md), "A vs B") {
 		t.Errorf("markdown missing sections: %s", md)
+	}
+}
+
+// TestFormatMs3 confirms the shared text timing formatter: milliseconds with
+// three decimals and a thousands separator at >=1000ms. It backs perf.csv,
+// terminal reports and Markdown so those surfaces agree byte-for-byte.
+func TestFormatMs3(t *testing.T) {
+	cases := []struct {
+		ms   float64
+		want string
+	}{
+		{1234.567, "1,234.567"},        // thousands separator
+		{12345.6789, "12,345.679"},     // two groups + rounding
+		{999.9996, "1,000.000"},        // rounding carries into a new group
+		{1000, "1,000.000"},            // exactly 1000
+		{0.1273, "0.127"},              // sub-ms, three decimals
+		{0.5, "0.500"},                 // fixed three decimals
+		{2, "2.000"},                   // no separator below 1000
+		{-1234.5, "-1,234.500"},        // negative grouping
+		{1234567.891, "1,234,567.891"}, // multiple groups
+	}
+	for _, c := range cases {
+		if got := formatMs3(c.ms); got != c.want {
+			t.Errorf("formatMs3(%v) = %q, want %q", c.ms, got, c.want)
+		}
+	}
+}
+
+// TestRoundMs3 confirms the Excel numeric helper rounds to three decimals
+// (the numFmt adds the grouping) and passes non-numeric values through.
+func TestRoundMs3(t *testing.T) {
+	cases := []struct {
+		in   interface{}
+		want float64
+	}{
+		{float64(1234.5678), 1234.568},
+		{float64(0.1273), 0.127},
+		{"6.0000", 6.0},
+		{"2.0000", 2.0},
+	}
+	for _, c := range cases {
+		got, ok := roundMs3(c.in).(float64)
+		if !ok {
+			t.Fatalf("roundMs3(%v) did not return float64: %T", c.in, roundMs3(c.in))
+		}
+		if math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("roundMs3(%v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+	if got := roundMs3("n/a"); got != "n/a" {
+		t.Errorf("non-numeric passthrough = %v", got)
 	}
 }

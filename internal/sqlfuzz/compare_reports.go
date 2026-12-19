@@ -3,10 +3,111 @@ package sqlfuzz
 import (
 	"encoding/csv"
 	"io"
+	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
+
+// formatMs3 renders a millisecond timing for display: rounded to three
+// decimals, with a thousands separator when |ms| >= 1000 (e.g. 1234.567 ->
+// "1,234.567", 0.1273 -> "0.127"). It is the single source of truth for the
+// text-based timing surfaces (perf.csv, terminal, Markdown); the data layer
+// stays in raw milliseconds. Excel uses a numeric cell with numFmt "#,##0.000"
+// so the value stays numeric while displaying the same grouping.
+func formatMs3(ms float64) string {
+	rounded := math.Round(ms*1000) / 1000
+	neg := ""
+	if rounded < 0 {
+		neg = "-"
+		rounded = -rounded
+	}
+	s := strconv.FormatFloat(rounded, 'f', 3, 64)
+	dot := strings.IndexByte(s, '.')
+	intPart, frac := s, ""
+	if dot >= 0 {
+		intPart, frac = s[:dot], s[dot:]
+	}
+	var b strings.Builder
+	b.WriteString(neg)
+	for i := 0; i < len(intPart); i++ {
+		if i > 0 && (len(intPart)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte(intPart[i])
+	}
+	b.WriteString(frac)
+	return b.String()
+}
+
+// DiffKind is a stable, machine-readable classification of why two aligned
+// statements differ. Same statements carry DiffKindNone. It is derived from
+// the comparison core and never changes the same/diff verdict itself — it
+// only labels the verdict so reports can triage differences by cause.
+type DiffKind string
+
+const (
+	DiffKindNone        DiffKind = ""                // same
+	DiffKindMissing     DiffKind = "missing"         // statement present on only one side
+	DiffKindOneSidedErr DiffKind = "one-sided-error" // one side errored, the other did not
+	DiffKindStatus      DiffKind = "status"          // both errored but status/message differ
+	DiffKindRowCount    DiffKind = "row-count"       // different number of rows
+	DiffKindColumnCount DiffKind = "column-count"    // different number of columns (or row width)
+	DiffKindHeader      DiffKind = "header"          // column names differ
+	DiffKindRowOrder    DiffKind = "row-order"       // same row set, different order
+	DiffKindCellValue   DiffKind = "cell-value"      // at least one cell value differs
+	DiffKindDigest      DiffKind = "digest"          // digest-only reports: result digests differ
+)
+
+// Label returns the Chinese display name for a difference kind. Empty for
+// DiffKindNone (same).
+func (k DiffKind) Label() string {
+	switch k {
+	case DiffKindMissing:
+		return "单侧缺失"
+	case DiffKindOneSidedErr:
+		return "一侧报错"
+	case DiffKindStatus:
+		return "状态/报错不一致"
+	case DiffKindRowCount:
+		return "行数不同"
+	case DiffKindColumnCount:
+		return "列数不同"
+	case DiffKindHeader:
+		return "列名不同"
+	case DiffKindRowOrder:
+		return "行序不同"
+	case DiffKindCellValue:
+		return "单元格值不同"
+	case DiffKindDigest:
+		return "结果摘要不同"
+	default:
+		return ""
+	}
+}
+
+// DiffKindCounts aggregates difference kinds over a set of aligned verdicts.
+type DiffKindCounts map[DiffKind]int
+
+// Total returns the sum of all classified differences.
+func (c DiffKindCounts) Total() int {
+	var n int
+	for _, v := range c {
+		n += v
+	}
+	return n
+}
+
+// CompareOptions carries the optional knobs of the comparison core. The
+// zero value is fully backward-compatible: ratio flagging off, no absolute
+// floor. LatencyRatio flags statements whose right/left ratio >= N;
+// MinAbsMS additionally requires the right side's absolute average latency to
+// be >= this many milliseconds, so sub-millisecond jitter is not flagged.
+type CompareOptions struct {
+	LatencyRatio float64
+	MinAbsMS     float64
+}
 
 // Error messages embed the database name, which necessarily differs between
 // the two sides of a cross-database comparison. Left as-is, two identical
@@ -36,9 +137,10 @@ func normaliseError(err string) string {
 // CompareResult is the full result of a `sqlfuzz compare` run: the aligned verdicts
 // plus same/diff counts.
 type CompareResult struct {
-	Entries []EntryVerdict
-	Same    int
-	Diff    int
+	Entries   []EntryVerdict
+	Same      int
+	Diff      int
+	DiffKinds DiffKindCounts // classification of each differing statement, by cause
 }
 
 // EntryVerdict is one aligned pair of report cases.
@@ -46,7 +148,8 @@ type EntryVerdict struct {
 	ID           string
 	Seq          int
 	Same         bool
-	MissingSide  string // "", "left" or "right"
+	DiffKind     DiffKind // why the pair differs (DiffKindNone when same)
+	MissingSide  string   // "", "left" or "right"
 	StatusLeft   string
 	StatusRight  string
 	RowDiff      *RowDiff
@@ -59,11 +162,19 @@ type EntryVerdict struct {
 }
 
 // CompareReports aligns two run reports and compares them row by row in order.
-// Matching is on (ID, Seq) first, then SQLSHA256 for cases left unmatched, so a
-// report produced from differently-named files still lines up. Anything still
-// unmatched is a diff (missing on one side).
+// It is the backward-compatible wrapper: the latency-ratio threshold is passed
+// through with no absolute floor (MinAbsMS=0), so behaviour is byte-identical
+// to the pre-absolute-threshold implementation.
 func CompareReports(left, right []ReportCase, latencyRatio float64) CompareResult {
-	result := CompareResult{}
+	return CompareReportsWithOptions(left, right, CompareOptions{LatencyRatio: latencyRatio})
+}
+
+// CompareReportsWithOptions aligns two run reports and compares them row by row
+// in order. Matching is on (ID, Seq) first, then SQLSHA256 for cases left
+// unmatched, so a report produced from differently-named files still lines up.
+// Anything still unmatched is a diff (missing on one side).
+func CompareReportsWithOptions(left, right []ReportCase, opts CompareOptions) CompareResult {
+	result := CompareResult{DiffKinds: DiffKindCounts{}}
 
 	rightByKey := map[string]ReportCase{}
 	rightBySHA := map[string][]int{}
@@ -128,26 +239,27 @@ func CompareReports(left, right []ReportCase, latencyRatio float64) CompareResul
 	}
 
 	for _, p := range pairs {
-		v := comparePair(p.l, p.r, latencyRatio)
+		v := comparePair(p.l, p.r, opts)
 		if v.Same {
 			result.Same++
 		} else {
 			result.Diff++
+			result.DiffKinds[v.DiffKind]++
 		}
 		result.Entries = append(result.Entries, v)
 	}
 	return result
 }
 
-func comparePair(l, r *ReportCase, latencyRatio float64) EntryVerdict {
+func comparePair(l, r *ReportCase, opts CompareOptions) EntryVerdict {
 	if l == nil && r == nil {
 		return EntryVerdict{Same: true}
 	}
 	if l == nil {
-		return EntryVerdict{ID: r.ID, Seq: r.Seq, MissingSide: "left", StatusRight: r.Status, RightMS: r.ElapsedMS.Avg, RightStats: r.ElapsedMS}
+		return EntryVerdict{ID: r.ID, Seq: r.Seq, MissingSide: "left", DiffKind: DiffKindMissing, StatusRight: r.Status, RightMS: r.ElapsedMS.Avg, RightStats: r.ElapsedMS}
 	}
 	if r == nil {
-		return EntryVerdict{ID: l.ID, Seq: l.Seq, MissingSide: "right", StatusLeft: l.Status, LeftMS: l.ElapsedMS.Avg, LeftStats: l.ElapsedMS}
+		return EntryVerdict{ID: l.ID, Seq: l.Seq, MissingSide: "right", DiffKind: DiffKindMissing, StatusLeft: l.Status, LeftMS: l.ElapsedMS.Avg, LeftStats: l.ElapsedMS}
 	}
 	v := EntryVerdict{
 		ID: l.ID, Seq: l.Seq,
@@ -162,6 +274,11 @@ func comparePair(l, r *ReportCase, latencyRatio float64) EntryVerdict {
 	// turn the same error into a false DIFF across two differently-named DBs.
 	if l.Status != r.Status || normaliseError(l.Error) != normaliseError(r.Error) {
 		v.RowDiff = &RowDiff{Column: "status", Left: l.Status + " " + l.Error, Right: r.Status + " " + r.Error}
+		if l.Status == "error" || r.Status == "error" {
+			v.DiffKind = DiffKindOneSidedErr
+		} else {
+			v.DiffKind = DiffKindStatus
+		}
 		return v
 	}
 	if l.Status == "error" {
@@ -170,6 +287,7 @@ func comparePair(l, r *ReportCase, latencyRatio float64) EntryVerdict {
 		// Digest-only reports: compare the result digests.
 		if l.RowsDigest != r.RowsDigest {
 			v.RowDiff = &RowDiff{Column: "digest", Left: l.RowsDigest, Right: r.RowsDigest}
+			v.DiffKind = DiffKindDigest
 			return v
 		}
 		v.Same = true
@@ -177,19 +295,73 @@ func comparePair(l, r *ReportCase, latencyRatio float64) EntryVerdict {
 		same, diff := compareCells(l.Columns, l.Rows, r.Columns, r.Rows)
 		if !same {
 			v.RowDiff = diff
+			v.DiffKind = classifyRowDiff(diff, l, r)
 			return v
 		}
 		v.Same = true
 	}
 
-	if latencyRatio > 0 && l.ElapsedMS.Avg > 0 {
+	if opts.LatencyRatio > 0 && l.ElapsedMS.Avg > 0 {
 		ratio := r.ElapsedMS.Avg / l.ElapsedMS.Avg
 		v.LatencyRatio = ratio
-		if ratio >= latencyRatio {
+		// Both gates must pass: relative ratio AND (when set) absolute floor.
+		if ratio >= opts.LatencyRatio && r.ElapsedMS.Avg >= opts.MinAbsMS {
 			v.PerfNote = "右侧较慢"
 		}
 	}
 	return v
+}
+
+// classifyRowDiff maps the first mismatching cell to a stable cause. A cell
+// value mismatch is upgraded to "row-order" only when the two sides carry the
+// same multiset of rows (canonicalised, ignoring order) — i.e. the engine
+// returned the same rows in a different sequence.
+func classifyRowDiff(diff *RowDiff, l, r *ReportCase) DiffKind {
+	if diff == nil {
+		return DiffKindCellValue
+	}
+	switch diff.Column {
+	case "column-count", "col-count":
+		return DiffKindColumnCount
+	case "header":
+		return DiffKindHeader
+	case "row-count":
+		return DiffKindRowCount
+	}
+	if l != nil && r != nil && sameRowMultiset(l, r) {
+		return DiffKindRowOrder
+	}
+	return DiffKindCellValue
+}
+
+// sameRowMultiset reports whether the two cases contain the same rows as an
+// unordered multiset, using the same case-insensitive value normalisation as
+// the ordered comparison. It is only called on a cell-value mismatch to tell
+// a pure row-order change apart from a genuine value difference.
+func sameRowMultiset(l, r *ReportCase) bool {
+	if len(l.Rows) != len(r.Rows) {
+		return false
+	}
+	canon := func(cols []string, rows [][]any) []string {
+		out := make([]string, 0, len(rows))
+		for _, row := range rows {
+			var b strings.Builder
+			for ci := range row {
+				b.WriteByte(0)
+				b.WriteString(cellString(row[ci]))
+			}
+			out = append(out, b.String())
+		}
+		sort.Strings(out)
+		return out
+	}
+	ls, rs := canon(l.Columns, l.Rows), canon(r.Columns, r.Rows)
+	for i := range ls {
+		if ls[i] != rs[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // compareCells applies the ordered, case-insensitive, value-normalised cell
@@ -232,7 +404,8 @@ func idSeqKey(id string, seq int) string { return id + "#" + strconv.Itoa(seq) }
 // All timing values are wall-clock milliseconds taken from the run reports.
 type PerfReport struct {
 	LatencyThreshold float64 // the --latency-ratio value in effect (0 = off)
-	FlaggedSlower    int     // statements at or above the threshold
+	MinAbsMS         float64 // the --min-abs-ms absolute floor in effect (0 = off)
+	FlaggedSlower    int     // statements at or above both thresholds
 	Total            int     // aligned statements
 	Statements       []PerfStatement
 }
@@ -254,16 +427,24 @@ type PerfStatement struct {
 	RightMaxMS    float64
 	Ratio         float64
 	ResultSame    bool
+	DiffKind      DiffKind // difference cause (DiffKindNone when same); not written to perf.csv
 	FlaggedSlower bool
 	Note          string // missing side, etc.
 }
 
 // BuildPerfReport derives a self-contained performance report from an aligned
-// CompareResult. The ratio is always computed from the recorded average
-// latencies so the report is useful even without --latency-ratio; the threshold
-// only controls the flagged_slower marker (0 disables flagging).
+// CompareResult. It is the backward-compatible wrapper with no absolute floor
+// (MinAbsMS=0), so perf.csv bytes are unchanged for existing callers.
 func BuildPerfReport(res CompareResult, threshold float64) PerfReport {
-	rep := PerfReport{LatencyThreshold: threshold, Total: len(res.Entries)}
+	return BuildPerfReportWithOptions(res, CompareOptions{LatencyRatio: threshold})
+}
+
+// BuildPerfReportWithOptions derives a self-contained performance report from
+// an aligned CompareResult. The ratio is always computed from the recorded
+// average latencies so the report is useful even without --latency-ratio; the
+// thresholds only control the flagged_slower marker (0 = off).
+func BuildPerfReportWithOptions(res CompareResult, opts CompareOptions) PerfReport {
+	rep := PerfReport{LatencyThreshold: opts.LatencyRatio, MinAbsMS: opts.MinAbsMS, Total: len(res.Entries)}
 	for _, e := range res.Entries {
 		st := PerfStatement{
 			ID:            e.ID,
@@ -277,11 +458,12 @@ func BuildPerfReport(res CompareResult, threshold float64) PerfReport {
 			RightMedianMS: e.RightStats.Median,
 			RightMaxMS:    e.RightStats.Max,
 			ResultSame:    e.Same,
+			DiffKind:      e.DiffKind,
 		}
 		if e.LeftMS > 0 {
 			st.Ratio = e.RightMS / e.LeftMS
 		}
-		if threshold > 0 && st.Ratio >= threshold {
+		if opts.LatencyRatio > 0 && st.Ratio >= opts.LatencyRatio && st.RightMS >= opts.MinAbsMS {
 			st.FlaggedSlower = true
 			rep.FlaggedSlower++
 		}
@@ -299,6 +481,11 @@ func BuildPerfReport(res CompareResult, threshold float64) PerfReport {
 // serialisation of BuildPerfReport and never affects the exit verdict. The
 // first row is a header so the file opens directly in Excel / other
 // spreadsheets; note fields containing commas are quoted by encoding/csv.
+//
+// Timings are shown in milliseconds with three decimals and thousands
+// separators (formatMs3); the ratio is dimensionless and stays at four
+// decimals. The underlying PerfStatement / ElapsedMS values remain raw
+// milliseconds.
 func RenderPerfReport(out io.Writer, rep PerfReport) error {
 	w := csv.NewWriter(out)
 	if err := w.Write([]string{
@@ -314,8 +501,8 @@ func RenderPerfReport(out io.Writer, rep PerfReport) error {
 		row := []string{
 			st.ID,
 			strconv.Itoa(st.Seq),
-			f4(st.LeftMS), f4(st.LeftMinMS), f4(st.LeftMedianMS), f4(st.LeftMaxMS),
-			f4(st.RightMS), f4(st.RightMinMS), f4(st.RightMedianMS), f4(st.RightMaxMS),
+			formatMs3(st.LeftMS), formatMs3(st.LeftMinMS), formatMs3(st.LeftMedianMS), formatMs3(st.LeftMaxMS),
+			formatMs3(st.RightMS), formatMs3(st.RightMinMS), formatMs3(st.RightMedianMS), formatMs3(st.RightMaxMS),
 			f4(st.Ratio),
 			cnBool(st.ResultSame),
 			cnBool(st.FlaggedSlower),

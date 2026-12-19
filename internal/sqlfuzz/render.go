@@ -23,7 +23,7 @@ func RenderReport(out io.Writer, reports []CaseReport, seed int64) error {
 			verdict = "DIFF"
 			diffs++
 		}
-		fmt.Fprintf(&b, "\n[%02d] %s  left=%.3fms right=%.3fms\n", r.Index, verdict, r.LeftMS, r.RightMS)
+		fmt.Fprintf(&b, "\n[%02d] %s  left=%sms right=%sms\n", r.Index, verdict, formatMs3(r.LeftMS), formatMs3(r.RightMS))
 		fmt.Fprintf(&b, "  SQL: %s\n", oneLine(r.SQL))
 		status := func(res Result) string {
 			if res.ErrText != "" {
@@ -68,8 +68,11 @@ func RenderCompare(out io.Writer, res CompareResult, showSame bool) error {
 		if v.Same && !showSame {
 			continue
 		}
-		fmt.Fprintf(&b, "[%s.%d] %s  左=%.3f毫秒 右=%.3f毫秒\n", v.ID, v.Seq, label, v.LeftMS, v.RightMS)
+		fmt.Fprintf(&b, "[%s.%d] %s  左=%s毫秒 右=%s毫秒\n", v.ID, v.Seq, label, formatMs3(v.LeftMS), formatMs3(v.RightMS))
 		if !v.Same {
+			if kind := v.DiffKind.Label(); kind != "" {
+				fmt.Fprintf(&b, "  差异归因：%s\n", kind)
+			}
 			if v.MissingSide != "" {
 				fmt.Fprintf(&b, "  %s：语句仅存在于一侧\n", localizeSide(v.MissingSide))
 			} else if v.RowDiff != nil {
@@ -91,6 +94,22 @@ func RenderCompare(out io.Writer, res CompareResult, showSame bool) error {
 	b.WriteString(strings.Repeat("=", 72))
 	b.WriteByte('\n')
 	fmt.Fprintf(&b, "汇总：%d 相同，%d 差异，共 %d 条\n", res.Same, res.Diff, len(res.Entries))
+	if res.Diff > 0 && len(res.DiffKinds) > 0 {
+		// Stable order so the summary is reproducible across runs.
+		order := []DiffKind{
+			DiffKindMissing, DiffKindOneSidedErr, DiffKindStatus, DiffKindRowCount,
+			DiffKindColumnCount, DiffKindHeader, DiffKindRowOrder, DiffKindCellValue, DiffKindDigest,
+		}
+		var parts []string
+		for _, k := range order {
+			if n := res.DiffKinds[k]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%s=%d", k.Label(), n))
+			}
+		}
+		if len(parts) > 0 {
+			fmt.Fprintf(&b, "差异归因：%s\n", strings.Join(parts, "，"))
+		}
+	}
 	_, err := io.WriteString(out, b.String())
 	return err
 }

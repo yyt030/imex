@@ -424,14 +424,15 @@ func TestRenderPerfReportCSV(t *testing.T) {
 	}
 	// Columns: 0 id, 1 seq, 2..5 left avg/min/median/max, 6..9 right avg/min/median/max,
 	// 10 ratio, 11 result_same, 12 flagged, 13 note. First statement: 2->6 avg, ratio 3.
+	// Timings are milliseconds, three decimals with thousands separators; ratio stays four.
 	r1 := rows[1]
 	if r1[0] != "q" || r1[1] != "1" {
 		t.Errorf("statement id/seq wrong: %v", r1)
 	}
-	wantLeft := []string{"2.0000", "1.0000", "2.0000", "3.0000"}
-	wantRight := []string{"6.0000", "5.0000", "6.0000", "7.0000"}
+	wantLeft := []string{"2.000", "1.000", "2.000", "3.000"}
+	wantRight := []string{"6.000", "5.000", "6.000", "7.000"}
 	if !equalStrings(r1[2:6], wantLeft) || !equalStrings(r1[6:10], wantRight) {
-		t.Errorf("four statistics wrong: left=%v right=%v", r1[2:6], r1[6:10])
+		t.Errorf("four statistics wrong (ms): left=%v right=%v", r1[2:6], r1[6:10])
 	}
 	if r1[10] != "3.0000" || r1[11] != "是" || r1[12] != "是" || r1[13] != "偏慢，需复查,slow" {
 		t.Errorf("ratio/flags/note wrong (comma must round-trip): %v", r1)
@@ -458,4 +459,133 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// TestCompareMinAbsMS verifies the absolute floor filters sub-millisecond
+// jitter: a high ratio on a tiny table is not flagged unless the right side
+// also reaches the absolute threshold. The ratio itself is always reported.
+func TestCompareMinAbsMS(t *testing.T) {
+	left := []ReportCase{
+		{ID: "jitter", Seq: 1, Status: "ok", Columns: []string{"c"}, Rows: [][]any{{"1"}}, ElapsedMS: ElapsedStats{Avg: 0.1}},
+		{ID: "real", Seq: 2, Status: "ok", Columns: []string{"c"}, Rows: [][]any{{"1"}}, ElapsedMS: ElapsedStats{Avg: 10}},
+	}
+	right := []ReportCase{
+		{ID: "jitter", Seq: 1, Status: "ok", Columns: []string{"c"}, Rows: [][]any{{"1"}}, ElapsedMS: ElapsedStats{Avg: 0.5}}, // ratio 5x but 0.5ms
+		{ID: "real", Seq: 2, Status: "ok", Columns: []string{"c"}, Rows: [][]any{{"1"}}, ElapsedMS: ElapsedStats{Avg: 40}},    // ratio 4x, 40ms
+	}
+	opts := CompareOptions{LatencyRatio: 2, MinAbsMS: 5}
+	res := CompareReportsWithOptions(left, right, opts)
+	rep := BuildPerfReportWithOptions(res, opts)
+	if len(rep.Statements) != 2 {
+		t.Fatalf("want 2 statements, got %d", len(rep.Statements))
+	}
+	// jitter: ratio 5 >= 2 but right 0.5ms < 5ms floor -> not flagged.
+	if rep.Statements[0].FlaggedSlower || rep.Statements[0].Ratio < 4.9 {
+		t.Errorf("jitter should keep ratio but not flag: %+v", rep.Statements[0])
+	}
+	// real: ratio 4 >= 2 and right 40ms >= 5ms -> flagged.
+	if !rep.Statements[1].FlaggedSlower {
+		t.Errorf("real should be flagged: %+v", rep.Statements[1])
+	}
+	if rep.FlaggedSlower != 1 {
+		t.Errorf("want 1 flagged, got %d", rep.FlaggedSlower)
+	}
+	if rep.MinAbsMS != 5 {
+		t.Errorf("MinAbsMS not carried: %+v", rep)
+	}
+
+	// MinAbsMS=0 is backward-compatible: both high-ratio statements flagged.
+	opts0 := CompareOptions{LatencyRatio: 2}
+	rep0 := BuildPerfReportWithOptions(CompareReportsWithOptions(left, right, opts0), opts0)
+	if rep0.FlaggedSlower != 2 {
+		t.Errorf("no floor should flag both: %+v", rep0)
+	}
+}
+
+// TestDiffKindClassification covers each difference cause produced by the
+// comparison core. Same/diff verdicts must be unchanged; only the label differs.
+func TestDiffKindClassification(t *testing.T) {
+	cols := []string{"id", "name"}
+	base := func() ReportCase {
+		return ReportCase{ID: "q", Seq: 1, Status: "ok", Columns: cols,
+			Rows: [][]any{{"1", "a"}, {"2", "b"}}}
+	}
+
+	cases := []struct {
+		name string
+		l, r ReportCase
+		want DiffKind
+	}{
+		{
+			name: "same",
+			l:    base(), r: base(), want: DiffKindNone,
+		},
+		{
+			name: "row count",
+			l:    base(),
+			r:    ReportCase{ID: "q", Seq: 1, Status: "ok", Columns: cols, Rows: [][]any{{"1", "a"}}},
+			want: DiffKindRowCount,
+		},
+		{
+			name: "column count",
+			l:    base(),
+			r:    ReportCase{ID: "q", Seq: 1, Status: "ok", Columns: []string{"id"}, Rows: [][]any{{"1"}, {"2"}}},
+			want: DiffKindColumnCount,
+		},
+		{
+			name: "header",
+			l:    base(),
+			r:    ReportCase{ID: "q", Seq: 1, Status: "ok", Columns: []string{"id", "full_name"}, Rows: [][]any{{"1", "a"}, {"2", "b"}}},
+			want: DiffKindHeader,
+		},
+		{
+			name: "cell value",
+			l:    base(),
+			r:    ReportCase{ID: "q", Seq: 1, Status: "ok", Columns: cols, Rows: [][]any{{"1", "X"}, {"2", "b"}}},
+			want: DiffKindCellValue,
+		},
+		{
+			name: "row order",
+			l:    base(),
+			r:    ReportCase{ID: "q", Seq: 1, Status: "ok", Columns: cols, Rows: [][]any{{"2", "b"}, {"1", "a"}}},
+			want: DiffKindRowOrder,
+		},
+		{
+			name: "one sided error",
+			l:    base(),
+			r:    ReportCase{ID: "q", Seq: 1, Status: "error", Error: "boom"},
+			want: DiffKindOneSidedErr,
+		},
+		{
+			name: "digest",
+			l:    ReportCase{ID: "q", Seq: 1, Status: "ok", RowsDigest: "aaa"},
+			r:    ReportCase{ID: "q", Seq: 1, Status: "ok", RowsDigest: "bbb"},
+			want: DiffKindDigest,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := CompareReports([]ReportCase{tc.l}, []ReportCase{tc.r}, 0)
+			got := res.Entries[0].DiffKind
+			if got != tc.want {
+				t.Errorf("DiffKind = %q (%s), want %q", got, got.Label(), tc.want)
+			}
+			if tc.want == DiffKindNone && !res.Entries[0].Same {
+				t.Errorf("same case must stay Same")
+			}
+			if tc.want != DiffKindNone && res.Entries[0].Same {
+				t.Errorf("differing case must stay !Same")
+			}
+			if tc.want != DiffKindNone && res.DiffKinds[tc.want] != 1 {
+				t.Errorf("DiffKinds not aggregated: %+v", res.DiffKinds)
+			}
+		})
+	}
+
+	// Missing side classification.
+	res := CompareReports([]ReportCase{base()}, nil, 0)
+	if res.Entries[0].DiffKind != DiffKindMissing || res.DiffKinds[DiffKindMissing] != 1 {
+		t.Errorf("missing-side classification wrong: %+v", res)
+	}
 }

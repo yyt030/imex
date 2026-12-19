@@ -102,6 +102,7 @@ type SqlfuzzCmpConfig struct {
 	ShowSame     bool    // list matching statements too, not just differences
 	FailOnDiff   bool    // exit 3 when the reports contain differences (CI gate)
 	LatencyRatio float64 // flag statements slower than this multiple as a perf note (0 = off)
+	MinAbsMS     float64 // additionally require right avg latency >= N ms to flag slower (0 = off)
 	PerfReport   string  // write a CSV performance comparison report here (optional)
 }
 
@@ -123,6 +124,7 @@ type SqlfuzzReportConfig struct {
 	NoOverwrite  bool    // refuse to overwrite existing output files
 	JSONDump     string  // optional path to dump collected data as JSON
 	LatencyRatio float64 // flag statements slower than this multiple as a perf note (0 = off); mirrors cmp
+	MinAbsMS     float64 // additionally require right avg latency >= N ms to flag slower (0 = off); mirrors cmp
 	FailOnDiff   bool    // exit 3 when any case contains differences (CI gate); mirrors cmp
 }
 

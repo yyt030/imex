@@ -43,6 +43,15 @@ type ReportSummary struct {
 	RatioAvg       float64 // mean of per-statement right/left ratio
 	FlaggedSlower  int     // statements flagged slower in perf.csv
 	ResultSameRows int     // statements marked same in perf.csv
+	// Difference-cause breakdown (P2): counts of each DiffKind for this XML.
+	DiffRowCount    int
+	DiffColumnCount int
+	DiffHeader      int
+	DiffRowOrder    int
+	DiffCellValue   int
+	DiffMissing     int
+	DiffError       int
+	DiffDigest      int
 }
 
 // ReportDetail is one aligned statement's performance view, derived from
@@ -62,15 +71,18 @@ type ReportDetail struct {
 	RightMax    string
 	Ratio       string
 	ResultSame  string
+	DiffKind    DiffKind // difference cause; DiffKindNone when same
+	DiffCause   string   // Chinese display label of DiffKind (empty when same)
 	Flagged     string
 	Note        string
 }
 
 // ReportData is the complete collected dataset.
 type ReportData struct {
-	Title   string
-	Summary []ReportSummary
-	Details []ReportDetail
+	Title     string
+	Summary   []ReportSummary
+	Details   []ReportDetail
+	DiffKinds DiffKindCounts // global difference-cause breakdown across all cases
 }
 
 // SceneMeta describes one XML case. SceneMetaFile is a JSON object keyed by
@@ -86,6 +98,7 @@ type CollectReportOptions struct {
 	SceneMeta    map[string]SceneMeta // optional per-case scene/tags metadata
 	Names        []string             // optional explicit case-name list & order; nil = all subdirs sorted
 	LatencyRatio float64              // perf flag threshold, mirrors cmp --latency-ratio (0 = off)
+	MinAbsMS     float64              // absolute perf floor, mirrors cmp --min-abs-ms (0 = off)
 }
 
 // CollectReport scans root for case subdirectories and collects all data.
@@ -112,18 +125,21 @@ func CollectReport(root string, opts CollectReportOptions) (*ReportData, error) 
 		sort.Strings(names)
 	}
 
-	data := &ReportData{Title: opts.Title}
+	data := &ReportData{Title: opts.Title, DiffKinds: DiffKindCounts{}}
 	if data.Title == "" {
 		data.Title = "sqlfuzz gen/run/cmp 统一报表"
 	}
 	for _, name := range names {
 		caseDir := filepath.Join(root, name)
-		sum, details, err := collectOne(caseDir, name, opts.SceneMeta, opts.LatencyRatio)
+		sum, details, kinds, err := collectOne(caseDir, name, opts)
 		if err != nil {
 			return nil, err
 		}
 		data.Summary = append(data.Summary, sum)
 		data.Details = append(data.Details, details...)
+		for k, v := range kinds {
+			data.DiffKinds[k] += v
+		}
 	}
 	if len(data.Summary) == 0 {
 		return nil, fmt.Errorf("no case subdirectories found under %s", root)
@@ -131,9 +147,9 @@ func CollectReport(root string, opts CollectReportOptions) (*ReportData, error) 
 	return data, nil
 }
 
-func collectOne(caseDir, name string, meta map[string]SceneMeta, latencyRatio float64) (ReportSummary, []ReportDetail, error) {
+func collectOne(caseDir, name string, opts CollectReportOptions) (ReportSummary, []ReportDetail, DiffKindCounts, error) {
 	sum := ReportSummary{XML: name}
-	if m, ok := meta[name]; ok {
+	if m, ok := opts.SceneMeta[name]; ok {
 		sum.Scene = m.Scene
 		sum.Tags = m.Tags
 	}
@@ -144,11 +160,11 @@ func collectOne(caseDir, name string, meta map[string]SceneMeta, latencyRatio fl
 	// left / right reports -> case count, distinct selects, mean latency.
 	left, err := ReadReport(filepath.Join(caseDir, "left.jsonl"))
 	if err != nil {
-		return sum, nil, fmt.Errorf("%s: read left.jsonl: %w", name, err)
+		return sum, nil, nil, fmt.Errorf("%s: read left.jsonl: %w", name, err)
 	}
 	right, err := ReadReport(filepath.Join(caseDir, "right.jsonl"))
 	if err != nil {
-		return sum, nil, fmt.Errorf("%s: read right.jsonl: %w", name, err)
+		return sum, nil, nil, fmt.Errorf("%s: read right.jsonl: %w", name, err)
 	}
 	sum.LeftCases = len(left)
 	sum.RightCases = len(right)
@@ -172,17 +188,28 @@ func collectOne(caseDir, name string, meta map[string]SceneMeta, latencyRatio fl
 
 	// THE single source of truth: reuse the exact comparison core `sqlfuzz
 	// compare` uses. No cmp.txt regex, no perf.csv header parsing.
-	result := CompareReports(left, right, latencyRatio)
+	copts := CompareOptions{LatencyRatio: opts.LatencyRatio, MinAbsMS: opts.MinAbsMS}
+	result := CompareReportsWithOptions(left, right, copts)
 	sum.CmpSame = result.Same
 	sum.CmpDiff = result.Diff
 	sum.CmpTotal = len(result.Entries)
 	if result.Diff > 0 {
 		sum.ExitCode = 3 // mirrors `compare --fail-on-diff`'s CI gate
 	}
+	// P2: fold the classified causes into the per-XML summary row.
+	kinds := result.DiffKinds
+	sum.DiffRowCount = kinds[DiffKindRowCount]
+	sum.DiffColumnCount = kinds[DiffKindColumnCount]
+	sum.DiffHeader = kinds[DiffKindHeader]
+	sum.DiffRowOrder = kinds[DiffKindRowOrder]
+	sum.DiffCellValue = kinds[DiffKindCellValue]
+	sum.DiffMissing = kinds[DiffKindMissing]
+	sum.DiffError = kinds[DiffKindOneSidedErr] + kinds[DiffKindStatus]
+	sum.DiffDigest = kinds[DiffKindDigest]
 
 	// Per-statement detail comes from the same BuildPerfReport that backs
 	// perf.csv, so the rendered strings are byte-identical to a cmp run.
-	perf := BuildPerfReport(result, latencyRatio)
+	perf := BuildPerfReportWithOptions(result, copts)
 	var ratios []float64
 	details := make([]ReportDetail, 0, len(perf.Statements))
 	for _, st := range perf.Statements {
@@ -196,7 +223,7 @@ func collectOne(caseDir, name string, meta map[string]SceneMeta, latencyRatio fl
 		details = append(details, perfStatementDetail(st, name, sum.Scene))
 	}
 	sum.RatioAvg = round4(mean(ratios))
-	return sum, details, nil
+	return sum, details, kinds, nil
 }
 
 // perfStatementDetail formats a PerfStatement into the string-valued detail
@@ -219,6 +246,8 @@ func perfStatementDetail(st PerfStatement, xmlName, scene string) ReportDetail {
 		RightMax:    f4(st.RightMaxMS),
 		Ratio:       f4(st.Ratio),
 		ResultSame:  cnBool(st.ResultSame),
+		DiffKind:    st.DiffKind,
+		DiffCause:   st.DiffKind.Label(),
 		Flagged:     cnBool(st.FlaggedSlower),
 		Note:        st.Note,
 	}
@@ -271,10 +300,11 @@ func round4(v float64) float64 {
 // and for the Python reference script's report_data.json).
 func WriteJSONDump(path string, data *ReportData) error {
 	b, err := json.MarshalIndent(struct {
-		Title   string          `json:"title"`
-		Summary []ReportSummary `json:"summary"`
-		Details []ReportDetail  `json:"details"`
-	}{data.Title, data.Summary, data.Details}, "", "  ")
+		Title     string          `json:"title"`
+		Summary   []ReportSummary `json:"summary"`
+		Details   []ReportDetail  `json:"details"`
+		DiffKinds DiffKindCounts  `json:"diff_kinds"`
+	}{data.Title, data.Summary, data.Details, data.DiffKinds}, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -32,6 +32,7 @@ const (
 	StyleGreen    = 6 // bordered, centered, green fill (success / same)
 	StyleRed      = 7 // bordered, centered, red fill (failure / diff)
 	StyleTotal    = 8 // bordered, centered, bold (totals row)
+	StyleNum3     = 9 // bordered, centered, numeric with three decimals + thousands separator
 )
 
 // Cell is one spreadsheet cell. Value may be a string (written as an inline
@@ -257,6 +258,7 @@ func esc(s string) string {
 }
 
 const stylesXml = xmlHeader + `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+	`<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.000"/></numFmts>` +
 	`<fonts count="5">` +
 	`<font><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/></font>` + // 0 default
 	`<font><b/><sz val="14"/><color rgb="FF1F4E78"/><name val="Calibri"/><family val="2"/></font>` + // 1 title
@@ -276,7 +278,7 @@ const stylesXml = xmlHeader + `<styleSheet xmlns="http://schemas.openxmlformats.
 	`<border><left style="thin"><color rgb="FFBBBBBB"/></left><right style="thin"><color rgb="FFBBBBBB"/></right><top style="thin"><color rgb="FFBBBBBB"/></top><bottom style="thin"><color rgb="FFBBBBBB"/></bottom><diagonal/></border>` +
 	`</borders>` +
 	`<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-	`<cellXfs count="9">` +
+	`<cellXfs count="10">` +
 	`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` + // 0 default
 	`<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` + // 1 title
 	`<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` + // 2 subtitle
@@ -286,6 +288,7 @@ const stylesXml = xmlHeader + `<styleSheet xmlns="http://schemas.openxmlformats.
 	`<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` + // 6 green
 	`<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` + // 7 red
 	`<xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` + // 8 total
+	`<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` + // 9 num3 (#,##0.000)
 	`</cellXfs>` +
 	`<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
 	`</styleSheet>`

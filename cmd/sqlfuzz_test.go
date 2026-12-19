@@ -155,7 +155,7 @@ func TestSqlfuzzRunHelpHasRequiredFlags(t *testing.T) {
 
 func TestSqlfuzzCmpHelpHasRequiredFlags(t *testing.T) {
 	cmd := newSqlfuzzCmpCmd()
-	for _, name := range []string{"left-report", "right-report", "output", "show-same", "fail-on-diff", "latency-ratio", "perf-report", "no-overwrite"} {
+	for _, name := range []string{"left-report", "right-report", "output", "show-same", "fail-on-diff", "latency-ratio", "min-abs-ms", "perf-report", "no-overwrite"} {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Errorf("cmp missing flag --%s", name)
 		}
@@ -305,6 +305,11 @@ func TestValidateSqlfuzzCmpConfig(t *testing.T) {
 	if err := validateSqlfuzzCmpConfig(c); err == nil || !strings.Contains(err.Error(), "--latency-ratio") {
 		t.Fatalf("want --latency-ratio error, got %v", err)
 	}
+	c = base()
+	c.MinAbsMS = -1
+	if err := validateSqlfuzzCmpConfig(c); err == nil || !strings.Contains(err.Error(), "--min-abs-ms") {
+		t.Fatalf("want --min-abs-ms error, got %v", err)
+	}
 	// perf-report must not collide with --output or --messages.
 	c = base()
 	c.Output = "/tmp/same.json"
@@ -345,7 +350,7 @@ func TestSqlfuzzReportCommand(t *testing.T) {
 	}
 	for _, name := range []string{
 		"input-dir", "output", "markdown", "title", "scene-meta",
-		"env-note", "method-file", "json-dump", "latency-ratio", "no-overwrite",
+		"env-note", "method-file", "json-dump", "latency-ratio", "min-abs-ms", "no-overwrite",
 		"fail-on-diff",
 	} {
 		if cmd.Flags().Lookup(name) == nil {
@@ -388,6 +393,11 @@ func TestValidateSqlfuzzReportConfig(t *testing.T) {
 	if err := validateSqlfuzzReportConfig(c); err == nil || !strings.Contains(err.Error(), "--latency-ratio") {
 		t.Fatalf("want --latency-ratio error, got %v", err)
 	}
+	c = base()
+	c.MinAbsMS = -1
+	if err := validateSqlfuzzReportConfig(c); err == nil || !strings.Contains(err.Error(), "--min-abs-ms") {
+		t.Fatalf("want --min-abs-ms error, got %v", err)
+	}
 	// markdown-only is valid
 	c = base()
 	c.Output = ""
@@ -428,5 +438,44 @@ func TestSqlfuzzReportFailOnDiff(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "7") {
 		t.Errorf("DifferencesError should carry diff count 7: %v", err)
+	}
+}
+
+func TestSqlfuzzBaselineCommand(t *testing.T) {
+	cmd := newSqlfuzzBaselineCmd()
+	if cmd.Use != "baseline" {
+		t.Errorf("baseline Use = %q, want baseline", cmd.Use)
+	}
+	found := false
+	for _, a := range cmd.Aliases {
+		if a == "bl" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("baseline missing alias %q: %v", "bl", cmd.Aliases)
+	}
+	// baseline is a connected stage: it owns both sides' DSN flags.
+	for _, name := range []string{
+		"engine", "host", "port", "user", "password", "database", "table",
+		"to-engine", "to-host", "to-port", "to-user", "to-password", "to-database", "to-table",
+		"ignore-columns", "fail-on-diff", "output", "no-overwrite",
+	} {
+		if cmd.Flags().Lookup(name) == nil {
+			t.Errorf("baseline missing flag --%s", name)
+		}
+	}
+}
+
+func TestSqlfuzzParentListsBaseline(t *testing.T) {
+	parent := newSqlfuzzCmd()
+	names := map[string]bool{}
+	for _, c := range parent.Commands() {
+		names[c.Name()] = true
+	}
+	for _, want := range []string{"baseline", "sample", "generate", "run", "compare", "report"} {
+		if !names[want] {
+			t.Errorf("sqlfuzz parent missing subcommand %q", want)
+		}
 	}
 }

@@ -32,8 +32,10 @@ both sides report the same SQL error that is treated as the same outcome; one
 side erroring and the other not is a difference.
 
 Performance is reported per statement. --latency-ratio flags statements where
-the right side took at least N times the left side as a perf note; it does not
-by itself change the same/diff verdict. --perf-report writes a CSV performance
+the right side took at least N times the left side as a perf note; --min-abs-ms
+additionally requires the right side's absolute average to reach N ms, so that
+sub-millisecond jitter on a tiny table is not flagged. Neither flag changes the
+same/diff verdict. --perf-report writes a CSV performance
 report (one row per aligned statement: id, seq, left_ms, right_ms, ratio,
 result_same, flagged_slower, note) to a separate file, ready to open in Excel.
 It is off by default and never affects the exit code.
@@ -66,6 +68,7 @@ func registerSqlfuzzCmpFlags(cmd *cobra.Command, cfg *config.SqlfuzzCmpConfig) {
 	f.BoolVar(&cfg.ShowSame, "show-same", false, "List matching statements too, not just differences")
 	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false, "Exit 3 when any difference is found (CI gate)")
 	f.Float64Var(&cfg.LatencyRatio, "latency-ratio", 0, "Flag statements where right took >= N times left as a perf note (0 = off)")
+	f.Float64Var(&cfg.MinAbsMS, "min-abs-ms", 0, "Also require right avg latency >= N ms to flag slower (0 = off); filters sub-ms jitter")
 	f.StringVar(&cfg.PerfReport, "perf-report", "", "Write a CSV performance comparison report (per-statement timing, Excel-friendly) to this file (default: off)")
 	registerOfflineLogFlags(f, "analysis")
 }
@@ -86,7 +89,8 @@ func runSqlfuzzCmp(cmd *cobra.Command, cfg *config.SqlfuzzCmpConfig) error {
 		return errors.Wrap(err, "failed to read right report")
 	}
 
-	result := sqlfuzz.CompareReports(left, right, cfg.LatencyRatio)
+	opts := sqlfuzz.CompareOptions{LatencyRatio: cfg.LatencyRatio, MinAbsMS: cfg.MinAbsMS}
+	result := sqlfuzz.CompareReportsWithOptions(left, right, opts)
 
 	sink := newResultSink(cfg.Output, cfg.NoOverwrite, cmd.OutOrStdout())
 	if err := sqlfuzz.RenderCompare(sink, result, cfg.ShowSame); err != nil {
@@ -98,7 +102,7 @@ func runSqlfuzzCmp(cmd *cobra.Command, cfg *config.SqlfuzzCmpConfig) error {
 
 	if strings.TrimSpace(cfg.PerfReport) != "" {
 		perfSink := newResultSink(cfg.PerfReport, cfg.NoOverwrite, cmd.OutOrStdout())
-		if err := sqlfuzz.RenderPerfReport(perfSink, sqlfuzz.BuildPerfReport(result, cfg.LatencyRatio)); err != nil {
+		if err := sqlfuzz.RenderPerfReport(perfSink, sqlfuzz.BuildPerfReportWithOptions(result, opts)); err != nil {
 			return errors.Wrap(err, "failed to write performance report")
 		}
 		if err := perfSink.Flush(); err != nil {
@@ -123,6 +127,9 @@ func validateSqlfuzzCmpConfig(cfg *config.SqlfuzzCmpConfig) error {
 	}
 	if cfg.LatencyRatio < 0 {
 		return common.Usagef("--latency-ratio must be >= 0")
+	}
+	if cfg.MinAbsMS < 0 {
+		return common.Usagef("--min-abs-ms must be >= 0")
 	}
 	if err := validateDistinctPaths("output", cfg.Output, true); err != nil {
 		return err

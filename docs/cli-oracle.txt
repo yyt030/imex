@@ -752,6 +752,10 @@
 
 # Re-baselined note 61 (2026-12-19): `sqlfuzz report` (alias rpt) gains --fail-on-diff, mirroring compare's CI gate. After writing the report normally, the command exits 3 when any case contains at least one difference (totalDiff aggregated across all cases); without the flag it always exits 0. The gate reuses the same common.DifferencesError that main.go maps to exit 3, so rpt and cmp now share identical exit-code semantics. The `## sqlfuzz report` body was regenerated verbatim under LC_ALL=C (new flag in the flag table + Long text paragraph describing the gate); flag description text "Exit 3 when any difference is found (CI gate)" is reused from compare so the help_zh_text mapping needs no new entry. Simulated with a 1-diff case: rpt --fail-on-diff exit 3, no-diff exit 0, diff without flag exit 0. Y-档 minor, pending release. See requirements.md and CONTEXT.md.
 
+# Re-baselined note 62 (2026-12-19): three upgrade-verification improvements landed as code rounds 315–317. (P0) New `sqlfuzz baseline` command (alias bl): a connected stage-0 preflight that digests one table on each side via the SAME canonical order-independent core as `compare data` and verdicts whether both databases share identical baseline rows; --fail-on-diff exits 3 on mismatch with a clear "differences not attributable to version" conclusion. Kept as a separate connected command rather than a flag on the offline cmp/rpt filters, preserving their no-DB contract. (P1) cmp/rpt gain --min-abs-ms: a statement is flagged slower only when BOTH the right/left ratio >= --latency-ratio AND right avg >= --min-abs-ms, filtering sub-ms jitter; 0 = off (backward compatible). CompareOptions wrapper keeps old CompareReports/BuildPerfReport signatures byte-identical. (P2) Difference-cause classification: CompareResult.EntryVerdict carries DiffKind (missing/one-sided-error/status/row-count/column-count/header/row-order/cell-value/digest) with a DiffKindCounts aggregate; cmp text shows a per-statement cause + summary breakdown, rpt Excel adds 8 cause columns on 总览 and a 差异归因 column on 逐语句明细, JSON dump carries diff_kinds. New `## sqlfuzz` / `## sqlfuzz baseline` / `## sqlfuzz cmp` / `## sqlfuzz report` sections captured verbatim under LC_ALL=C; help_zh_text mappings synced. Zero-diff 10-XML regression: 529 same / 0 diff, exit 0, three-sheet report intact. Y-档 minor, pending release. See requirements.md 315–317 and CONTEXT.md.
+
+# Re-baselined note 63 (2026-12-19): sqlfuzz timing display now uses MILLISECONDS with three decimals and a thousands separator at >=1000ms (e.g. 1234.567 -> "1,234.567"), covering three presentation surfaces only: cmp's perf.csv 8 timing columns (ratio stays dimensionless at 4 decimals), cmp's terminal "左=…毫秒 右=…毫秒" and run's "left=…ms right=…ms", and the report Excel/Markdown 总览 + per-statement detail columns. A shared formatMs3 is the single text formatter (perf.csv/terminal/Markdown); Excel keeps numeric cells with a new xlsx StyleNum3 numFmt "#,##0.000" so grouping is shown while the value stays numeric. Table headers stay "毫秒"/"ms" (unchanged from before this round). The data layer is untouched — PerfStatement/ElapsedMS/ReportSummary/ReportDetail, the JSONL elapsed_ms field, and the --min-abs-ms threshold are all raw milliseconds — this is display-only formatting at the render boundary. Help text is byte-identical (the "ms"/"毫秒" mentions in flag descriptions and Long text refer to the underlying JSONL unit and the --min-abs-ms threshold), so no help section was regenerated and the oracle bodies remain verbatim. Exit codes, IMEX_* env, and server statements unchanged. Y-档 minor, pending release. See requirements.md and CONTEXT.md.
+
 ## compare
 
 Compare two tables with a dedicated subcommand for each kind of check.
@@ -2312,19 +2316,27 @@ Use "imex [command] --help" for more information about a command.
 
 Generate random SELECTs from a MyBatis mapper and compare two databases.
 
-The work is a three-stage file pipeline; pick one stage as a subcommand:
+The work is a stage-oriented pipeline; pick one stage as a subcommand:
 
+  sqlfuzz baseline check both databases hold identical baseline table data (alias: bl)
   sqlfuzz sample   sample values/columns into a reusable JSON snapshot (alias: samp)
   sqlfuzz generate parse XML, sample values, write <id>.<seq>.sql files + manifest
   sqlfuzz run      execute a SQL file set on one database, write a JSONL report
   sqlfuzz compare  compare two run reports row by row, write a difference analysis
   sqlfuzz report   aggregate gen/run/cmp artifacts into a unified Excel report (alias: rpt)
 
+baseline is an optional stage-0 preflight: it connects to both databases and
+verifies they start from identical data, so any SQL difference found later is
+attributable to the version upgrade rather than data drift. Run it first with
+--fail-on-diff to block the upgrade before trusting any comparison.
+
 sample is optional: run it once to capture a snapshot, then hand that snapshot
 to generate with --sample-file and generate SQL offline, as many times as you like.
 generate/run/compare are independent file-to-file filters. Run generate once, run the result
 against each database, then compare the two reports:
 
+  imex sqlfuzz baseline -t users -E mysql -h dbA -D db1 -u root -p pw \
+    --to-engine mysql --to-host dbB --to-database db2 --to-user root --to-password pw --to-table users --fail-on-diff
   imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw --sample-table users --seed 42
   imex sqlfuzz run --sql-dir ./fuzzsql --report ./left.jsonl -E mysql -h dbA -D db1 -u root -p pw
@@ -2336,13 +2348,14 @@ gen/run/cmp artifacts and it renders one unified Excel report with an overview,
 per-statement detail and totals — no database connection needed.
 
 Running "imex sqlfuzz" without a subcommand prints this hint and does not
-connect to either database. Pick sample, generate, run, compare or report to run a stage.
+connect to either database. Pick baseline, sample, generate, run, compare or report to run a stage.
 
 Usage:
   imex sqlfuzz [flags]
   imex sqlfuzz [command]
 
 Available Commands:
+  baseline, bl  Verify both databases hold identical baseline table data (upgrade preflight)
   compare, cmp  Compare two sqlfuzz run reports and analyse differences
   generate, gen Generate executable SQL files from a MyBatis mapper
   report, rpt   Aggregate gen/run/cmp artifacts into a unified Excel report
@@ -2358,6 +2371,65 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 Use "imex sqlfuzz [command] --help" for more information about a command.
+
+## sqlfuzz baseline
+
+Verify that two databases are seeded with identical baseline data before a
+version-upgrade comparison. This is the stage-0 preflight that prevents false
+differences: if the two sides start from different rows, every downstream
+SQL difference is confounded by data drift rather than engine behaviour.
+
+One table per side is compared via canonical, order-independent row digests —
+the same core as `compare data`. Rows are paired by name and values are
+normalised by type family across engines; NULL stays distinct from empty. No
+ORDER BY or primary key is needed and collation cannot create a false diff.
+Use --ignore-columns to exclude volatile columns (timestamps, counters).
+
+The left table is named by -E/-h/-P/-D/-u/-p plus -t/--table; the right by the
+matching --to-* flags (also IMEX_TO_*). With --fail-on-diff the command exits 3
+when the digests differ or the row counts differ, so CI can block the upgrade
+before trusting any SQL comparison. The verdict goes to stdout, or --output.
+
+Usage:
+  imex sqlfuzz baseline [flags]
+
+Aliases:
+  baseline, bl
+
+Flags:
+      --connect-timeout duration        TCP connect timeout (default 5s)
+  -D, --database string                 Database of the left table (also IMEX_DATABASE)
+      --default-charset string          Connection charset for the left table (default "utf8mb4")
+  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
+      --fail-on-diff                    Exit with code 3 when the data digests differ (or row counts differ)
+  -?, --help                            help for sqlfuzz baseline
+  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
+      --ignore-columns strings          Skip columns (case-insensitive, comma-separated or repeatable)
+      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
+      --log-level string                Log level (debug/info/warn/error) (default "info")
+  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
+      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
+  -o, --output string                   Write the report to this file (default: stdout)
+  -p, --password string                 Database password (also IMEX_PASSWORD)
+  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
+      --show-same                       Also list fields that match (default: differences only)
+      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
+      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
+  -t, --table string                    Left table to compare
+      --to-database string              Database of the right table (required; also IMEX_TO_DATABASE)
+      --to-default-charset string       Connection charset for the right table (default "utf8mb4")
+      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
+      --to-host string                  Host of the right table (also IMEX_TO_HOST) (default "127.0.0.1")
+      --to-password string              Password for the right table (also IMEX_TO_PASSWORD)
+      --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
+      --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
+      --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
+  -u, --user string                     Database username (also IMEX_USER) (default "root")
+
+Global Flags:
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
+      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## sqlfuzz sample
 
@@ -2574,8 +2646,10 @@ both sides report the same SQL error that is treated as the same outcome; one
 side erroring and the other not is a difference.
 
 Performance is reported per statement. --latency-ratio flags statements where
-the right side took at least N times the left side as a perf note; it does not
-by itself change the same/diff verdict. --perf-report writes a CSV performance
+the right side took at least N times the left side as a perf note; --min-abs-ms
+additionally requires the right side's absolute average to reach N ms, so that
+sub-millisecond jitter on a tiny table is not flagged. Neither flag changes the
+same/diff verdict. --perf-report writes a CSV performance
 report (one row per aligned statement: id, seq, left_ms, right_ms, ratio,
 result_same, flagged_slower, note) to a separate file, ready to open in Excel.
 It is off by default and never affects the exit code.
@@ -2602,6 +2676,7 @@ Flags:
       --left-report string    Left side's JSONL report from sqlfuzz run (required)
       --log-format string     Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
   -m, --messages string       Log/error file; the analysis still goes to stdout or --output
+      --min-abs-ms float      Also require right avg latency >= N ms to flag slower (0 = off); filters sub-ms jitter
       --no-overwrite          Refuse to overwrite an existing output file
   -o, --output string         Write the analysis to this file (default: stdout)
       --perf-report string    Write a CSV performance comparison report (per-statement timing, Excel-friendly) to this file (default: off)
@@ -2633,7 +2708,11 @@ The same/diff verdict and all per-statement timings are recomputed from
 left.jsonl / right.jsonl using the exact same comparison core as sqlfuzz
 compare -- cmp.txt and perf.csv are NOT read, so this command works even if a
 separate compare was never run. --latency-ratio mirrors compare's flag and
-controls only the "flagged slower" marker (0 = off).
+controls only the "flagged slower" marker (0 = off); --min-abs-ms additionally
+requires the right side's absolute average to reach N ms, filtering sub-ms
+jitter. The per-statement sheet also classifies each difference by cause
+(missing side, one-sided error, row/column count, header, row order, cell value
+or digest).
 
 With --fail-on-diff the command writes the report as usual, then exits 3 if any
 case contains at least one difference (a CI gate). The exit code aggregates all
@@ -2665,6 +2744,7 @@ Flags:
       --latency-ratio float   Flag statements where right took >= N times left as a perf note (0 = off)
       --markdown string       Also write a Markdown summary to this file (default: off)
       --method-file string    Optional file of environment/method rows (TSV: project<TAB>content)
+      --min-abs-ms float      Also require right avg latency >= N ms to flag slower (0 = off); filters sub-ms jitter
       --no-overwrite          Refuse to overwrite existing output files
   -o, --output string         Write the Excel report to this file (default "sqlfuzz_report.xlsx")
       --scene-meta string     Optional JSON mapping case name to {scene, tags}

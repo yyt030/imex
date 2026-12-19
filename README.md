@@ -2,7 +2,9 @@
 
 名称取自 **Im**port + **Ex**port（ImEx）。基于 Go 语言开发的表粒度逻辑导入导出工具，功能设计参考 IBM DB2 的 EXPORT/IMPORT，通过 `--engine` 支持 MySQL（含 MariaDB 与 OceanBase MySQL 模式）、PostgreSQL、达梦 DM8（Oracle 兼容模式）、GaussDB / openGauss 与 Microsoft SQL Server（`mssql`，一期支持 DEL/Parquet 导出、insert/replace 导入与 `list`）。
 
-> **当前版本 `v0.89.0`**（2026-12-19，**Y 档 minor：兑现 313 代码轮——`sqlfuzz report`（别名 `rpt`）新增 `--fail-on-diff` CI 门禁，与 cmp 退出码语义完全一致**）。① **report 门禁**：`sqlfuzz rpt --fail-on-diff` 在报表正常写出后，若任一 XML 案例存在至少一处差异（跨所有案例累计）则以退出码 3 结束；不加该选项恒 exit 0。复用 cmp 同款 `common.DifferencesError`（main.go 映射 exit 3）与 flag 描述文本，CI 门禁语义与 cmp 完全一致，help_zh_text 无需新增翻译。实现提取纯函数 `reportExitError(totalDiff, failOnDiff)` 便于单测。② **五面契约（相对 v0.88.0）**：面①帮助面变（report flag 表＋Long 门禁段，oracle note 61＋`## sqlfuzz report` 段重取）、面②产物字节不变（报表内容不改）、面③退出码面新增 exit 3 路径（仅显式 `--fail-on-diff` 且有差异时），面④⑤不变 ⇒ Y 档 `0.88.0 → 0.89.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 1-diff 样例 rpt --fail-on-diff exit 3／无差异 exit 0／有差异不加 flag exit 0，与 cmp 对齐；中英帮助与覆盖率通过、oracle 段逐字 MATCH。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.89.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.88.0 真值 `a055e3b`（全 `a055e3bd3f7c3750791ed762a6bd650ce0f6e0df`）随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」313–314。
+> **当前版本 `v0.90.0`**（2026-12-19，**Y 档 minor：兑现 315–318 四轮——数据库升级验证三项增强（P0 基线一致性预检／P1 绝对性能阈值／P2 差异归因分类）＋耗时展示 ms 3 位小数与千分位**）。① **P0 基线预检**：新增 `sqlfuzz baseline`（别名 `bl`）连库 stage-0 命令，用与 `compare data` 同一顺序无关摘要核心比对两库同名表全表数据，`--fail-on-diff` 不一致 exit 3，回答"两库起始数据是否一致"；刻意独立成命令以保持 cmp/rpt 纯离线不连库契约。② **P1 绝对阈值**：cmp/rpt 新增 `--min-abs-ms`，"标记偏慢"改为双条件（右/左比值≥`--latency-ratio` 且右侧平均≥阈值），0=关向后兼容，过滤亚毫秒抖动误报。③ **P2 差异归因**：比对核心新增 `DiffKind` 九类归因（missing/one-sided-error/status/row-count/column-count/header/row-order/cell-value/digest），cmp 文本逐条＋汇总展示、rpt Excel 总览加 8 个「差异:*」列与明细「差异归因」列、JSON `--json-dump` 带 `diff_kinds`。④ **耗时展示**：perf.csv／cmp 终端／Excel／Markdown 耗时由 4 位改 3 位小数、≥1000ms 加千分位（`formatMs3`／xlsx `StyleNum3` `#,##0.000`），数据层与 `--min-abs-ms` 阈值仍毫秒原始值。⑤ **五面契约（相对 v0.89.0）**：面①帮助面变（oracle note 62＋四段重取，note 63 仅记录产物字节变更），面②产物字节变（perf.csv 列值／终端／Excel 耗时格式＋归因列），面③新增校验（baseline `--fail-on-diff`、`--min-abs-ms<0`），面④⑤不变 ⇒ Y 档 `0.89.0 → 0.90.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 baseline 一致 exit 0／篡改 exit 3、`--min-abs-ms` 1ms 阈值 2→0 条、归因分类 cmp/rpt/JSON 正确、10 XML 529 same/0 diff、耗时 3 位＋千分位（Excel 保数值类型）。**收口真值**：待发版后回填——`release:` 提交 hash＋轻量 tag `v0.90.0`，本地/远端四值逐项相等，按纪律随下一轮带上；上版 v0.89.0 真值 `4bc94af`（全 `4bc94afa267d39080597ab34312c386eebea7e34`）已随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」315–318。
+>
+> **上版 `v0.89.0`**（2026-12-19，**Y 档 minor：兑现 313 代码轮——`sqlfuzz report`（别名 `rpt`）新增 `--fail-on-diff` CI 门禁，与 cmp 退出码语义完全一致**）。① **report 门禁**：`sqlfuzz rpt --fail-on-diff` 在报表正常写出后，若任一 XML 案例存在至少一处差异（跨所有案例累计）则以退出码 3 结束；不加该选项恒 exit 0。复用 cmp 同款 `common.DifferencesError`（main.go 映射 exit 3）与 flag 描述文本，CI 门禁语义与 cmp 完全一致，help_zh_text 无需新增翻译。实现提取纯函数 `reportExitError(totalDiff, failOnDiff)` 便于单测。② **五面契约（相对 v0.88.0）**：面①帮助面变（report flag 表＋Long 门禁段，oracle note 61＋`## sqlfuzz report` 段重取）、面②产物字节不变（报表内容不改）、面③退出码面新增 exit 3 路径（仅显式 `--fail-on-diff` 且有差异时），面④⑤不变 ⇒ Y 档 `0.88.0 → 0.89.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 1-diff 样例 rpt --fail-on-diff exit 3／无差异 exit 0／有差异不加 flag exit 0，与 cmp 对齐；中英帮助与覆盖率通过、oracle 段逐字 MATCH。**收口真值**：`release:` 提交 `4bc94af`（全 `4bc94afa267d39080597ab34312c386eebea7e34`）＋轻量 tag `v0.89.0`，本地/远端四值逐项相等；上版 v0.88.0 真值 `a055e3b`（全 `a055e3bd3f7c3750791ed762a6bd650ce0f6e0df`）已随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」313–314。
 >
 > **上版 `v0.88.0`**（2026-12-19，**Y 档 minor：兑现 310–311 两轮——新增 `sqlfuzz report`（别名 `rpt`）离线统一 Excel 报表命令，并把报表数据层合并到 cmp 同一比对核心**）。① **报表命令**：`imex sqlfuzz report`（别名 `rpt`）纯离线文件到文件过滤器，扫描 `--input-dir` 下每个 XML 子目录的 gen/run/cmp 产物，用标准库零依赖 xlsx writer 产出「总览＋逐语句明细＋环境与方法」三页 Excel（＋可选 Markdown/JSON），带表头配色/条件绿红填充/冻结表头/自动筛选；不连库、不重跑 gen/run/cmp，不增大二进制。② **简称**：report 简称 `rpt`（原 `rep` 已废）。③ **数据层合并（方案 B）**：报表不再正则解析 cmp.txt 中文汇总行＋按中文表头读 perf.csv，改为读 left/right.jsonl 后直接复用与 cmp 完全相同的 `CompareReports`+`BuildPerfReport` 核心推导 same/diff/逐语句耗时/偏慢标记，消除脆弱文本耦合、可脱离 cmp 独立工作；`ExitCode` 由 Diff>0→3 真实推导（不再恒 0）；新增 `--latency-ratio`（0=关，与 cmp 同名）控制偏慢标记。④ **五面契约（相对 v0.87.0）**：面①帮助面变（新 report 段＋父命令 stage＋中文映射，oracle note 59/60＋`## sqlfuzz report` 段重取）、面②新增离线产物字节（零差异输入报表逐字节稳定）、面③新增 `--latency-ratio<0` 校验，面④⑤不变 ⇒ Y 档 `0.87.0 → 0.88.0`。验证：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；10 XML 真机全链路（sample→gen→run→cmp→rpt）529 形态/0 差异，v1/v2 报表逐单元格 0 差异、删全部 cmp.txt/perf.csv 后报表仍 0 差异。**收口真值**：`release:` 提交 `a055e3b`（全 `a055e3bd3f7c3750791ed762a6bd650ce0f6e0df`）＋轻量 tag `v0.88.0`，本地/远端四值逐项相等；上版 v0.87.0 真值 `5f87bb3`（全 `5f87bb312512f638f14f420338d6e59c3d69a85b`）已随本轮回填。完整理由见 `docs/requirements.md` 十四节「变更记录」310–312。
 >
@@ -738,9 +740,13 @@ imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
 | run | `--sql-dir` / `--report` | 必填 | SQL 文件集目录 / JSONL 报告路径 |
 | run | `--repeat` / `--warmup` | `5` / `1` | 计时次数 / 预热次数 |
 | run | `--digest-only` / `--fail-fast` | false | 只存摘要 / 首错即停 |
+| baseline/bl | `-t` / `--to-table` | 必填 | 两库基线校验：左表 / 右表（顺序无关全表摘要，与 `compare data` 同核心） |
+| baseline/bl | `--fail-on-diff` / `--ignore-columns` | false / 空 | 基线不一致 exit 3 / 摘要时剔除易变列 |
+| baseline/bl | `-E/-h/-P/-D/-u/-p` + `--to-*` | 必填 | 左库 DSN + 右库 DSN（同 `compare data`） |
 | cmp | `--left-report` / `--right-report` | 必填 | 两份 run 报告 |
 | cmp | `--show-same` / `--fail-on-diff` | false | 列出相同项 / 有差异 exit 3 |
-| cmp | `--latency-ratio` | `0` | 性能提示阈值（0=关） |
+| cmp | `--latency-ratio` | `0` | 相对性能阈值（0=关），右侧耗时≥左侧 N 倍 |
+| cmp | `--min-abs-ms` | `0` | 绝对性能阈值（0=关），右侧平均耗时还需≥N 毫秒才标记偏慢；与 `--latency-ratio` 双条件，过滤亚毫秒抖动 |
 | cmp | `--perf-report` | 空（关） | 另写 CSV 性能报告到独立文件（Excel 可直接导入，左右各出平均/最小/中值/最大毫秒 + 耗时比）；默认不输出，不影响退出码 |
 | cmp | `--output` / `-o` | stdout | 差异分析报告输出文件 |
 | report/rpt | `--input-dir` / `-i` | 必填 | 根目录，每个直接子目录为一个 XML 的 gen/run/cmp 产物 |
@@ -752,9 +758,14 @@ imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
 | report/rpt | `--fail-on-diff` | false | 任一 XML 有差异则写完报表后 exit 3（CI 门禁，与 cmp 同语义） |
 
 `sqlfuzz report`（别名 `rpt`）的 `--fail-on-diff` 与 cmp 同语义：报表照常写出，随后若任一案例存在至少一处差异（跨所有案例累计）则以退出码 3 结束，不加该选项时恒 exit 0；两者共用 `common.DifferencesError`，CI 门禁退出码语义完全一致。
-| report/rpt | `--latency-ratio` | `0`（关） | 标记偏慢阈值，与 cmp 同名选项一致 |
+| report/rpt | `--latency-ratio` | `0`（关） | 相对性能阈值，与 cmp 同名选项一致 |
+| report/rpt | `--min-abs-ms` | `0`（关） | 绝对性能阈值，与 cmp 同名选项一致（双条件过滤亚毫秒抖动） |
 
 `sqlfuzz report`（别名 `rpt`）是纯离线汇总器：扫描 `out/<xml名>/` 结构（含 `left.jsonl`/`right.jsonl`/`sql/*.sql`），用标准库零依赖生成 xlsx（零第三方依赖、不增大二进制），产出「总览 + 逐语句明细 + 环境与方法」三页，带表头配色、条件绿/红填充、冻结表头与自动筛选；不连库、不重跑 gen/run。相同/差异判定与逐语句耗时由两份 run 报告用与 `sqlfuzz compare` 完全相同的比对核心（`CompareReports`+`BuildPerfReport`）重新计算，**不读取 `cmp.txt`/`perf.csv`**——即使没单独跑过 compare 也能出报表，退出码列也反映真实差异。三处记账与端到端验证见需求文档与 CONTEXT。
+
+**差异归因分类（P2）**：比对核心在 same/diff 判定之外，额外把每处差异归类为 `missing`（单侧缺失）/`one-sided-error`（一侧报错）/`status`（状态或报错信息不一致）/`row-count`（行数不同）/`column-count`（列数不同）/`header`（列名不同）/`row-order`（行序不同，行集合相同仅顺序变化）/`cell-value`（单元格值不同）/`digest`（摘要不同）之一——`EntryVerdict.DiffKind` 与 `CompareResult.DiffKinds` 聚合。`cmp` 文本输出逐条显示归因并给出汇总分布；`rpt` 总览页加 8 个「差异:*」统计列、逐语句明细页加「差异归因」列，`--json-dump` 带 `diff_kinds`。行序变化由「有序比对报差异但行集合（规范化后）相同」判定，与真正的单元格值差异区分。
+
+**基线一致性预检（P0）**：`sqlfuzz baseline`（别名 `bl`）是连库的**阶段 0** 命令，用与 `compare data` 完全相同的顺序无关摘要核心比对两库同名表的全表数据，回答"两库是否起始数据一致"。这是升级验证的前置门禁——若基线不一致，下游所有 SQL 差异都混杂了数据漂移、不可归因于版本。它刻意做成独立命令而非 cmp/rpt 的 flag，以保持后者"纯离线文件过滤器、不连库"的契约；多表场景在脚本里对每张表循环调用即可。配合 `--fail-on-diff`，基线不一致 exit 3，可在信任任何比较结果之前阻断升级。
 
 无子命令的 `imex sqlfuzz`（单次跑完三段、直接双库比对）保留为**已弃用**的兼容路径并给出迁移提示。完整帮助见 `imex sqlfuzz --help` 与各子命令 `--help`，设计与取证见需求文档「变更记录」与 CONTEXT 对应快照节。
 
