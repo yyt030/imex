@@ -74,13 +74,14 @@ type SqlfuzzRunConfig struct {
 	// produce the two reports cmp consumes.
 	Config
 
-	SQLDir     string // directory of SQL files + manifest.jsonl (required)
-	Report     string // path of the JSONL report (required)
-	Repeat     int    // timed executions per statement (avg/min/max/p95 reported)
-	Warmup     int    // untimed warm-up executions per statement
-	Commit     bool   // commit DML transactions instead of rolling back (DML runs once, no repeats)
-	DigestOnly bool   // store a result digest instead of the full normalised rows
-	FailFast   bool   // stop on the first statement error instead of recording it
+	SQLDir         string // directory of SQL files + manifest.jsonl (required)
+	Report         string // path of the JSONL report (required)
+	Repeat         int    // timed executions per statement (avg/min/max/p95 reported)
+	Warmup         int    // untimed warm-up executions per statement
+	Commit         bool   // commit DML transactions instead of rolling back (DML runs once, no repeats)
+	MultiStatement bool   // split each .sql file into multiple statements at line-end semicolons
+	DigestOnly     bool   // store a result digest instead of the full normalised rows
+	FailFast       bool   // stop on the first statement error instead of recording it
 }
 
 // NewSqlfuzzRunConfig seeds the run command's defaults.

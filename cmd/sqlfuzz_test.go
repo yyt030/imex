@@ -146,7 +146,7 @@ func TestSqlfuzzGenHelpHasRequiredFlags(t *testing.T) {
 
 func TestSqlfuzzRunHelpHasRequiredFlags(t *testing.T) {
 	cmd := newSqlfuzzRunCmd()
-	for _, name := range []string{"sql-dir", "report", "repeat", "warmup", "commit", "digest-only", "fail-fast", "engine", "host", "database"} {
+	for _, name := range []string{"sql-dir", "report", "repeat", "warmup", "commit", "multi-statement", "digest-only", "fail-fast", "engine", "host", "database"} {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Errorf("run missing flag --%s", name)
 		}

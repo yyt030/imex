@@ -1868,3 +1868,21 @@ done
 - **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 MySQL8 默认模式 UPDATE repeat=3 零污染、commit 模式 0→1→2 每次单次提交、影响行数 SAME/DIFF 归因正确、帮助覆盖率与 oracle run 段逐字节 MATCH。
 - **记账回填**：上版 v0.92.0 收口真值 `79bb2b3`（全 `79bb2b3615791d03b8245cb0b6c604dadb685aeb`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.93.0`）待 push 后随下一轮回填。
 - **状态**：v0.93.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。
+
+## 代码轮快照 — 327（2026-12-20，sqlfuzz run --multi-statement 多语句文件切分）
+
+- **触发**：用户先问「现在是否可以省掉 gen 步骤，而从日常积累的 sql 中替代？」→「什么是整目录单文件模式」→「方向a实现下。多sql的切分是按照行位的分号+换行」。确认方向 A（多语句文件自动切分），方向 B（整目录就一文件）为伪需求（当前已支持）。
+- **评估前提**：run/cmp/rpt 均不硬依赖 gen/manifest——run 无 manifest 时用文件名 stem 取 id/seq（`sqlfuzz_run.go:108-115`），cmp 按 `(ID,Seq)`/SQLSHA256 配对，rpt 仅数 `sql/*.sql`；实测手工 SQL 目录直接 run→cmp→rpt 全通，并真实捕获「行序不同」差异。
+- **内容**：新增 `internal/sqlfuzz/split.go` `SplitSQLStatements`——按「行尾分号+换行」切分，最小状态机感知单/双引号、反引号标识符、行注释（`-- `/`#`）、块注释（`/* */`），这些内部的分号不切；行尾分号后允许空白/行注释；剥离开头纯注释行、丢弃空语句、EOF 无分号也返回；CREATE PROCEDURE / DELIMITER 不在范围。`SqlfuzzRunConfig.MultiStatement` + run `--multi-statement`（默认 false），开启时每文件切出的每条语句独立成 case，id=`<file-id>#<n>`、seq=`base*1000+n`。
+- **契约**：面①帮助面变（run Long+flag、oracle note 68+run 段重取、help_zh 映射、README 选项表）、面②产物字节变（多语句模式新增 case）、面③④⑤不变 ⇒ Y 档 minor，挂 `0.93.0 → 0.94.0`。
+- **验证**：`TestSplitSQLStatements` 12 子用例（行尾分号/尾随空白/字符串与标识符内分号/多行语句/行注释与块注释内分号/空与纯注释片段/EOF 无分号/DML 混合）、`TestSqlfuzzRunHelpHasRequiredFlags` 含 multi-statement；gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 MySQL8/OB 多语句文件（5 条：注释头、带行尾注释、多行 JOIN、字符串内分号、GROUP BY）切出 5 case、id daily#1..5、跨库 cmp 5 相同 0 差异 exit 0；不开开关整文件当 1 条报 1064；oracle run 段逐字节 MATCH。
+- **状态**：v0.94.0 已发版（release commit + 轻量 tag + push origin/main，HEAD 见本版发版快照）；本轮代码已收口。
+
+## 发版快照 — v0.94.0（2026-12-20，代码轮 327 --multi-statement 多语句切分）
+
+- **触发**：用户「发版」。单笔 `release:` 提交收口 327 代码轮 + 三处记账（纪律 8）。
+- **内容**：sqlfuzz run 新增 `--multi-statement`（默认关），按「行尾分号+换行」把单个 .sql 切多条、每条独立成 case（id=`<文件id>#<n>`、seq=base*1000+n，cmp 跨库可配对），最小状态机感知引号/标识符/行注释/块注释内分号不切；run/cmp/rpt 均不硬依赖 gen/manifest，手工 SQL 目录无需 XML/sample/gen 直接 run→cmp→rpt。详见 requirements 327。
+- **契约**：面①帮助面变（run Long+flag、oracle note 68+run 段重取、help_zh、README 选项表）、面②产物字节变（多语句模式新增 case），面③退出码、面④ IMEX_*、面⑤服务端语句不变 ⇒ Y 档 minor `0.93.0 → 0.94.0`。
+- **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿、`TestSplitSQLStatements` 12 子用例；真机 MySQL8↔OB 4.4.2.1 多语句文件 5 条切分正确、跨库 cmp 5 相同/0 差异、不开开关整文件当 1 条报 1064、帮助覆盖率与 oracle run 段逐字节 MATCH。
+- **记账回填**：上版 v0.93.0 收口真值 `9ffa3a7`（全 `9ffa3a7cdc2431c610b93c71b66c3dedf6216c3e`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.94.0`）待 push 后随下一轮回填。
+- **状态**：v0.94.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,12 @@ Pass --commit to commit DML transactions instead of rolling them back, persistin
 the writes. A commit mutates the data and makes affected-row counts non-idempotent,
 so committed DML runs exactly once: --warmup and --repeat are ignored for it.
 SELECT is read-only and keeps the --warmup/--repeat schedule in both modes.
+
+By default one .sql file is one statement. Pass --multi-statement to let a file
+hold several statements separated by a semicolon at the end of a line (trailing
+whitespace or a line comment is fine; semicolons inside strings, identifiers or
+comments are ignored). Each statement becomes its own report case with id
+"<file-id>#<n>", so a hand-built SQL directory needs no XML, sample or manifest.
 
 Run deliberately connects to one database. To compare two databases, run this
 command twice — once per side — and pass the two reports to sqlfuzz compare. Every
@@ -77,6 +84,7 @@ func registerSqlfuzzRunFlags(cmd *cobra.Command, cfg *config.SqlfuzzRunConfig) {
 	f.IntVar(&cfg.Repeat, "repeat", config.DefaultSqlfuzzRepeat, "Timed executions per statement (avg/min/max/p95)")
 	f.IntVar(&cfg.Warmup, "warmup", config.DefaultSqlfuzzWarmup, "Untimed warm-up executions per statement")
 	f.BoolVar(&cfg.Commit, "commit", false, "Commit DML transactions instead of rolling back (DML runs once, no repeats)")
+	f.BoolVar(&cfg.MultiStatement, "multi-statement", false, "Split each .sql file into statements at line-end semicolons")
 	f.BoolVar(&cfg.DigestOnly, "digest-only", false, "Store a result digest instead of the full normalised rows")
 	f.BoolVar(&cfg.FailFast, "fail-fast", false, "Stop on the first statement error instead of recording it")
 }
@@ -143,41 +151,61 @@ func runSqlfuzzRun(cmd *cobra.Command, cfg *config.SqlfuzzRunConfig) error {
 		if err != nil {
 			return errors.Wrapf(err, "failed to read %s", path)
 		}
-		sqlText := strings.TrimSpace(string(sqlBytes))
-		if sqlText == "" {
+		text := strings.TrimSpace(string(sqlBytes))
+		if text == "" {
 			continue
 		}
-		id, seq := sqlfuzz.IDSeqFromFileName(base)
+		baseID, baseSeq := sqlfuzz.IDSeqFromFileName(base)
 		if entry, ok := byFile[base]; ok {
-			id, seq = entry.ID, entry.Seq
+			baseID, baseSeq = entry.ID, entry.Seq
 		}
 
-		res := sqlfuzz.RunRepeated(execCtx, db, sqlText, cfg.Warmup, cfg.Repeat, cfg.Commit)
-		rc := sqlfuzz.ReportCase{
-			ID:           id,
-			Seq:          seq,
-			SQLSHA256:    sqlfuzz.Sha256Text(sqlText),
-			SQL:          sqlText,
-			Kind:         res.Kind,
-			Status:       res.Status,
-			ElapsedMS:    res.Stats,
-			RowsAffected: res.RowsAffected,
-			Error:        res.ErrorText,
+		// In multi-statement mode a file may hold several statements separated
+		// by line-end semicolons. Each becomes its own report case; id/seq are
+		// derived from the file's (id,seq) plus a 1-based statement index so
+		// cmp can pair them across the two databases.
+		statements := []string{text}
+		if cfg.MultiStatement {
+			statements = sqlfuzz.SplitSQLStatements(text)
 		}
-		if res.Kind.IsDML() {
-			// DML has no result set; RowsAffected is the representative outcome.
-		} else if cfg.DigestOnly {
-			rc.RowsDigest = sqlfuzz.RowsDigest(res.Columns, res.Rows)
-		} else {
-			rc.Columns = res.Columns
-			rc.Rows = res.Rows
-		}
-		cases = append(cases, rc)
+		for stmtIdx, sqlText := range statements {
+			sqlText = strings.TrimSpace(sqlText)
+			if sqlText == "" {
+				continue
+			}
+			id, seq := baseID, baseSeq
+			if cfg.MultiStatement {
+				id = fmt.Sprintf("%s#%d", baseID, stmtIdx+1)
+				seq = baseSeq*1000 + stmtIdx + 1
+			}
 
-		if res.Status == "error" {
-			common.Logger.Warn("sqlfuzz run statement error", "file", base, "error", res.ErrorText)
-			if cfg.FailFast {
-				return errors.Errorf("statement %s failed: %s", base, res.ErrorText)
+			res := sqlfuzz.RunRepeated(execCtx, db, sqlText, cfg.Warmup, cfg.Repeat, cfg.Commit)
+			rc := sqlfuzz.ReportCase{
+				ID:           id,
+				Seq:          seq,
+				SQLSHA256:    sqlfuzz.Sha256Text(sqlText),
+				SQL:          sqlText,
+				Kind:         res.Kind,
+				Status:       res.Status,
+				ElapsedMS:    res.Stats,
+				RowsAffected: res.RowsAffected,
+				Error:        res.ErrorText,
+			}
+			if res.Kind.IsDML() {
+				// DML has no result set; RowsAffected is the representative outcome.
+			} else if cfg.DigestOnly {
+				rc.RowsDigest = sqlfuzz.RowsDigest(res.Columns, res.Rows)
+			} else {
+				rc.Columns = res.Columns
+				rc.Rows = res.Rows
+			}
+			cases = append(cases, rc)
+
+			if res.Status == "error" {
+				common.Logger.Warn("sqlfuzz run statement error", "file", base, "stmt", stmtIdx+1, "error", res.ErrorText)
+				if cfg.FailFast {
+					return errors.Errorf("statement %s#%d failed: %s", base, stmtIdx+1, res.ErrorText)
+				}
 			}
 		}
 	}

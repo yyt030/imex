@@ -762,6 +762,7 @@
 
 # Re-baselined note 66 (2026-12-20): sqlfuzz now supports INSERT/UPDATE/DELETE in addition to SELECT (user "现在实现的是select。增删改也实现下"; confirmed choice: compare by affected-row count + status + timing, and execute DML inside a transaction that is ALWAYS rolled back). ParseMapper now parses all four <select>/<insert>/<update>/<delete> bodies into Mapper.Statements (Selects kept as a SELECT-only subset), each Statement carries a Kind. Statement kind is detected from the leading SQL keyword (ClassifySQL, comment/hint aware): SELECT/WITH use QueryContext and compare result sets as before; INSERT/UPDATE/DELETE use BeginTx+ExecContext+RowsAffected+deferred Rollback per execution, so repeats are idempotent and neither database is mutated. ReportCase gains omitempty Kind/RowsAffected fields (SELECT-era reports stay byte-compatible). CompareReports gains DiffKindRowsAffected ("影响行数不同"): DML pairs compare affected counts (status errors still take the existing one-sided-error path), SELECT pairs are unchanged; cmp terminal shows 影响行数, report Excel 总览 gains 差异:影响行数 and 明细 gains 类型/左影响行数/右影响行数, Markdown 总览 gains 影响行数差异. Generate skips <selectKey>, --select-id now filters any statement id, safeID empty fallback is "stmt". perf.csv is UNCHANGED (affected rows are a correctness dimension, like DiffKind, not written to perf.csv). Help text CHANGED: `## sqlfuzz gen` and `## sqlfuzz run` bodies regenerated verbatim under LC_ALL=C (Long text now documents DML, --select-id usage updated); help_zh_text.go maps updated. Exit codes, IMEX_* env, and server statements unchanged. Y-档 minor, pending release. See requirements.md 324 and CONTEXT.md.
 # Re-baselined note 67 (2026-12-20): sqlfuzz run gained --commit (default false). In the default rollback mode DML runs inside a transaction that is always rolled back and keeps the --warmup/--repeat schedule (idempotent, comparable affected-row counts). With --commit the DML transaction is committed instead, persisting the writes; because a commit mutates data and makes affected-row counts non-idempotent, committed DML runs exactly once (effectiveRuns forces warmup=0, repeat=1) while SELECT keeps the schedule in both modes. SqlfuzzRunConfig gains Commit bool; RunRepeated/runOnce/runOnceDML take a commit flag; the deferred Rollback is kept on both paths (harmless ErrTxDone after Commit). Help text CHANGED: the `## sqlfuzz run` body was regenerated verbatim under LC_ALL=C (Long text documents --commit, flag list gains --commit); help_zh_text.go maps updated. Runtime output for SELECT and default DML, exit codes, IMEX_* env, report/compare artifacts and server statements unchanged. Y-档 minor, pending release. See requirements.md 325 and CONTEXT.md.
+# Re-baselined note 68 (2026-12-20): sqlfuzz run gained --multi-statement (default false). When enabled, each .sql file is split into multiple statements at a semicolon at the end of a line (trailing whitespace or a line comment `-- ...` / `#...` allowed; semicolons inside strings, quoted identifiers, line comments or block comments are ignored). Each statement becomes its own report case with id "<file-id>#<n>" and seq base*1000+n so cmp pairs them across the two databases; a hand-built SQL directory therefore needs no XML, sample or manifest. New internal/sqlfuzz/split.go SplitSQLStatements with a small state machine (quote/identifier/block-comment aware, no CREATE PROCEDURE/DELIMITER support) and split_test.go covering line-end semicolons, string/comment semicolons, multi-line statements, empty/comment fragments and EOF-without-semicolon. SqlfuzzRunConfig gains MultiStatement bool; run's per-file loop splits when enabled and ids each case with #<n>. Help text CHANGED: the `## sqlfuzz run` body was regenerated verbatim under LC_ALL=C (Long documents --multi-statement, flag list gains --multi-statement); help_zh_text.go maps updated. Server statements, exit codes, IMEX_* env and single-statement artifacts unchanged. Y-档 minor, pending release. See requirements.md 327 and CONTEXT.md.
 
 ## compare
 
@@ -2612,6 +2613,12 @@ the writes. A commit mutates the data and makes affected-row counts non-idempote
 so committed DML runs exactly once: --warmup and --repeat are ignored for it.
 SELECT is read-only and keeps the --warmup/--repeat schedule in both modes.
 
+By default one .sql file is one statement. Pass --multi-statement to let a file
+hold several statements separated by a semicolon at the end of a line (trailing
+whitespace or a line comment is fine; semicolons inside strings, identifiers or
+comments are ignored). Each statement becomes its own report case with id
+"<file-id>#<n>", so a hand-built SQL directory needs no XML, sample or manifest.
+
 Run deliberately connects to one database. To compare two databases, run this
 command twice — once per side — and pass the two reports to sqlfuzz compare. Every
 SQL file is executed --warmup times untimed, then --repeat times timed; the
@@ -2642,6 +2649,7 @@ Flags:
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
   -m, --messages string                 Log/error file; the JSONL report goes to --report
+      --multi-statement                 Split each .sql file into statements at line-end semicolons
   -p, --password string                 Database password (also IMEX_PASSWORD)
   -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
       --repeat int                      Timed executions per statement (avg/min/max/p95) (default 5)
