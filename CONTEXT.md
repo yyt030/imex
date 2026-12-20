@@ -1843,3 +1843,28 @@ done
 - **验证**：`TestRound2`、xlsx 15 号样式、perf 断言 3.00；gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 10 XML 529 shapes/0 diff，四展示面一致（perf.csv 1.39、Excel 1.46/1.39、Markdown 1.46/1.28/1.35、终端 1.39 倍）、倍数语义未变。
 - **记账回填**：上版 v0.91.0 收口真值 `fc726ca`（全 `fc726ca2dadd9a837725d99dd1062cb562300da2`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.92.0`）待 push 后随下一轮回填。
 - **状态**：v0.92.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。
+
+## 代码轮快照 — 324（2026-12-20，sqlfuzz 支持增删改）
+
+- **触发**：用户「现在实现的是select。增删改也实现下」，确认卡选「影响行数+状态+耗时」+「事务内执行并回滚」。
+- **内容**：六层打通 DML——解析（insert/update/delete → Statement.Kind，Mapper.Statements 全集）、生成（gen 用 Statements、select-id 泛化、跳过 selectKey、safeID→stmt）、执行（ClassifySQL 首关键字分流；DML 走 BeginTx+ExecContext+RowsAffected+defer Rollback，每执行独立事务回滚，repeat 幂等零污染）、数据（ReportCase 加 omitempty Kind/RowsAffected）、比对（DiffKindRowsAffected 影响行数不同，DML 比对影响行数、status 报错仍走原路径）、展示（cmp 影响行数、Excel 总览差异:影响行数+明细类型/影响行数、Markdown 影响行数差异；perf.csv 不变）。
+- **契约**：面①帮助面变（oracle note 66 + gen/run 重取 + help_zh）、面②产物字节变（run JSONL/cmp/Excel/Markdown）、面③退出码不变、面④ IMEX_*、面⑤服务端语句不变 ⇒ Y 档 minor，挂 `0.92.0 → 0.93.0`。
+- **验证**：TestParseMapperDML/TestGenerateSkipsSelectKey/TestGenerateDMLFiles/TestClassifySQL/TestCompareDMLRowsAffected/TestCompareDMLStatusWins；gofmt/`git diff --check`/vet 净、`go test -race` 绿；真机双库 DML E2E 验证影响行数一致 SAME/不一致 DIFF、回滚零污染。
+- **状态**：v0.93.0 已发版（release commit + 轻量 tag + push origin/main，HEAD 见本版发版快照）；本轮代码已收口。
+
+## 代码轮快照 — 325（2026-12-20，sqlfuzz run 新增 --commit）
+
+- **触发**：用户「增删改事务默认不提交，也要提供提交的选项。默认不提交可重复执行。提交的话，执行单次不重复执行」。
+- **内容**：`SqlfuzzRunConfig` 加 `Commit bool`、注册 `--commit` flag；`RunRepeated`/`runOnce`/`runOnceDML` 加 commit 参数；新增 `effectiveRuns` 纯函数——默认回滚模式 DML 保持 warmup/repeat 调度（幂等、零污染），commit 模式 DML 强制单次（warmup=0/repeat=1）并 `tx.Commit()`，`defer Rollback` 两路径保留；SELECT 只读两模式均保持调度。帮助面：run Long 文本 + flag usage、help_zh_text.go 映射、oracle note 67 + run 段重取、README 选项表。
+- **契约**：面①帮助面变（oracle note 67 + run 重取 + help_zh + README）、面②产物字节默认模式不变/commit 模式 elapsed_ms 单次采样（结构不变）、面③退出码不变、面④ IMEX_*、面⑤服务端语句不变 ⇒ Y 档 minor，挂 `0.92.0 → 0.93.0`。
+- **验证**：`TestEffectiveRunsCommitMode`；gofmt/`git diff --check`/vet 净、`go test -race` 全绿；真机 MySQL8 默认模式 UPDATE（repeat=3/warmup=1）数据 0 零污染、commit 模式数据 0→1→2 每次单次提交，报告 rows_affected=1。
+- **状态**：v0.93.0 已发版（release commit + 轻量 tag + push origin/main，HEAD 见本版发版快照）；本轮代码已收口。
+
+## 发版快照 — v0.93.0（2026-12-20，代码轮 324 DML 支持 + 325 --commit）
+
+- **触发**：用户「发版」。单笔 `release:` 提交收口 324/325 两轮代码轮 + oracle note 66/67 + 三处记账（纪律 8）。
+- **内容**：sqlfuzz 全链路支持 INSERT/UPDATE/DELETE（ClassifySQL 首关键字分流、DML 事务回滚零污染、影响行数比对 DiffKindRowsAffected、cmp/Excel/Markdown 加影响行数展示），并新增 `run --commit`（DML 事务提交持久化、强制单次执行 warmup=0/repeat=1；SELECT 两模式保持调度；默认回滚+可重复）。详见 requirements 324/325。
+- **契约**：面①帮助面变（oracle note 66/67 + gen/run 段重取 + help_zh + README 选项表）、面②产物字节变（run JSONL/cmp/Excel/Markdown 加影响行数），面③退出码、面④ IMEX_*、面⑤服务端语句不变 ⇒ Y 档 minor `0.92.0 → 0.93.0`。
+- **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿；真机 MySQL8 默认模式 UPDATE repeat=3 零污染、commit 模式 0→1→2 每次单次提交、影响行数 SAME/DIFF 归因正确、帮助覆盖率与 oracle run 段逐字节 MATCH。
+- **记账回填**：上版 v0.92.0 收口真值 `79bb2b3`（全 `79bb2b3615791d03b8245cb0b6c604dadb685aeb`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.93.0`）待 push 后随下一轮回填。
+- **状态**：v0.93.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。

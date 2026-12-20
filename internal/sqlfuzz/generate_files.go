@@ -117,7 +117,7 @@ func GenerateFilesWithMode(dir string, rng *rand.Rand, sampler *Sampler, stmts [
 }
 
 // safeID strips characters that would be awkward or unsafe in a file name,
-// keeping the mapper's id readable. Empty ids become "select".
+// keeping the mapper's id readable. Empty ids become "stmt".
 func safeID(id string) string {
 	id = strings.TrimSpace(id)
 	var b strings.Builder
@@ -130,7 +130,7 @@ func safeID(id string) string {
 	}
 	out := b.String()
 	if out == "" {
-		return "select"
+		return "stmt"
 	}
 	return out
 }

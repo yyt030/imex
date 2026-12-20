@@ -25,14 +25,25 @@ func newSqlfuzzRunCmd() *cobra.Command {
 		Use:   "run",
 		Short: "Execute a generated SQL file set on one database and write a report",
 		Long: `Execute every SQL file in --sql-dir against a single database and write a
-JSONL report (one case per line) with status, wall-clock timings (avg/min/max/p95
-in ms) and the normalised result set.
+JSONL report (one case per line) with status, statement kind, wall-clock timings
+(avg/min/max/p95 in ms) and the representative outcome.
+
+Statement kind is detected from the leading SQL keyword. SELECT/WITH are run as
+queries and record the normalised result set; INSERT/UPDATE/DELETE are run inside
+a transaction, recording the affected-row count. By default the transaction is
+ALWAYS rolled back, so nothing is persisted and every repeat is idempotent —
+affected-row counts and timings stay comparable across the two databases.
+
+Pass --commit to commit DML transactions instead of rolling them back, persisting
+the writes. A commit mutates the data and makes affected-row counts non-idempotent,
+so committed DML runs exactly once: --warmup and --repeat are ignored for it.
+SELECT is read-only and keeps the --warmup/--repeat schedule in both modes.
 
 Run deliberately connects to one database. To compare two databases, run this
 command twice — once per side — and pass the two reports to sqlfuzz compare. Every
 SQL file is executed --warmup times untimed, then --repeat times timed; the
-first successful result set is kept as the representative outcome. A SQL error
-is recorded in the report, not fatal, so one side erroring and the other not is
+first successful outcome is kept as the representative result. A SQL error is
+recorded in the report, not fatal, so one side erroring and the other not is
 itself a finding.
 
 By default the full normalised rows are stored so sqlfuzz compare can point at the first
@@ -65,6 +76,7 @@ func registerSqlfuzzRunFlags(cmd *cobra.Command, cfg *config.SqlfuzzRunConfig) {
 	f.StringVar(&cfg.Report, "report", "", "Path of the JSONL report (required)")
 	f.IntVar(&cfg.Repeat, "repeat", config.DefaultSqlfuzzRepeat, "Timed executions per statement (avg/min/max/p95)")
 	f.IntVar(&cfg.Warmup, "warmup", config.DefaultSqlfuzzWarmup, "Untimed warm-up executions per statement")
+	f.BoolVar(&cfg.Commit, "commit", false, "Commit DML transactions instead of rolling back (DML runs once, no repeats)")
 	f.BoolVar(&cfg.DigestOnly, "digest-only", false, "Store a result digest instead of the full normalised rows")
 	f.BoolVar(&cfg.FailFast, "fail-fast", false, "Stop on the first statement error instead of recording it")
 }
@@ -140,17 +152,21 @@ func runSqlfuzzRun(cmd *cobra.Command, cfg *config.SqlfuzzRunConfig) error {
 			id, seq = entry.ID, entry.Seq
 		}
 
-		res := sqlfuzz.RunRepeated(execCtx, db, sqlText, cfg.Warmup, cfg.Repeat)
+		res := sqlfuzz.RunRepeated(execCtx, db, sqlText, cfg.Warmup, cfg.Repeat, cfg.Commit)
 		rc := sqlfuzz.ReportCase{
-			ID:        id,
-			Seq:       seq,
-			SQLSHA256: sqlfuzz.Sha256Text(sqlText),
-			SQL:       sqlText,
-			Status:    res.Status,
-			ElapsedMS: res.Stats,
-			Error:     res.ErrorText,
+			ID:           id,
+			Seq:          seq,
+			SQLSHA256:    sqlfuzz.Sha256Text(sqlText),
+			SQL:          sqlText,
+			Kind:         res.Kind,
+			Status:       res.Status,
+			ElapsedMS:    res.Stats,
+			RowsAffected: res.RowsAffected,
+			Error:        res.ErrorText,
 		}
-		if cfg.DigestOnly {
+		if res.Kind.IsDML() {
+			// DML has no result set; RowsAffected is the representative outcome.
+		} else if cfg.DigestOnly {
 			rc.RowsDigest = sqlfuzz.RowsDigest(res.Columns, res.Rows)
 		} else {
 			rc.Columns = res.Columns

@@ -19,8 +19,8 @@ type SqlfuzzGenConfig struct {
 	DumpSample     string   // optional path to persist the sampler used (for offline replay)
 
 	Seed            int64  // 0 = current time; fixed seed reproduces a run byte-for-byte
-	IterationsPerID int    // number of random shapes per <select id> (random mode)
-	SelectID        string // restrict generation to one <select id>
+	IterationsPerID int    // number of random shapes per statement id (random mode)
+	SelectID        string // restrict generation to one statement id (select/insert/update/delete)
 	Dedup           bool   // drop duplicate generated SQL (by text) within each id
 
 	GenMode   string // "random" (default) or "exhaustive"
@@ -78,6 +78,7 @@ type SqlfuzzRunConfig struct {
 	Report     string // path of the JSONL report (required)
 	Repeat     int    // timed executions per statement (avg/min/max/p95 reported)
 	Warmup     int    // untimed warm-up executions per statement
+	Commit     bool   // commit DML transactions instead of rolling back (DML runs once, no repeats)
 	DigestOnly bool   // store a result digest instead of the full normalised rows
 	FailFast   bool   // stop on the first statement error instead of recording it
 }

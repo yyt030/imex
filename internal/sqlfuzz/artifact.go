@@ -38,17 +38,22 @@ type ElapsedStats struct {
 // ReportCase is one line of a *.report.jsonl produced by `sqlfuzz run`.
 // Rows carry normalised cells (string or null) so NULL stays distinct from an
 // empty string; DigestOnly mode leaves Rows empty and fills RowsDigest.
+// For DML statements (INSERT/UPDATE/DELETE) Rows is empty and RowsAffected
+// carries the driven row count instead; Kind records the statement type.
+// Both fields are omitempty so SELECT-era reports stay byte-compatible.
 type ReportCase struct {
-	ID         string       `json:"id"`
-	Seq        int          `json:"seq"`
-	SQLSHA256  string       `json:"sql_sha256"`
-	SQL        string       `json:"sql"`
-	Status     string       `json:"status"` // "ok" or "error"
-	ElapsedMS  ElapsedStats `json:"elapsed_ms"`
-	Columns    []string     `json:"columns,omitempty"`
-	Rows       [][]any      `json:"rows,omitempty"`
-	RowsDigest string       `json:"rows_digest,omitempty"`
-	Error      string       `json:"error,omitempty"`
+	ID           string        `json:"id"`
+	Seq          int           `json:"seq"`
+	SQLSHA256    string        `json:"sql_sha256"`
+	SQL          string        `json:"sql"`
+	Kind         StatementKind `json:"kind,omitempty"`
+	Status       string        `json:"status"` // "ok" or "error"
+	ElapsedMS    ElapsedStats  `json:"elapsed_ms"`
+	Columns      []string      `json:"columns,omitempty"`
+	Rows         [][]any       `json:"rows,omitempty"`
+	RowsDigest   string        `json:"rows_digest,omitempty"`
+	RowsAffected *int64        `json:"rows_affected,omitempty"`
+	Error        string        `json:"error,omitempty"`
 }
 
 // WriteManifest writes manifest.jsonl into dir. Entries keep their order.

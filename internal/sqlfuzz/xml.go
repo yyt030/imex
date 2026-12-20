@@ -9,18 +9,21 @@ import (
 )
 
 // Mapper is a parsed MyBatis mapper file: its namespace, the reusable <sql>
-// fragments, and the ordered list of <select> statements.
+// fragments, and the ordered list of statements. Statements holds every
+// supported statement (SELECT and DML) in document order; Selects is kept as a
+// backward-compatible subset containing only SELECT statements.
 type Mapper struct {
-	Namespace string
-	Refs      map[string]*Node
-	Selects   []*Statement
+	Namespace  string
+	Refs       map[string]*Node
+	Selects    []*Statement // backward-compatible subset: SELECT only
+	Statements []*Statement // all supported statements (SELECT + INSERT/UPDATE/DELETE)
 }
 
 // ParseMapper parses the XML into a Mapper. It uses a token stream rather than
-// unmarshalling into a struct because a <select> body is mixed content: literal
+// unmarshalling into a struct because a statement body is mixed content: literal
 // SQL text and dynamic tags interleave, and their order is exactly what the
-// generator must preserve. Only <sql> and <select> bodies are kept; insert,
-// update, delete, resultMap and cache tags are ignored for now (SELECT only).
+// generator must preserve. <sql>, <select>, <insert>, <update> and <delete>
+// bodies are kept; resultMap, cache and other tags are ignored.
 func ParseMapper(data []byte) (*Mapper, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	// MyBatis mappers are XML 1.0 but occasionally carry a DOCTYPE with an
@@ -58,21 +61,26 @@ func ParseMapper(data []byte) (*Mapper, error) {
 						frag := &Node{Kind: "fragment", Children: child.Children}
 						m.Refs[id] = frag
 					}
-				case "select":
+				case "select", "insert", "update", "delete":
+					kind := StatementKind(child.Kind)
 					st := &Statement{
 						ID:   child.Attrs["id"],
+						Kind: kind,
 						Root: &Node{Kind: "fragment", Children: child.Children},
 						Refs: m.Refs,
 					}
-					m.Selects = append(m.Selects, st)
+					m.Statements = append(m.Statements, st)
+					if kind == StmtSelect {
+						m.Selects = append(m.Selects, st)
+					}
 				}
 			}
 			// A mapper file has a single root; stop after it.
 			return m, nil
 		}
 	}
-	if len(m.Selects) == 0 {
-		return nil, fmt.Errorf("no <select> statements found in mapper")
+	if len(m.Statements) == 0 {
+		return nil, fmt.Errorf("no <select>/<insert>/<update>/<delete> statements found in mapper")
 	}
 	return m, nil
 }

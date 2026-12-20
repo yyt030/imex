@@ -51,7 +51,7 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 	overviewHeaders := []string{
 		"XML 文件", "场景", "动态标签", "select数", "gen形态数", "左run语句", "右run语句",
 		"cmp相同", "cmp差异", "cmp总数", "退出码", "左均毫秒", "右均毫秒", "平均耗时比", "标记偏慢", "结果相同行",
-		"差异:行数", "差异:列数", "差异:列名", "差异:行序", "差异:值", "差异:缺失", "差异:报错", "差异:摘要",
+		"差异:行数", "差异:列数", "差异:列名", "差异:行序", "差异:值", "差异:缺失", "差异:报错", "差异:摘要", "差异:影响行数",
 	}
 	rows = append(rows, headerCells(overviewHeaders))
 	headerRow := len(rows) // 1-based row number of the header
@@ -85,6 +85,7 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 			{Value: s.DiffMissing, Style: xlsx.StyleCellRight},
 			{Value: s.DiffError, Style: xlsx.StyleCellRight},
 			{Value: s.DiffDigest, Style: xlsx.StyleCellRight},
+			{Value: s.DiffRowsAffected, Style: xlsx.StyleCellRight},
 		})
 	}
 	// totals row
@@ -112,6 +113,7 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 		data.DiffKinds[DiffKindHeader], data.DiffKinds[DiffKindRowOrder],
 		data.DiffKinds[DiffKindCellValue], data.DiffKinds[DiffKindMissing],
 		data.DiffKinds[DiffKindOneSidedErr] + data.DiffKinds[DiffKindStatus], data.DiffKinds[DiffKindDigest],
+		data.DiffKinds[DiffKindRowsAffected],
 	}
 	for _, v := range kindTotals {
 		tr = append(tr, cellT(v))
@@ -122,18 +124,19 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 	s1 := xlsx.Sheet{
 		Name:      "总览",
 		Rows:      rows,
-		ColWidths: []float64{17, 14, 34, 10, 11, 11, 11, 10, 10, 10, 9, 11, 11, 11, 11, 12, 11, 11, 11, 11, 9, 11, 11, 11},
+		ColWidths: []float64{17, 14, 34, 10, 11, 11, 11, 10, 10, 10, 9, 11, 11, 11, 11, 12, 11, 11, 11, 11, 9, 11, 11, 11, 14},
 		FreezeRow: headerRow,
 	}
 	if len(data.Summary) > 0 {
-		s1.AutoFilter = fmt.Sprintf("A%d:X%d", headerRow, headerRow+len(data.Summary))
+		s1.AutoFilter = fmt.Sprintf("A%d:Y%d", headerRow, headerRow+len(data.Summary))
 	}
 	_ = lastRow
 
 	// ---- Sheet 2: 逐语句明细 ----
 	var drows [][]xlsx.Cell
 	dheaders := []string{
-		"XML 文件", "场景", "语句ID", "序号", "左均毫秒", "左最小毫秒", "左中值毫秒", "左最大毫秒",
+		"XML 文件", "场景", "语句ID", "序号", "类型", "左影响行数", "右影响行数",
+		"左均毫秒", "左最小毫秒", "左中值毫秒", "左最大毫秒",
 		"右均毫秒", "右最小毫秒", "右中值毫秒", "右最大毫秒", "耗时比", "结果相同", "差异归因", "标记偏慢", "备注",
 	}
 	drows = append(drows, headerCells(dheaders))
@@ -151,6 +154,9 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 			{Value: d.Scene, Style: xlsx.StyleCellWrap},
 			{Value: d.StmtID, Style: xlsx.StyleCellWrap},
 			{Value: d.Seq, Style: xlsx.StyleCellRight},
+			{Value: string(d.Kind), Style: xlsx.StyleCell},
+			{Value: d.LeftAffected, Style: xlsx.StyleCellRight},
+			{Value: d.RightAffected, Style: xlsx.StyleCellRight},
 			{Value: roundMs3(parseF(d.LeftAvg)), Style: xlsx.StyleNum3Right},
 			{Value: roundMs3(parseF(d.LeftMin)), Style: xlsx.StyleNum3Right},
 			{Value: roundMs3(parseF(d.LeftMedian)), Style: xlsx.StyleNum3Right},
@@ -169,11 +175,11 @@ func renderXLSX(data *ReportData, opts RenderReportOptions) error {
 	s2 := xlsx.Sheet{
 		Name:      "逐语句明细",
 		Rows:      drows,
-		ColWidths: []float64{17, 14, 18, 7, 11, 11, 11, 11, 11, 11, 11, 11, 9, 10, 13, 10, 14},
+		ColWidths: []float64{17, 14, 18, 7, 9, 13, 13, 11, 11, 11, 11, 11, 11, 11, 11, 9, 10, 13, 10, 14},
 		FreezeRow: 1,
 	}
 	if len(data.Details) > 0 {
-		s2.AutoFilter = fmt.Sprintf("A1:Q%d", len(data.Details)+1)
+		s2.AutoFilter = fmt.Sprintf("A1:T%d", len(data.Details)+1)
 	}
 
 	sheets := []xlsx.Sheet{s1, s2}
@@ -263,12 +269,12 @@ func renderMarkdown(data *ReportData, opts RenderReportOptions) error {
 		b.WriteString("> " + opts.EnvNote + "\n\n")
 	}
 	b.WriteString("## 一、总览\n\n")
-	b.WriteString("| XML | 场景 | 动态标签 | select数 | gen形态 | 左run | 右run | cmp相同 | cmp差异 | 退出码 | 左均ms | 右均ms | 耗时比 |\n")
-	b.WriteString("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	b.WriteString("| XML | 场景 | 动态标签 | select数 | gen形态 | 左run | 右run | cmp相同 | cmp差异 | 退出码 | 左均ms | 右均ms | 耗时比 | 影响行数差异 |\n")
+	b.WriteString("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, s := range data.Summary {
-		fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %s | %s | %.2f |\n",
+		fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %s | %s | %.2f | %d |\n",
 			s.XML, s.Scene, s.Tags, s.Selects, s.Shapes, s.LeftCases, s.RightCases,
-			s.CmpSame, s.CmpDiff, s.ExitCode, formatMs3(s.LeftAvgMS), formatMs3(s.RightAvgMS), s.RatioAvg)
+			s.CmpSame, s.CmpDiff, s.ExitCode, formatMs3(s.LeftAvgMS), formatMs3(s.RightAvgMS), s.RatioAvg, s.DiffRowsAffected)
 	}
 	tot := map[string]int{}
 	for _, s := range data.Summary {
@@ -279,9 +285,10 @@ func renderMarkdown(data *ReportData, opts RenderReportOptions) error {
 		tot["same"] += s.CmpSame
 		tot["diff"] += s.CmpDiff
 		tot["total"] += s.CmpTotal
+		tot["affected"] += s.DiffRowsAffected
 	}
-	fmt.Fprintf(&b, "| **合计** | %d 个 XML | | **%d** | **%d** | **%d** | **%d** | **%d** | **%d** | 0 | | | |\n\n",
-		len(data.Summary), tot["selects"], tot["shapes"], tot["left"], tot["right"], tot["same"], tot["diff"])
+	fmt.Fprintf(&b, "| **合计** | %d 个 XML | | **%d** | **%d** | **%d** | **%d** | **%d** | **%d** | 0 | | | | **%d** |\n\n",
+		len(data.Summary), tot["selects"], tot["shapes"], tot["left"], tot["right"], tot["same"], tot["diff"], tot["affected"])
 	b.WriteString("## 二、结论\n\n")
 	fmt.Fprintf(&b, "- 共 %d 个 XML、%d 条 select，exhaustive 展开 %d 个 SQL 形态。\n", len(data.Summary), tot["selects"], tot["shapes"])
 	fmt.Fprintf(&b, "- cmp 逐行严格比对：%d 相同、%d 差异。\n", tot["same"], tot["diff"])

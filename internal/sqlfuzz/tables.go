@@ -16,11 +16,12 @@ var tableRefRE = regexp.MustCompile(`(?i)\b(?:from|join|update|into)\s+([^\s,;()
 var reservedTableTokens = map[string]bool{"dual": true}
 
 // ExtractSampleTables returns the table names referenced by a mapper's
-// <select> bodies and reusable <sql> fragments, in first-seen order (case
-// preserved, schema qualifier dropped). sqlfuzz generate uses it to infer
-// --sample-table from the XML itself: the sampler is keyed by bare column
-// name, so any table supplying the needed columns can fill #{}/${} with
-// realistic values. Explicit --sample-table still wins at the caller.
+// statement bodies (SELECT and DML) and reusable <sql> fragments, in
+// first-seen order (case preserved, schema qualifier dropped). sqlfuzz
+// generate uses it to infer --sample-table from the XML itself: the sampler is
+// keyed by bare column name, so any table supplying the needed columns can fill
+// #{}/${} with realistic values. Explicit --sample-table still wins at the caller.
+// The DML paths ("UPDATE t", "INTO t") are already covered by tableRefRE.
 //
 // Dynamic table names (FROM ${t}) are split into substitution nodes by
 // ParseMapper and never appear in text nodes, so they are naturally skipped;
@@ -53,7 +54,7 @@ func ExtractSampleTables(m *Mapper) []string {
 			walk(c)
 		}
 	}
-	for _, st := range m.Selects {
+	for _, st := range m.Statements {
 		if st != nil {
 			walk(st.Root)
 		}

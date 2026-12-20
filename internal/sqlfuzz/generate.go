@@ -43,7 +43,7 @@ func (g *Generator) SetRandom() {
 	g.decisions = randomDecisions{rng: g.rng}
 }
 
-// Generate expands one statement into one concrete SELECT string.
+// Generate expands one statement into one concrete SQL string (SELECT or DML).
 func (g *Generator) Generate(st *Statement) (string, error) {
 	if st == nil || st.Root == nil {
 		return "", fmt.Errorf("empty statement")
@@ -125,6 +125,12 @@ func (g *Generator) render(b *strings.Builder, n *Node, refs map[string]*Node, d
 		}
 	case "foreach":
 		return g.renderForeach(b, n, refs, depth)
+	case "selectKey":
+		// MyBatis <selectKey> (inside <insert>/<update>) emits a nested SELECT
+		// to fetch a generated key. It is not part of the DML statement text
+		// and would produce invalid SQL if rendered inline, so skip it
+		// entirely — just as the JDBC driver does when running the main SQL.
+		return nil
 	case "where":
 		return g.renderTrim(b, n, refs, depth, "WHERE", "AND|OR")
 	case "set":

@@ -48,16 +48,17 @@ func formatMs3(ms float64) string {
 type DiffKind string
 
 const (
-	DiffKindNone        DiffKind = ""                // same
-	DiffKindMissing     DiffKind = "missing"         // statement present on only one side
-	DiffKindOneSidedErr DiffKind = "one-sided-error" // one side errored, the other did not
-	DiffKindStatus      DiffKind = "status"          // both errored but status/message differ
-	DiffKindRowCount    DiffKind = "row-count"       // different number of rows
-	DiffKindColumnCount DiffKind = "column-count"    // different number of columns (or row width)
-	DiffKindHeader      DiffKind = "header"          // column names differ
-	DiffKindRowOrder    DiffKind = "row-order"       // same row set, different order
-	DiffKindCellValue   DiffKind = "cell-value"      // at least one cell value differs
-	DiffKindDigest      DiffKind = "digest"          // digest-only reports: result digests differ
+	DiffKindNone         DiffKind = ""                // same
+	DiffKindMissing      DiffKind = "missing"         // statement present on only one side
+	DiffKindOneSidedErr  DiffKind = "one-sided-error" // one side errored, the other did not
+	DiffKindStatus       DiffKind = "status"          // both errored but status/message differ
+	DiffKindRowCount     DiffKind = "row-count"       // different number of rows
+	DiffKindColumnCount  DiffKind = "column-count"    // different number of columns (or row width)
+	DiffKindHeader       DiffKind = "header"          // column names differ
+	DiffKindRowOrder     DiffKind = "row-order"       // same row set, different order
+	DiffKindCellValue    DiffKind = "cell-value"      // at least one cell value differs
+	DiffKindDigest       DiffKind = "digest"          // digest-only reports: result digests differ
+	DiffKindRowsAffected DiffKind = "rows-affected"   // DML statements: affected-row count differs
 )
 
 // Label returns the Chinese display name for a difference kind. Empty for
@@ -82,6 +83,8 @@ func (k DiffKind) Label() string {
 		return "单元格值不同"
 	case DiffKindDigest:
 		return "结果摘要不同"
+	case DiffKindRowsAffected:
+		return "影响行数不同"
 	default:
 		return ""
 	}
@@ -145,20 +148,23 @@ type CompareResult struct {
 
 // EntryVerdict is one aligned pair of report cases.
 type EntryVerdict struct {
-	ID           string
-	Seq          int
-	Same         bool
-	DiffKind     DiffKind // why the pair differs (DiffKindNone when same)
-	MissingSide  string   // "", "left" or "right"
-	StatusLeft   string
-	StatusRight  string
-	RowDiff      *RowDiff
-	LeftMS       float64 // average, kept for the latency ratio / flag decision
-	RightMS      float64 // average, kept for the latency ratio / flag decision
-	LeftStats    ElapsedStats
-	RightStats   ElapsedStats
-	LatencyRatio float64
-	PerfNote     string // non-empty when the right side is slower than the ratio
+	ID                string
+	Seq               int
+	Same              bool
+	DiffKind          DiffKind      // why the pair differs (DiffKindNone when same)
+	MissingSide       string        // "", "left" or "right"
+	Kind              StatementKind // select / insert / update / delete
+	StatusLeft        string
+	StatusRight       string
+	LeftRowsAffected  *int64 // DML only; nil for SELECT
+	RightRowsAffected *int64
+	RowDiff           *RowDiff
+	LeftMS            float64 // average, kept for the latency ratio / flag decision
+	RightMS           float64 // average, kept for the latency ratio / flag decision
+	LeftStats         ElapsedStats
+	RightStats        ElapsedStats
+	LatencyRatio      float64
+	PerfNote          string // non-empty when the right side is slower than the ratio
 }
 
 // CompareReports aligns two run reports and compares them row by row in order.
@@ -256,14 +262,16 @@ func comparePair(l, r *ReportCase, opts CompareOptions) EntryVerdict {
 		return EntryVerdict{Same: true}
 	}
 	if l == nil {
-		return EntryVerdict{ID: r.ID, Seq: r.Seq, MissingSide: "left", DiffKind: DiffKindMissing, StatusRight: r.Status, RightMS: r.ElapsedMS.Avg, RightStats: r.ElapsedMS}
+		return EntryVerdict{ID: r.ID, Seq: r.Seq, MissingSide: "left", DiffKind: DiffKindMissing, Kind: r.Kind, StatusRight: r.Status, RightRowsAffected: r.RowsAffected, RightMS: r.ElapsedMS.Avg, RightStats: r.ElapsedMS}
 	}
 	if r == nil {
-		return EntryVerdict{ID: l.ID, Seq: l.Seq, MissingSide: "right", DiffKind: DiffKindMissing, StatusLeft: l.Status, LeftMS: l.ElapsedMS.Avg, LeftStats: l.ElapsedMS}
+		return EntryVerdict{ID: l.ID, Seq: l.Seq, MissingSide: "right", DiffKind: DiffKindMissing, Kind: l.Kind, StatusLeft: l.Status, LeftRowsAffected: l.RowsAffected, LeftMS: l.ElapsedMS.Avg, LeftStats: l.ElapsedMS}
 	}
 	v := EntryVerdict{
 		ID: l.ID, Seq: l.Seq,
+		Kind:       l.Kind,
 		StatusLeft: l.Status, StatusRight: r.Status,
+		LeftRowsAffected: l.RowsAffected, RightRowsAffected: r.RowsAffected,
 		LeftMS: l.ElapsedMS.Avg, RightMS: r.ElapsedMS.Avg,
 		LeftStats: l.ElapsedMS, RightStats: r.ElapsedMS,
 	}
@@ -283,6 +291,24 @@ func comparePair(l, r *ReportCase, opts CompareOptions) EntryVerdict {
 	}
 	if l.Status == "error" {
 		v.Same = true
+	} else if l.RowsAffected != nil || r.RowsAffected != nil || l.Kind.IsDML() || r.Kind.IsDML() {
+		// DML outcome: compare the affected-row counts. A driver that cannot
+		// report a count (nil) on one side while the other reports one is a
+		// difference; both nil degrades to "same" (nothing to compare).
+		if l.RowsAffected == nil || r.RowsAffected == nil {
+			if l.RowsAffected != r.RowsAffected {
+				v.RowDiff = &RowDiff{Column: "rows-affected", Left: fmtAffected(l.RowsAffected), Right: fmtAffected(r.RowsAffected)}
+				v.DiffKind = DiffKindRowsAffected
+				return v
+			}
+			v.Same = true
+		} else if *l.RowsAffected != *r.RowsAffected {
+			v.RowDiff = &RowDiff{Column: "rows-affected", Left: fmtAffected(l.RowsAffected), Right: fmtAffected(r.RowsAffected)}
+			v.DiffKind = DiffKindRowsAffected
+			return v
+		} else {
+			v.Same = true
+		}
 	} else if len(l.Rows) == 0 && len(r.Rows) == 0 && (l.RowsDigest != "" || r.RowsDigest != "") {
 		// Digest-only reports: compare the result digests.
 		if l.RowsDigest != r.RowsDigest {
@@ -398,6 +424,15 @@ func compareCells(lCols []string, lRows [][]any, rCols []string, rRows [][]any) 
 
 func idSeqKey(id string, seq int) string { return id + "#" + strconv.Itoa(seq) }
 
+// fmtAffected renders an affected-row count for display; nil means the driver
+// did not report a count.
+func fmtAffected(n *int64) string {
+	if n == nil {
+		return "无"
+	}
+	return strconv.FormatInt(*n, 10)
+}
+
 // PerfReport is the optional structured performance comparison emitted by
 // `sqlfuzz compare --perf-report`. It is deliberately separate from the
 // correctness analysis: a slower right-hand side is reported, never failed.
@@ -415,21 +450,24 @@ type PerfReport struct {
 // ResultSame carries the correctness verdict for context only — performance is
 // never part of the same/diff decision.
 type PerfStatement struct {
-	ID            string
-	Seq           int
-	LeftMS        float64 // average (ratio basis)
-	LeftMinMS     float64
-	LeftMedianMS  float64
-	LeftMaxMS     float64
-	RightMS       float64 // average (ratio basis)
-	RightMinMS    float64
-	RightMedianMS float64
-	RightMaxMS    float64
-	Ratio         float64
-	ResultSame    bool
-	DiffKind      DiffKind // difference cause (DiffKindNone when same); not written to perf.csv
-	FlaggedSlower bool
-	Note          string // missing side, etc.
+	ID                string
+	Seq               int
+	Kind              StatementKind // select / insert / update / delete
+	LeftRowsAffected  *int64
+	RightRowsAffected *int64
+	LeftMS            float64 // average (ratio basis)
+	LeftMinMS         float64
+	LeftMedianMS      float64
+	LeftMaxMS         float64
+	RightMS           float64 // average (ratio basis)
+	RightMinMS        float64
+	RightMedianMS     float64
+	RightMaxMS        float64
+	Ratio             float64
+	ResultSame        bool
+	DiffKind          DiffKind // difference cause (DiffKindNone when same); not written to perf.csv
+	FlaggedSlower     bool
+	Note              string // missing side, etc.
 }
 
 // BuildPerfReport derives a self-contained performance report from an aligned
@@ -447,18 +485,21 @@ func BuildPerfReportWithOptions(res CompareResult, opts CompareOptions) PerfRepo
 	rep := PerfReport{LatencyThreshold: opts.LatencyRatio, MinAbsMS: opts.MinAbsMS, Total: len(res.Entries)}
 	for _, e := range res.Entries {
 		st := PerfStatement{
-			ID:            e.ID,
-			Seq:           e.Seq,
-			LeftMS:        e.LeftMS,
-			LeftMinMS:     e.LeftStats.Min,
-			LeftMedianMS:  e.LeftStats.Median,
-			LeftMaxMS:     e.LeftStats.Max,
-			RightMS:       e.RightMS,
-			RightMinMS:    e.RightStats.Min,
-			RightMedianMS: e.RightStats.Median,
-			RightMaxMS:    e.RightStats.Max,
-			ResultSame:    e.Same,
-			DiffKind:      e.DiffKind,
+			ID:                e.ID,
+			Seq:               e.Seq,
+			Kind:              e.Kind,
+			LeftRowsAffected:  e.LeftRowsAffected,
+			RightRowsAffected: e.RightRowsAffected,
+			LeftMS:            e.LeftMS,
+			LeftMinMS:         e.LeftStats.Min,
+			LeftMedianMS:      e.LeftStats.Median,
+			LeftMaxMS:         e.LeftStats.Max,
+			RightMS:           e.RightMS,
+			RightMinMS:        e.RightStats.Min,
+			RightMedianMS:     e.RightStats.Median,
+			RightMaxMS:        e.RightStats.Max,
+			ResultSame:        e.Same,
+			DiffKind:          e.DiffKind,
 		}
 		if e.LeftMS > 0 {
 			st.Ratio = e.RightMS / e.LeftMS

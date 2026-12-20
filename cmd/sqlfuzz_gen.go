@@ -25,9 +25,14 @@ func newSqlfuzzGenCmd() *cobra.Command {
 		Aliases: []string{"gen"},
 		Short:   "Generate executable SQL files from a MyBatis mapper",
 		Long: `Parse a single MyBatis mapper XML and write one executable SQL file per
-randomly expanded SELECT shape, together with a manifest.jsonl that carries the
-stable identity of each file (id, sequence, seed, SQL SHA-256). No database is
-queried to execute the generated SQL — this command only generates files.
+randomly expanded statement shape, together with a manifest.jsonl that carries
+the stable identity of each file (id, sequence, seed, SQL SHA-256). No database
+is queried to execute the generated SQL — this command only generates files.
+
+All four statement kinds are supported: <select> shapes are compared by result
+set, while <insert>/<update>/<delete> shapes are run inside a transaction that
+is always rolled back and compared by affected-row count. Generate treats them
+identically — the kind is recorded in the manifest and honoured by sqlfuzz run.
 
 Sample values for #{} binds and ${} substitutions are sampled from the left
 connection. --sample-table is optional: when omitted the tables are inferred
@@ -45,9 +50,9 @@ MyBatis dynamics are switches, not OGNL: <if> toggles, <choose> picks a branch,
 <foreach> emits a few items and <include> expands a <sql> part. --gen-mode random
 (the default) draws --iterations-per-id shapes per id from the seeded RNG;
 --gen-mode exhaustive enumerates every branch combination (capped by --max-shapes,
-and rejecting dynamic <include refid>). Only <select> bodies are used. With a
-fixed --seed the whole output directory is reproducible and can be diffed or
-committed.
+and rejecting dynamic <include refid>). All statement bodies (select/insert/
+update/delete) are used; <selectKey> is skipped. With a fixed --seed the whole
+output directory is reproducible and can be diffed or committed.
 
   imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw \
@@ -96,7 +101,7 @@ func registerSqlfuzzGenFlags(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) {
 		"Max distinct values sampled per --stratify-by column")
 	f.Int64Var(&cfg.Seed, "seed", 0, "Random seed (0 = current time; a fixed seed reproduces a run byte-for-byte)")
 	f.IntVar(&cfg.IterationsPerID, "iterations-per-id", config.DefaultSqlfuzzIterationsPerID, "Random SELECT shapes per <select id> (gen-mode random)")
-	f.StringVar(&cfg.SelectID, "select-id", "", "Restrict generation to the <select id=...> with this id")
+	f.StringVar(&cfg.SelectID, "select-id", "", "Restrict generation to the statement id=... (select/insert/update/delete)")
 	f.BoolVar(&cfg.Dedup, "dedup", false, "Drop duplicate generated SQL within an id, renumbering survivors")
 	f.StringVar(&cfg.GenMode, "gen-mode", config.DefaultSqlfuzzGenMode, "Shape strategy: random (RNG draws) or exhaustive (all branch combinations)")
 	f.IntVar(&cfg.MaxShapes, "max-shapes", config.DefaultSqlfuzzMaxShapes, "Max branch combinations per <select id> in exhaustive mode (0 = unlimited guard off)")
@@ -140,16 +145,16 @@ func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
 	if err != nil {
 		return errors.Wrap(err, "failed to parse mapper XML")
 	}
-	statements := mapper.Selects
+	statements := mapper.Statements
 	if cfg.SelectID != "" {
 		statements = nil
-		for _, st := range mapper.Selects {
+		for _, st := range mapper.Statements {
 			if st.ID == cfg.SelectID {
 				statements = append(statements, st)
 			}
 		}
 		if len(statements) == 0 {
-			return common.Usagef("no <select id=%q> in mapper", cfg.SelectID)
+			return common.Usagef("no statement id=%q in mapper", cfg.SelectID)
 		}
 	}
 

@@ -1,6 +1,9 @@
-// Package sqlfuzz parses a MyBatis mapper XML, generates random SELECT
-// statements from its dynamic-SQL skeleton, runs each generated statement on
-// two databases, and compares the two result sets row by row in order.
+// Package sqlfuzz parses a MyBatis mapper XML, generates random statements
+// from its dynamic-SQL skeleton, runs each generated statement on two
+// databases, and compares the two outcomes. SELECT statements are compared by
+// their result sets row by row in order; INSERT/UPDATE/DELETE statements are
+// executed inside a transaction that is always rolled back and compared by
+// their affected-row counts (with status and timing compared for both kinds).
 //
 // It deliberately supports a *subset* of MyBatis dynamics: the dynamic tags
 // are treated as random switches, not evaluated as OGNL expressions. The goal
@@ -20,9 +23,30 @@ type Node struct {
 	Children []*Node
 }
 
-// Statement is one <select id="..."> ... </select> body from the mapper.
+// StatementKind is the mapper statement type. SELECT is read-only (run uses
+// QueryContext and compares the result set); INSERT/UPDATE/DELETE are writes
+// (run executes them inside a transaction that is always rolled back, and
+// compares the affected-row count).
+type StatementKind string
+
+const (
+	StmtSelect StatementKind = "select"
+	StmtInsert StatementKind = "insert"
+	StmtUpdate StatementKind = "update"
+	StmtDelete StatementKind = "delete"
+)
+
+// IsDML reports whether the statement is a write (INSERT/UPDATE/DELETE).
+func (k StatementKind) IsDML() bool {
+	return k == StmtInsert || k == StmtUpdate || k == StmtDelete
+}
+
+// Statement is one <select>/<insert>/<update>/<delete> body from the mapper.
+// Kind records which element it came from; SELECT keeps the historical
+// result-set comparison, DML statements compare affected-row counts.
 type Statement struct {
 	ID   string
+	Kind StatementKind
 	Root *Node
 	Refs map[string]*Node // <sql id="..."> fragments, keyed by id
 }

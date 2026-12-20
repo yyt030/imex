@@ -1,6 +1,7 @@
 package sqlfuzz
 
 import (
+	"math/rand"
 	"strings"
 	"testing"
 )
@@ -77,5 +78,70 @@ func TestSplitTextPlaceholders(t *testing.T) {
 	}
 	if nodes[1].Text != "age,jdbcType=INTEGER" {
 		t.Fatalf("placeholder expr = %q", nodes[1].Text)
+	}
+}
+
+const dmlMapper = `<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.DmlMapper">
+  <insert id="addUser">
+    <selectKey keyProperty="id" order="AFTER" resultType="int">SELECT LAST_INSERT_ID()</selectKey>
+    INSERT INTO users (name, age) VALUES (#{name}, #{age})
+  </insert>
+  <update id="renameUser">UPDATE users SET name = #{name} WHERE id = #{id}</update>
+  <delete id="delUser">DELETE FROM users WHERE id = #{id}</delete>
+  <select id="getUsers">SELECT * FROM users</select>
+</mapper>`
+
+// TestParseMapperDML verifies insert/update/delete bodies are parsed as
+// statements with the right Kind, while Selects stays a SELECT-only subset.
+func TestParseMapperDML(t *testing.T) {
+	m, err := ParseMapper([]byte(dmlMapper))
+	if err != nil {
+		t.Fatalf("ParseMapper: %v", err)
+	}
+	if len(m.Statements) != 4 {
+		t.Fatalf("statements = %d, want 4", len(m.Statements))
+	}
+	if len(m.Selects) != 1 {
+		t.Fatalf("selects = %d, want 1", len(m.Selects))
+	}
+	want := []struct {
+		id   string
+		kind StatementKind
+	}{
+		{"addUser", StmtInsert},
+		{"renameUser", StmtUpdate},
+		{"delUser", StmtDelete},
+		{"getUsers", StmtSelect},
+	}
+	for i, w := range want {
+		if m.Statements[i].ID != w.id || m.Statements[i].Kind != w.kind {
+			t.Errorf("statement[%d] = (%q,%s), want (%q,%s)", i, m.Statements[i].ID, m.Statements[i].Kind, w.id, w.kind)
+		}
+	}
+	if !m.Statements[0].Kind.IsDML() || m.Statements[3].Kind.IsDML() {
+		t.Errorf("IsDML classification wrong")
+	}
+}
+
+// TestGenerateSkipsSelectKey verifies <selectKey> (a nested SELECT fetching a
+// generated key) does not leak into the generated INSERT text.
+func TestGenerateSkipsSelectKey(t *testing.T) {
+	m, err := ParseMapper([]byte(dmlMapper))
+	if err != nil {
+		t.Fatalf("ParseMapper: %v", err)
+	}
+	rng := rand.New(rand.NewSource(42))
+	g := NewGenerator(rng, nil)
+	sql, err := g.Generate(m.Statements[0]) // addUser insert
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	upper := strings.ToUpper(sql)
+	if strings.Contains(upper, "LAST_INSERT_ID") || strings.Contains(upper, "SELECT") {
+		t.Errorf("<selectKey> leaked into INSERT: %s", sql)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(upper), "INSERT") {
+		t.Errorf("generated SQL is not an INSERT: %s", sql)
 	}
 }

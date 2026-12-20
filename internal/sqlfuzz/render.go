@@ -68,7 +68,11 @@ func RenderCompare(out io.Writer, res CompareResult, showSame bool) error {
 		if v.Same && !showSame {
 			continue
 		}
-		fmt.Fprintf(&b, "[%s.%d] %s  左=%s毫秒 右=%s毫秒\n", v.ID, v.Seq, label, formatMs3(v.LeftMS), formatMs3(v.RightMS))
+		affected := ""
+		if v.Kind.IsDML() {
+			affected = fmt.Sprintf("  影响行数 左=%s 右=%s", fmtAffected(v.LeftRowsAffected), fmtAffected(v.RightRowsAffected))
+		}
+		fmt.Fprintf(&b, "[%s.%d] %s  左=%s毫秒 右=%s毫秒%s\n", v.ID, v.Seq, label, formatMs3(v.LeftMS), formatMs3(v.RightMS), affected)
 		if !v.Same {
 			if kind := v.DiffKind.Label(); kind != "" {
 				fmt.Fprintf(&b, "  差异归因：%s\n", kind)
@@ -97,8 +101,8 @@ func RenderCompare(out io.Writer, res CompareResult, showSame bool) error {
 	if res.Diff > 0 && len(res.DiffKinds) > 0 {
 		// Stable order so the summary is reproducible across runs.
 		order := []DiffKind{
-			DiffKindMissing, DiffKindOneSidedErr, DiffKindStatus, DiffKindRowCount,
-			DiffKindColumnCount, DiffKindHeader, DiffKindRowOrder, DiffKindCellValue, DiffKindDigest,
+			DiffKindMissing, DiffKindOneSidedErr, DiffKindStatus, DiffKindRowsAffected,
+			DiffKindRowCount, DiffKindColumnCount, DiffKindHeader, DiffKindRowOrder, DiffKindCellValue, DiffKindDigest,
 		}
 		var parts []string
 		for _, k := range order {

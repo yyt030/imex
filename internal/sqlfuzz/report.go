@@ -44,37 +44,41 @@ type ReportSummary struct {
 	FlaggedSlower  int     // statements flagged slower in perf.csv
 	ResultSameRows int     // statements marked same in perf.csv
 	// Difference-cause breakdown (P2): counts of each DiffKind for this XML.
-	DiffRowCount    int
-	DiffColumnCount int
-	DiffHeader      int
-	DiffRowOrder    int
-	DiffCellValue   int
-	DiffMissing     int
-	DiffError       int
-	DiffDigest      int
+	DiffRowCount     int
+	DiffColumnCount  int
+	DiffHeader       int
+	DiffRowOrder     int
+	DiffCellValue    int
+	DiffMissing      int
+	DiffError        int
+	DiffDigest       int
+	DiffRowsAffected int
 }
 
 // ReportDetail is one aligned statement's performance view, derived from
 // BuildPerfReport (the same struct RenderPerfReport serialises to perf.csv).
 type ReportDetail struct {
-	XML         string
-	Scene       string
-	StmtID      string
-	Seq         string
-	LeftAvg     string
-	LeftMin     string
-	LeftMedian  string
-	LeftMax     string
-	RightAvg    string
-	RightMin    string
-	RightMedian string
-	RightMax    string
-	Ratio       string
-	ResultSame  string
-	DiffKind    DiffKind // difference cause; DiffKindNone when same
-	DiffCause   string   // Chinese display label of DiffKind (empty when same)
-	Flagged     string
-	Note        string
+	XML           string
+	Scene         string
+	StmtID        string
+	Seq           string
+	Kind          StatementKind
+	LeftAffected  string // affected-row count for DML, empty for SELECT
+	RightAffected string
+	LeftAvg       string
+	LeftMin       string
+	LeftMedian    string
+	LeftMax       string
+	RightAvg      string
+	RightMin      string
+	RightMedian   string
+	RightMax      string
+	Ratio         string
+	ResultSame    string
+	DiffKind      DiffKind // difference cause; DiffKindNone when same
+	DiffCause     string   // Chinese display label of DiffKind (empty when same)
+	Flagged       string
+	Note          string
 }
 
 // ReportData is the complete collected dataset.
@@ -206,6 +210,7 @@ func collectOne(caseDir, name string, opts CollectReportOptions) (ReportSummary,
 	sum.DiffMissing = kinds[DiffKindMissing]
 	sum.DiffError = kinds[DiffKindOneSidedErr] + kinds[DiffKindStatus]
 	sum.DiffDigest = kinds[DiffKindDigest]
+	sum.DiffRowsAffected = kinds[DiffKindRowsAffected]
 
 	// Per-statement detail comes from the same BuildPerfReport that backs
 	// perf.csv, so the rendered strings are byte-identical to a cmp run.
@@ -231,11 +236,12 @@ func collectOne(caseDir, name string, opts CollectReportOptions) (ReportSummary,
 // and cnBool so the values are identical to a perf.csv produced by cmp.
 func perfStatementDetail(st PerfStatement, xmlName, scene string) ReportDetail {
 	f4 := func(v float64) string { return strconv.FormatFloat(v, 'f', 4, 64) }
-	return ReportDetail{
+	detail := ReportDetail{
 		XML:         xmlName + ".xml",
 		Scene:       scene,
 		StmtID:      st.ID,
 		Seq:         strconv.Itoa(st.Seq),
+		Kind:        st.Kind,
 		LeftAvg:     f4(st.LeftMS),
 		LeftMin:     f4(st.LeftMinMS),
 		LeftMedian:  f4(st.LeftMedianMS),
@@ -251,6 +257,11 @@ func perfStatementDetail(st PerfStatement, xmlName, scene string) ReportDetail {
 		Flagged:     cnBool(st.FlaggedSlower),
 		Note:        st.Note,
 	}
+	if st.Kind.IsDML() {
+		detail.LeftAffected = fmtAffected(st.LeftRowsAffected)
+		detail.RightAffected = fmtAffected(st.RightRowsAffected)
+	}
+	return detail
 }
 
 // LoadSceneMeta reads an optional JSON metadata file mapping case name to
