@@ -1884,5 +1884,14 @@ done
 - **内容**：sqlfuzz run 新增 `--multi-statement`（默认关），按「行尾分号+换行」把单个 .sql 切多条、每条独立成 case（id=`<文件id>#<n>`、seq=base*1000+n，cmp 跨库可配对），最小状态机感知引号/标识符/行注释/块注释内分号不切；run/cmp/rpt 均不硬依赖 gen/manifest，手工 SQL 目录无需 XML/sample/gen 直接 run→cmp→rpt。详见 requirements 327。
 - **契约**：面①帮助面变（run Long+flag、oracle note 68+run 段重取、help_zh、README 选项表）、面②产物字节变（多语句模式新增 case），面③退出码、面④ IMEX_*、面⑤服务端语句不变 ⇒ Y 档 minor `0.93.0 → 0.94.0`。
 - **验证**：gofmt/`git diff --check`/vet 净、`go test -race ./...` 17 包全绿、`TestSplitSQLStatements` 12 子用例；真机 MySQL8↔OB 4.4.2.1 多语句文件 5 条切分正确、跨库 cmp 5 相同/0 差异、不开开关整文件当 1 条报 1064、帮助覆盖率与 oracle run 段逐字节 MATCH。
-- **记账回填**：上版 v0.93.0 收口真值 `9ffa3a7`（全 `9ffa3a7cdc2431c610b93c71b66c3dedf6216c3e`）随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.94.0`）待 push 后随下一轮回填。
-- **状态**：v0.94.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。
+- **记账回填**：上版 v0.93.0 收口真值 `9ffa3a7`（全 `9ffa3a7cdc2431c610b93c71b66c3dedf6216c3e`）随本轮回填；本版收口真值 `47c477b`（全 `47c477b82c706664c902d49c7195c0fabfa7ab37`）＋轻量 tag `v0.94.0`，随 v0.94.1 轮回填。
+- **状态**：v0.94.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值已随 v0.94.1 轮回填。
+
+## 发版快照 — v0.94.1（2026-12-21，纯文档收口 Z 档 patch）
+
+- **触发**：用户「发版」，确认卡选「Z 档 patch（推荐）」。单笔 `release:` 提交收口上一轮 README 瘦身 + 三处记账（纪律 8）。
+- **内容**：本轮无功能／代码变化。唯一内容是上一轮 README 头部 30 条版本发布横幅原文一字不改外迁至 `docs/CHANGELOG.md` 新增的「版本发布横幅归档」章节（README 278KB→216KB，标题+简介后直接进入目录），并把 v0.94.0 收口真值回填落盘。
+- **契约**：五面契约相对 v0.94.0 全不变——面①帮助面、面②产物字节、面③退出码、面④ `IMEX_*`、面⑤服务端语句均无变化（纯 README/CHANGELOG 文档改动）⇒ Z 档 patch `0.94.0 → 0.94.1`。
+- **验证**：`git diff --check` 净；外迁脚本核对为 30 条横幅（非 31 条），CHANGELOG 归档逐条与原文一致；README 头部直接进目录。无代码改动故 oracle 与帮助面零改动、无需重基线。
+- **记账回填**：上版 v0.94.0 收口真值 `47c477b`（全 `47c477b82c706664c902d49c7195c0fabfa7ab37`）＋轻量 tag `v0.94.0` 随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.94.1`）待 push 后随下一轮回填。
+- **状态**：v0.94.1 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。
