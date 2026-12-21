@@ -1893,5 +1893,14 @@ done
 - **内容**：本轮无功能／代码变化。唯一内容是上一轮 README 头部 30 条版本发布横幅原文一字不改外迁至 `docs/CHANGELOG.md` 新增的「版本发布横幅归档」章节（README 278KB→216KB，标题+简介后直接进入目录），并把 v0.94.0 收口真值回填落盘。
 - **契约**：五面契约相对 v0.94.0 全不变——面①帮助面、面②产物字节、面③退出码、面④ `IMEX_*`、面⑤服务端语句均无变化（纯 README/CHANGELOG 文档改动）⇒ Z 档 patch `0.94.0 → 0.94.1`。
 - **验证**：`git diff --check` 净；外迁脚本核对为 30 条横幅（非 31 条），CHANGELOG 归档逐条与原文一致；README 头部直接进目录。无代码改动故 oracle 与帮助面零改动、无需重基线。
-- **记账回填**：上版 v0.94.0 收口真值 `47c477b`（全 `47c477b82c706664c902d49c7195c0fabfa7ab37`）＋轻量 tag `v0.94.0` 随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.94.1`）待 push 后随下一轮回填。
-- **状态**：v0.94.1 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。
+- **记账回填**：上版 v0.94.0 收口真值 `47c477b`（全 `47c477b82c706664c902d49c7195c0fabfa7ab37`）＋轻量 tag `v0.94.0` 随本轮回填；本版收口真值 `e274ab5`（全 `e274ab594fa8fde5bea0e9f1b28b8a59990287d4`）＋轻量 tag `v0.94.1` 已随 v0.95.0 轮回填。
+- **状态**：v0.94.1 已发版（release commit `e274ab5` + 轻量 tag `v0.94.1` + push origin/main）；真值已回填。
+
+## 发版快照 — v0.95.0（2026-12-22，代码轮 330 rpt 输出路径冲突修复，Y 档 minor）
+
+- **触发**：用户「先处理 rpt 修复的提交发版」。全量异常测试发现并修复的真实缺陷，按纪律以 Y 档 minor 发版。
+- **内容**：`sqlfuzz rpt` 三个输出（--output/--markdown/--json-dump）按 xlsx→Markdown→JSON 顺序写，若两两同名则后写静默覆盖先写（如 --markdown 指向 --output 把 Excel 覆盖成文本）。在 `validateSqlfuzzReportConfig` 增加三对路径的同一文件校验（filepath.Abs+Clean 识别相对/绝对路径），冲突返回 exit 2；补 4 个单测（3 对冲突 + 不同路径不误伤）。
+- **契约**：五面契约相对 v0.94.1——面①帮助面、面②产物字节（正常路径）、面④ `IMEX_*`、面⑤服务端语句不变；面③退出码变（同路径从 exit 0 静默覆盖 → exit 2 明确拒绝）⇒ Y 档 minor `0.94.1 → 0.95.0`。无帮助面/oracle 改动、无需重基线。
+- **验证**：修复后同路径场景 exit 2 明确拒绝、不再静默覆盖；`go test ./...` 17 包全绿；`git diff --check` 净；改动 2 文件 +43 行（cmd/sqlfuzz_report.go、cmd/sqlfuzz_test.go）。
+- **记账回填**：上版 v0.94.1 收口真值 `e274ab5`（全 `e274ab594fa8fde5bea0e9f1b28b8a59990287d4`）＋轻量 tag `v0.94.1` 随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.95.0`）待 push 后随下一轮回填。
+- **状态**：v0.95.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。

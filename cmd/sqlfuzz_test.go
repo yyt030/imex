@@ -405,6 +405,30 @@ func TestValidateSqlfuzzReportConfig(t *testing.T) {
 	if err := validateSqlfuzzReportConfig(c); err != nil {
 		t.Fatalf("markdown-only config rejected: %v", err)
 	}
+	// the three output files must not name the same path (later writer clobbers earlier)
+	c = base()
+	c.Markdown = "r.xlsx" // same as Output
+	if err := validateSqlfuzzReportConfig(c); err == nil || !strings.Contains(err.Error(), "different files") {
+		t.Fatalf("want output/markdown collision error, got %v", err)
+	}
+	c = base()
+	c.JSONDump = "r.xlsx" // same as Output
+	if err := validateSqlfuzzReportConfig(c); err == nil || !strings.Contains(err.Error(), "different files") {
+		t.Fatalf("want output/json-dump collision error, got %v", err)
+	}
+	c = base()
+	c.Markdown = "r.md"
+	c.JSONDump = "r.md" // same as Markdown
+	if err := validateSqlfuzzReportConfig(c); err == nil || !strings.Contains(err.Error(), "different files") {
+		t.Fatalf("want markdown/json-dump collision error, got %v", err)
+	}
+	// distinct paths are fine (also exercises filepath.Abs/Clean on different names)
+	c = base()
+	c.Markdown = "r.md"
+	c.JSONDump = "data.json"
+	if err := validateSqlfuzzReportConfig(c); err != nil {
+		t.Fatalf("distinct output paths rejected: %v", err)
+	}
 }
 
 func TestSqlfuzzReportRegistered(t *testing.T) {

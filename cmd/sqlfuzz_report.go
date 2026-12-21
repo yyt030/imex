@@ -109,6 +109,25 @@ func validateSqlfuzzReportConfig(cfg *config.SqlfuzzReportConfig) error {
 	if cfg.MinAbsMS < 0 {
 		return common.Usagef("--min-abs-ms must be >= 0")
 	}
+	// The three output files are written in sequence (xlsx, then Markdown, then
+	// JSON dump). If two name the same file, the later writer silently clobbers
+	// the earlier one — e.g. --markdown pointing at --output turns the Excel
+	// workbook into a text file. Reject any pair that resolves to the same path.
+	for _, pair := range [][2]struct{ flag, path string }{
+		{{"output", cfg.Output}, {"markdown", cfg.Markdown}},
+		{{"output", cfg.Output}, {"json-dump", cfg.JSONDump}},
+		{{"markdown", cfg.Markdown}, {"json-dump", cfg.JSONDump}},
+	} {
+		a, b := strings.TrimSpace(pair[0].path), strings.TrimSpace(pair[1].path)
+		if a == "" || b == "" {
+			continue
+		}
+		aa, errA := filepath.Abs(a)
+		bb, errB := filepath.Abs(b)
+		if errA == nil && errB == nil && filepath.Clean(aa) == filepath.Clean(bb) {
+			return common.Usagef("--%s and --%s must name different files", pair[0].flag, pair[1].flag)
+		}
+	}
 	return nil
 }
 
