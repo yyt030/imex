@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mapper.UserMapper">
+
+  <select id="selectAllUsers" resultType="User">
+    SELECT id, user_name, email, age, balance, is_active, created_at, bio
+    FROM users ORDER BY id
+  </select>
+
+  <select id="selectActiveUsers" resultType="User">
+    SELECT id, user_name, email, balance FROM users
+    WHERE is_active = #{is_active} ORDER BY id
+  </select>
+
+  <select id="selectById" resultType="User">
+    SELECT id, user_name, email, age, balance FROM users WHERE id = #{id}
+  </select>
+
+  <select id="countByStatus" resultType="int">
+    SELECT COUNT(*) AS cnt FROM orders WHERE status = #{status}
+  </select>
+
+  <select id="joinUserOrders" resultType="map">
+    SELECT u.id AS uid, u.user_name, o.id AS oid, o.amount, o.status
+    FROM users u JOIN orders o ON u.id = o.user_id
+    ORDER BY u.id, o.id
+  </select>
+
+  <select id="selectNameLike" resultType="User">
+    SELECT id, user_name FROM users WHERE user_name LIKE #{pattern} ORDER BY id
+  </select>
+
+  <update id="updateBalance" parameterType="map">
+    UPDATE users SET balance = balance + #{delta} WHERE id = #{id}
+  </update>
+
+  <delete id="deleteByStatus" parameterType="map">
+    DELETE FROM orders WHERE status = #{status}
+  </delete>
+
+  <insert id="insertUser" parameterType="map">
+    INSERT INTO users (id, user_name, email, age, balance, is_active)
+    VALUES (9001, 'newuser', 'newuser@example.com', 30, 500.00, 1)
+  </insert>
+
+</mapper>

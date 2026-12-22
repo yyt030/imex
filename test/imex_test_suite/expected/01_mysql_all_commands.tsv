@@ -1,0 +1,83 @@
+section	case	expect	exit
+version	version 正常	exit0	0
+version	version 异常-多余flag	exit2	2
+help	help 正常	exit0	0
+help	help export	exit0	0
+encrypt	encrypt 正常-加密密码	exit0	0
+encrypt	encrypt 异常-无IMEX_KEY	exit1	1
+encrypt	encrypt 异常-未知flag	exit2	2
+catalog	catalog 父命令无子命令	exit2	2
+catalog	catalog snapshot 正常	exit0	0
+catalog	catalog snapshot 无-D	exit0	0
+export	export del 正常	exit0	0
+export	export sql 正常	exit0	0
+export	export parquet 正常	exit0	0
+export	export --query 正常	exit0	0
+export	export 缺-o	exit2	2
+export	export 缺-E	exit2	2
+export	export 坏format	exit2	2
+import	import del 正常	exit0	0
+import	import 缺-i	exit2	2
+import	import 缺-E	exit2	2
+import	import 不存在文件	exit1	1
+exec	exec SELECT 正常	exit0	0
+exec	exec -f 文件正常	exit0	0
+exec	exec 缺-E	exit2	2
+exec	exec 错误SQL	exit1	1
+profile	profile 正常	exit0	0
+profile	profile 缺-t	exit2	2
+profile	profile 缺-E	exit2	2
+list	list databases 正常	exit0	0
+list	list schemas 正常	exit0	0
+list	list tables 正常	exit0	0
+list	list views 正常	exit0	0
+list	list columns 正常	exit0	0
+list	list indexes 正常	exit0	0
+list	list triggers 正常	exit0	0
+list	list procedures 正常	exit0	0
+list	list events 正常	exit0	0
+list	list functions 正常	exit0	0
+list	list tables 缺-E	exit2	2
+list	list columns 缺-t	exit2	2
+list	list 未知对象	exit2	2
+show	show schema 正常	exit0	0
+show	show table 正常	exit0	0
+show	show view 正常	exit0	0
+show	show procedure 正常	exit0	0
+show	show function 正常	exit0	0
+show	show trigger 正常	exit0	0
+show	show event 正常	exit0	0
+show	show table 不存在对象	exit1	1
+show	show table 缺-E	exit2	2
+compare	compare data 相同	exit0	0
+compare	compare table 相同	exit0	0
+compare	compare schema 相同	exit0	0
+compare	compare view 相同	exit0	0
+compare	compare trigger 相同	exit0	0
+compare	compare procedure 相同	exit0	0
+compare	compare function 相同	exit0	0
+compare	compare event 相同	exit0	0
+compare	compare catalog 相同	exit0	0
+compare	compare profile 相同	exit0	0
+compare	compare variables 同实例	exit0	0
+compare	compare data 缺--to-database	exit2	2
+compare	compare catalog 缺文件	exit1	1
+sqlfuzz	sqlfuzz sample 正常	exit0	0
+sqlfuzz	sqlfuzz gen 正常	exit0	0
+sqlfuzz	sqlfuzz run 正常	exit0	0
+sqlfuzz	sqlfuzz run 目标端正常	exit0	0
+sqlfuzz	sqlfuzz cmp 相同	exit0	0
+sqlfuzz	sqlfuzz rpt 正常	exit0	0
+sqlfuzz	sqlfuzz baseline 相同	exit0	0
+sqlfuzz	sqlfuzz gen 缺--xml	exit2	2
+sqlfuzz	sqlfuzz run 缺--sql-dir	exit2	2
+sqlfuzz	sqlfuzz cmp 坏报告	exit1	1
+helpall	imex --help	exit0	0
+helpall	imex -h	exit0	0
+helpall	imex 无参数	exit0	0
+helpall	imex 未知命令	exit2	2
+helpall	imex --version	exit2	2
+helpall	imex --error-stack version	exit0	0
+helpall	imex --no-sql-tag version	exit0	0
+helpall	imex --echo-sql-values version	exit0	0
+helpall	imex version --bogus-global	exit2	2

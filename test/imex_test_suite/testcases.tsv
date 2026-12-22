@@ -1,0 +1,168 @@
+script	section	case	expect	exit
+01_mysql_all_commands.sh	version	version 正常	exit0	0
+01_mysql_all_commands.sh	version	version 异常-多余flag	exit2	2
+01_mysql_all_commands.sh	help	help 正常	exit0	0
+01_mysql_all_commands.sh	help	help export	exit0	0
+01_mysql_all_commands.sh	encrypt	encrypt 正常-加密密码	exit0	0
+01_mysql_all_commands.sh	encrypt	encrypt 异常-无IMEX_KEY	exit1	1
+01_mysql_all_commands.sh	encrypt	encrypt 异常-未知flag	exit2	2
+01_mysql_all_commands.sh	catalog	catalog 父命令无子命令	exit2	2
+01_mysql_all_commands.sh	catalog	catalog snapshot 正常	exit0	0
+01_mysql_all_commands.sh	catalog	catalog snapshot 无-D	exit0	0
+01_mysql_all_commands.sh	export	export del 正常	exit0	0
+01_mysql_all_commands.sh	export	export sql 正常	exit0	0
+01_mysql_all_commands.sh	export	export parquet 正常	exit0	0
+01_mysql_all_commands.sh	export	export --query 正常	exit0	0
+01_mysql_all_commands.sh	export	export 缺-o	exit2	2
+01_mysql_all_commands.sh	export	export 缺-E	exit2	2
+01_mysql_all_commands.sh	export	export 坏format	exit2	2
+01_mysql_all_commands.sh	import	import del 正常	exit0	0
+01_mysql_all_commands.sh	import	import 缺-i	exit2	2
+01_mysql_all_commands.sh	import	import 缺-E	exit2	2
+01_mysql_all_commands.sh	import	import 不存在文件	exit1	1
+01_mysql_all_commands.sh	exec	exec SELECT 正常	exit0	0
+01_mysql_all_commands.sh	exec	exec -f 文件正常	exit0	0
+01_mysql_all_commands.sh	exec	exec 缺-E	exit2	2
+01_mysql_all_commands.sh	exec	exec 错误SQL	exit1	1
+01_mysql_all_commands.sh	profile	profile 正常	exit0	0
+01_mysql_all_commands.sh	profile	profile 缺-t	exit2	2
+01_mysql_all_commands.sh	profile	profile 缺-E	exit2	2
+01_mysql_all_commands.sh	list	list databases 正常	exit0	0
+01_mysql_all_commands.sh	list	list schemas 正常	exit0	0
+01_mysql_all_commands.sh	list	list tables 正常	exit0	0
+01_mysql_all_commands.sh	list	list views 正常	exit0	0
+01_mysql_all_commands.sh	list	list columns 正常	exit0	0
+01_mysql_all_commands.sh	list	list indexes 正常	exit0	0
+01_mysql_all_commands.sh	list	list triggers 正常	exit0	0
+01_mysql_all_commands.sh	list	list procedures 正常	exit0	0
+01_mysql_all_commands.sh	list	list events 正常	exit0	0
+01_mysql_all_commands.sh	list	list functions 正常	exit0	0
+01_mysql_all_commands.sh	list	list tables 缺-E	exit2	2
+01_mysql_all_commands.sh	list	list columns 缺-t	exit2	2
+01_mysql_all_commands.sh	list	list 未知对象	exit2	2
+01_mysql_all_commands.sh	show	show schema 正常	exit0	0
+01_mysql_all_commands.sh	show	show table 正常	exit0	0
+01_mysql_all_commands.sh	show	show view 正常	exit0	0
+01_mysql_all_commands.sh	show	show procedure 正常	exit0	0
+01_mysql_all_commands.sh	show	show function 正常	exit0	0
+01_mysql_all_commands.sh	show	show trigger 正常	exit0	0
+01_mysql_all_commands.sh	show	show event 正常	exit0	0
+01_mysql_all_commands.sh	show	show table 不存在对象	exit1	1
+01_mysql_all_commands.sh	show	show table 缺-E	exit2	2
+01_mysql_all_commands.sh	compare	compare data 相同	exit0	0
+01_mysql_all_commands.sh	compare	compare table 相同	exit0	0
+01_mysql_all_commands.sh	compare	compare schema 相同	exit0	0
+01_mysql_all_commands.sh	compare	compare view 相同	exit0	0
+01_mysql_all_commands.sh	compare	compare trigger 相同	exit0	0
+01_mysql_all_commands.sh	compare	compare procedure 相同	exit0	0
+01_mysql_all_commands.sh	compare	compare function 相同	exit0	0
+01_mysql_all_commands.sh	compare	compare event 相同	exit0	0
+01_mysql_all_commands.sh	compare	compare catalog 相同	exit0	0
+01_mysql_all_commands.sh	compare	compare profile 相同	exit0	0
+01_mysql_all_commands.sh	compare	compare variables 同实例	exit0	0
+01_mysql_all_commands.sh	compare	compare data 缺--to-database	exit2	2
+01_mysql_all_commands.sh	compare	compare catalog 缺文件	exit1	1
+01_mysql_all_commands.sh	sqlfuzz	sqlfuzz sample 正常	exit0	0
+01_mysql_all_commands.sh	sqlfuzz	sqlfuzz gen 正常	exit0	0
+01_mysql_all_commands.sh	sqlfuzz	sqlfuzz run 正常	exit0	0
+01_mysql_all_commands.sh	sqlfuzz	sqlfuzz run 目标端正常	exit0	0
+01_mysql_all_commands.sh	sqlfuzz	sqlfuzz cmp 相同	exit0	0
+01_mysql_all_commands.sh	sqlfuzz	sqlfuzz rpt 正常	exit0	0
+01_mysql_all_commands.sh	sqlfuzz	sqlfuzz baseline 相同	exit0	0
+01_mysql_all_commands.sh	sqlfuzz	sqlfuzz gen 缺--xml	exit2	2
+01_mysql_all_commands.sh	sqlfuzz	sqlfuzz run 缺--sql-dir	exit2	2
+01_mysql_all_commands.sh	sqlfuzz	sqlfuzz cmp 坏报告	exit1	1
+01_mysql_all_commands.sh	helpall	imex --help	exit0	0
+01_mysql_all_commands.sh	helpall	imex -h	exit0	0
+01_mysql_all_commands.sh	helpall	imex 无参数	exit0	0
+01_mysql_all_commands.sh	helpall	imex 未知命令	exit2	2
+01_mysql_all_commands.sh	helpall	imex --version	exit2	2
+01_mysql_all_commands.sh	helpall	imex --error-stack version	exit0	0
+01_mysql_all_commands.sh	helpall	imex --no-sql-tag version	exit0	0
+01_mysql_all_commands.sh	helpall	imex --echo-sql-values version	exit0	0
+01_mysql_all_commands.sh	helpall	imex version --bogus-global	exit2	2
+02_mysql_aliases_options.sh	alias	exp 别名	exit0	0
+02_mysql_aliases_options.sh	alias	imp 别名	exit0	0
+02_mysql_aliases_options.sh	alias	cmp 别名	exit0	0
+02_mysql_aliases_options.sh	alias	list col 别名	exit0	0
+02_mysql_aliases_options.sh	alias	list dbs 别名	exit0	0
+02_mysql_aliases_options.sh	alias	list evt 别名	exit0	0
+02_mysql_aliases_options.sh	alias	list func 别名	exit0	0
+02_mysql_aliases_options.sh	alias	list idx 别名	exit0	0
+02_mysql_aliases_options.sh	alias	list proc 别名	exit0	0
+02_mysql_aliases_options.sh	alias	list sche 别名	exit0	0
+02_mysql_aliases_options.sh	alias	list tab 别名	exit0	0
+02_mysql_aliases_options.sh	alias	list trg 别名	exit0	0
+02_mysql_aliases_options.sh	alias	show evt 别名	exit0	0
+02_mysql_aliases_options.sh	alias	show func 别名	exit0	0
+02_mysql_aliases_options.sh	alias	show proc 别名	exit0	0
+02_mysql_aliases_options.sh	alias	show sche 别名	exit0	0
+02_mysql_aliases_options.sh	alias	show tab 别名	exit0	0
+02_mysql_aliases_options.sh	alias	show trg 别名	exit0	0
+02_mysql_aliases_options.sh	alias	catalog snap 别名	exit0	0
+02_mysql_aliases_options.sh	alias	compare cat 别名	exit0	0
+02_mysql_aliases_options.sh	alias	compare prof 别名	exit0	0
+02_mysql_aliases_options.sh	alias	compare evt 别名	exit0	0
+02_mysql_aliases_options.sh	alias	compare func 别名	exit0	0
+02_mysql_aliases_options.sh	alias	compare proc 别名	exit0	0
+02_mysql_aliases_options.sh	alias	compare sche 别名	exit0	0
+02_mysql_aliases_options.sh	alias	compare tab 别名	exit0	0
+02_mysql_aliases_options.sh	alias	compare trg 别名	exit0	0
+02_mysql_aliases_options.sh	alias	compare vars 别名	exit0	0
+02_mysql_aliases_options.sh	alias	sqlfuzz samp 别名	exit0	0
+02_mysql_aliases_options.sh	alias	sqlfuzz gen 别名	exit0	0
+02_mysql_aliases_options.sh	alias	sqlfuzz run 正常	exit0	0
+02_mysql_aliases_options.sh	alias	sqlfuzz cmp 别名	exit0	0
+02_mysql_aliases_options.sh	alias	sqlfuzz rpt 别名	exit0	0
+02_mysql_aliases_options.sh	alias	sqlfuzz bl 别名	exit0	0
+02_mysql_aliases_options.sh	opts	export --compress zstd	exit0	0
+02_mysql_aliases_options.sh	opts	export --threads 2	exit0	0
+02_mysql_aliases_options.sh	opts	export -f sql --extended-insert	exit0	0
+02_mysql_aliases_options.sh	opts	export --no-overwrite 重复	exit1	1
+02_mysql_aliases_options.sh	opts	import -M insert_update	exit0	0
+02_mysql_aliases_options.sh	opts	import -M replace	exit0	0
+02_mysql_aliases_options.sh	opts	import --row-count 2	exit0	0
+02_mysql_aliases_options.sh	opts	import --format sql	exit0	0
+02_mysql_aliases_options.sh	opts	exec --output 文件	exit0	0
+02_mysql_aliases_options.sh	opts	profile --sample-rows 3	exit0	0
+02_mysql_aliases_options.sh	opts	compare data --fail-on-diff 相同	exit0	0
+02_mysql_aliases_options.sh	opts	sqlfuzz rpt --fail-on-diff 相同	exit0	0
+03_mysql_ob_exception.sh	A-consistency	baseline users MySQL vs OB 一致	exit0-MATCH	0
+03_mysql_ob_exception.sh	A-consistency	baseline orders MySQL vs OB 一致	exit0-MATCH	0
+03_mysql_ob_exception.sh	A-consistency	baseline OB侧篡改balance -> DIFFER门禁	exit3-DIFFER	3
+03_mysql_ob_exception.sh	A-consistency	sample MySQL users/orders	exit0	0
+03_mysql_ob_exception.sh	A-consistency	sample OB users/orders	exit0	0
+03_mysql_ob_exception.sh	A-consistency	gen 离线生成SQL(seed=42)	exit0	0
+03_mysql_ob_exception.sh	A-consistency	run MySQL 源端	exit0	0
+03_mysql_ob_exception.sh	A-consistency	run OB 目标端	exit0	0
+03_mysql_ob_exception.sh	A-consistency	cmp MySQL vs OB 一致样本	exit0	0
+03_mysql_ob_exception.sh	A-consistency	cmp 注入结果差异 -> DIFFER门禁	exit3-DIFFER	3
+03_mysql_ob_exception.sh	B-mysql-abuse	sample 缺 -E/-D -> exit2	exit2	2
+03_mysql_ob_exception.sh	B-mysql-abuse	gen 缺 --xml/--out-dir -> exit2	exit2	2
+03_mysql_ob_exception.sh	B-mysql-abuse	run 缺 --sql-dir/--report -> exit2	exit2	2
+03_mysql_ob_exception.sh	B-mysql-abuse	sample 错误端口 -> exit1	exit1	1
+03_mysql_ob_exception.sh	B-mysql-abuse	sample 错误密码 -> exit1	exit1	1
+03_mysql_ob_exception.sh	B-mysql-abuse	sample --engine bogus -> exit2	exit2	2
+03_mysql_ob_exception.sh	B-mysql-abuse	sample --sample-rows 0 -> exit2	exit2	2
+03_mysql_ob_exception.sh	B-mysql-abuse	sample 不存在表 -> exit1	exit1	1
+03_mysql_ob_exception.sh	C-ob-abuse	OB sample 缺 -E -> exit2	exit2	2
+03_mysql_ob_exception.sh	C-ob-abuse	OB sample 错误端口 -> exit1	exit1	1
+03_mysql_ob_exception.sh	C-ob-abuse	OB sample 错误密码 -> exit1	exit1	1
+03_mysql_ob_exception.sh	C-ob-abuse	OB sample 不存在表 -> exit1	exit1	1
+03_mysql_ob_exception.sh	C-ob-abuse	OB sample --default-charset bogus -> exit2	exit2	2
+03_mysql_ob_exception.sh	D-offline-abuse	gen 坏XML -> exit1	exit1	1
+03_mysql_ob_exception.sh	D-offline-abuse	cmp 坏JSONL -> exit1	exit1	1
+03_mysql_ob_exception.sh	D-offline-abuse	cmp 报告文件不存在 -> exit1	exit1	1
+03_mysql_ob_exception.sh	D-offline-abuse	rpt 空目录 -> exit1	exit1	1
+03_mysql_ob_exception.sh	D-offline-abuse	rpt --output与--markdown同路径 -> exit2	exit2	2
+04_mysql_ob_deep.sh	E-dml-txn	DML默认回滚 run MySQL	exit0	0
+04_mysql_ob_deep.sh	E-dml-txn	DML默认回滚 run OB	exit0	0
+04_mysql_ob_deep.sh	E-dml-txn	默认回滚两端零污染	exit0-rows-unchanged	0
+04_mysql_ob_deep.sh	E-dml-txn	DML回滚两端报告一致	exit0	0
+04_mysql_ob_deep.sh	F-attribution	OB侧balance篡改 baseline DIFFER门禁	exit3	3
+04_mysql_ob_deep.sh	F-attribution	run OB篡改库(单侧报错非致命)	exit0	0
+04_mysql_ob_deep.sh	F-attribution	cmp 真实篡改差异归因门禁	exit3	3
+04_mysql_ob_deep.sh	G-stratify	MySQL默认头部采样(漏小账号)	exit0	0
+04_mysql_ob_deep.sh	G-stratify	OB默认头部采样(漏小账号)	exit0	0
+04_mysql_ob_deep.sh	G-stratify	MySQL分层采样(含小账号)	exit0	0
+04_mysql_ob_deep.sh	G-stratify	OB分层采样(含小账号)	exit0	0

@@ -1902,5 +1902,14 @@ done
 - **内容**：`sqlfuzz rpt` 三个输出（--output/--markdown/--json-dump）按 xlsx→Markdown→JSON 顺序写，若两两同名则后写静默覆盖先写（如 --markdown 指向 --output 把 Excel 覆盖成文本）。在 `validateSqlfuzzReportConfig` 增加三对路径的同一文件校验（filepath.Abs+Clean 识别相对/绝对路径），冲突返回 exit 2；补 4 个单测（3 对冲突 + 不同路径不误伤）。
 - **契约**：五面契约相对 v0.94.1——面①帮助面、面②产物字节（正常路径）、面④ `IMEX_*`、面⑤服务端语句不变；面③退出码变（同路径从 exit 0 静默覆盖 → exit 2 明确拒绝）⇒ Y 档 minor `0.94.1 → 0.95.0`。无帮助面/oracle 改动、无需重基线。
 - **验证**：修复后同路径场景 exit 2 明确拒绝、不再静默覆盖；`go test ./...` 17 包全绿；`git diff --check` 净；改动 2 文件 +43 行（cmd/sqlfuzz_report.go、cmd/sqlfuzz_test.go）。
-- **记账回填**：上版 v0.94.1 收口真值 `e274ab5`（全 `e274ab594fa8fde5bea0e9f1b28b8a59990287d4`）＋轻量 tag `v0.94.1` 随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.95.0`）待 push 后随下一轮回填。
-- **状态**：v0.95.0 已发版（release commit + 轻量 tag + push origin/main）；本版收口真值随下一轮带上。
+- **记账回填**：上版 v0.94.1 收口真值 `e274ab5`（全 `e274ab594fa8fde5bea0e9f1b28b8a59990287d4`）＋轻量 tag `v0.94.1` 随本轮回填；本版收口真值 `341fa5a`（全 `341fa5a52411629d1eec229ca9ecea160246af7c`）＋轻量 tag `v0.95.0` 已随 v0.95.1 轮回填（此前一次 push 遇 GnuTLS -110 遗留，后补推成功，本地/远端四值逐项相等）。
+- **状态**：v0.95.0 已发版（release commit + 轻量 tag + push origin/main），收口真值已回填。
+
+## 发版快照 — v0.95.1（2026-12-22，纯测试资产入库 + 回填 v0.95.0 真值，Z 档 patch）
+
+- **触发**：用户「发版」，确认卡选「Z 档发 v0.95.1 并入库套件」。
+- **内容**：新增 `test/imex_test_suite/` 自包含测试套件——`run.sh` 一键入口（all/mysql/ob/summary/clean）、`setup.sh` 双库环境准备（utf8mb4 一致 seed、MySQL 5 类库对象、OB IP 漂移自愈与 observer 拉起）、`config.sh` 集中配置、`cases/` 4 个脚本（MySQL 全命令 82、别名与选项 46、跨引擎异常 28、深度对比 11，共 167 条）、`assets/`（seed.sql / objects.sql / UserMapper.xml）、`testcases.md`／`testcases.tsv` 用例清单、`expected/` 4 份脱敏基线；同步回填 v0.95.0 收口真值。
+- **契约**：五面相对 v0.95.0 全部不变（零产品代码改动，纯测试资产入库 + 文档）⇒ Z 档 patch `0.95.0 → 0.95.1`。
+- **验证**：入库后 `bash test/imex_test_suite/run.sh` 实跑 167 条 0 panic / 0 预期不符（含 OB IP 漂移自愈生效）；`go test ./...` 17 包全绿；`git diff --check` 净。
+- **记账回填**：上版 v0.95.0 收口真值 `341fa5a`（全 `341fa5a52411629d1eec229ca9ecea160246af7c`）＋轻量 tag `v0.95.0` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.95.1`）待 push 后随下一轮回填。
+- **状态**：本轮发版收口后更新。

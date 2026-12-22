@@ -1,0 +1,12 @@
+section	case	expect	exit
+E-dml-txn	DML默认回滚 run MySQL	exit0	0
+E-dml-txn	DML默认回滚 run OB	exit0	0
+E-dml-txn	默认回滚两端零污染	exit0-rows-unchanged	0
+E-dml-txn	DML回滚两端报告一致	exit0	0
+F-attribution	OB侧balance篡改 baseline DIFFER门禁	exit3	3
+F-attribution	run OB篡改库(单侧报错非致命)	exit0	0
+F-attribution	cmp 真实篡改差异归因门禁	exit3	3
+G-stratify	MySQL默认头部采样(漏小账号)	exit0	0
+G-stratify	OB默认头部采样(漏小账号)	exit0	0
+G-stratify	MySQL分层采样(含小账号)	exit0	0
+G-stratify	OB分层采样(含小账号)	exit0	0

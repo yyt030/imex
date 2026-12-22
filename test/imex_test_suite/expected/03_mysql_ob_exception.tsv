@@ -1,0 +1,29 @@
+section	case	expect	exit
+A-consistency	baseline users MySQL vs OB 一致	exit0-MATCH	0
+A-consistency	baseline orders MySQL vs OB 一致	exit0-MATCH	0
+A-consistency	baseline OB侧篡改balance -> DIFFER门禁	exit3-DIFFER	3
+A-consistency	sample MySQL users/orders	exit0	0
+A-consistency	sample OB users/orders	exit0	0
+A-consistency	gen 离线生成SQL(seed=42)	exit0	0
+A-consistency	run MySQL 源端	exit0	0
+A-consistency	run OB 目标端	exit0	0
+A-consistency	cmp MySQL vs OB 一致样本	exit0	0
+A-consistency	cmp 注入结果差异 -> DIFFER门禁	exit3-DIFFER	3
+B-mysql-abuse	sample 缺 -E/-D -> exit2	exit2	2
+B-mysql-abuse	gen 缺 --xml/--out-dir -> exit2	exit2	2
+B-mysql-abuse	run 缺 --sql-dir/--report -> exit2	exit2	2
+B-mysql-abuse	sample 错误端口 -> exit1	exit1	1
+B-mysql-abuse	sample 错误密码 -> exit1	exit1	1
+B-mysql-abuse	sample --engine bogus -> exit2	exit2	2
+B-mysql-abuse	sample --sample-rows 0 -> exit2	exit2	2
+B-mysql-abuse	sample 不存在表 -> exit1	exit1	1
+C-ob-abuse	OB sample 缺 -E -> exit2	exit2	2
+C-ob-abuse	OB sample 错误端口 -> exit1	exit1	1
+C-ob-abuse	OB sample 错误密码 -> exit1	exit1	1
+C-ob-abuse	OB sample 不存在表 -> exit1	exit1	1
+C-ob-abuse	OB sample --default-charset bogus -> exit2	exit2	2
+D-offline-abuse	gen 坏XML -> exit1	exit1	1
+D-offline-abuse	cmp 坏JSONL -> exit1	exit1	1
+D-offline-abuse	cmp 报告文件不存在 -> exit1	exit1	1
+D-offline-abuse	rpt 空目录 -> exit1	exit1	1
+D-offline-abuse	rpt --output与--markdown同路径 -> exit2	exit2	2

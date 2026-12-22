@@ -1,0 +1,47 @@
+section	case	expect	exit
+alias	exp 别名	exit0	0
+alias	imp 别名	exit0	0
+alias	cmp 别名	exit0	0
+alias	list col 别名	exit0	0
+alias	list dbs 别名	exit0	0
+alias	list evt 别名	exit0	0
+alias	list func 别名	exit0	0
+alias	list idx 别名	exit0	0
+alias	list proc 别名	exit0	0
+alias	list sche 别名	exit0	0
+alias	list tab 别名	exit0	0
+alias	list trg 别名	exit0	0
+alias	show evt 别名	exit0	0
+alias	show func 别名	exit0	0
+alias	show proc 别名	exit0	0
+alias	show sche 别名	exit0	0
+alias	show tab 别名	exit0	0
+alias	show trg 别名	exit0	0
+alias	catalog snap 别名	exit0	0
+alias	compare cat 别名	exit0	0
+alias	compare prof 别名	exit0	0
+alias	compare evt 别名	exit0	0
+alias	compare func 别名	exit0	0
+alias	compare proc 别名	exit0	0
+alias	compare sche 别名	exit0	0
+alias	compare tab 别名	exit0	0
+alias	compare trg 别名	exit0	0
+alias	compare vars 别名	exit0	0
+alias	sqlfuzz samp 别名	exit0	0
+alias	sqlfuzz gen 别名	exit0	0
+alias	sqlfuzz run 正常	exit0	0
+alias	sqlfuzz cmp 别名	exit0	0
+alias	sqlfuzz rpt 别名	exit0	0
+alias	sqlfuzz bl 别名	exit0	0
+opts	export --compress zstd	exit0	0
+opts	export --threads 2	exit0	0
+opts	export -f sql --extended-insert	exit0	0
+opts	export --no-overwrite 重复	exit1	1
+opts	import -M insert_update	exit0	0
+opts	import -M replace	exit0	0
+opts	import --row-count 2	exit0	0
+opts	import --format sql	exit0	0
+opts	exec --output 文件	exit0	0
+opts	profile --sample-rows 3	exit0	0
+opts	compare data --fail-on-diff 相同	exit0	0
+opts	sqlfuzz rpt --fail-on-diff 相同	exit0	0
