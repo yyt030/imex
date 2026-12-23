@@ -16,6 +16,8 @@ type SqlfuzzGenConfig struct {
 	SampleRows     int      // LIMIT per sample table, or per stratum
 	StratifyBy     []string // columns whose distinct values define sample strata
 	StratifyGroups int      // max distinct values sampled per stratify column
+	StratifyOrder  string   // "asc" (default) or "random" stratum-value discovery
+	SampleSeed     int64    // seed for random stratum discovery (0 = current time)
 	DumpSample     string   // optional path to persist the sampler used (for offline replay)
 
 	Seed            int64  // 0 = current time; fixed seed reproduces a run byte-for-byte
@@ -33,6 +35,8 @@ func NewSqlfuzzGenConfig() *SqlfuzzGenConfig {
 		Left:            defaultConfig(),
 		SampleRows:      DefaultSqlfuzzSampleRows,
 		StratifyGroups:  DefaultSqlfuzzStratifyGroups,
+		StratifyOrder:   DefaultSqlfuzzStratifyOrder,
+		SampleSeed:      DefaultSqlfuzzSampleSeed,
 		IterationsPerID: DefaultSqlfuzzIterationsPerID,
 		GenMode:         DefaultSqlfuzzGenMode,
 		MaxShapes:       DefaultSqlfuzzMaxShapes,
@@ -54,6 +58,8 @@ type SqlfuzzSampleConfig struct {
 	SampleRows     int      // LIMIT per sample table, or per stratum
 	StratifyBy     []string // columns whose distinct values define sample strata
 	StratifyGroups int      // max distinct values sampled per stratify column
+	StratifyOrder  string   // "asc" (default) or "random" stratum-value discovery
+	SampleSeed     int64    // seed for random stratum discovery (0 = current time)
 	NoOverwrite    bool     // refuse to overwrite an existing snapshot file
 }
 
@@ -63,6 +69,8 @@ func NewSqlfuzzSampleConfig() *SqlfuzzSampleConfig {
 		Left:           defaultConfig(),
 		SampleRows:     DefaultSqlfuzzSampleRows,
 		StratifyGroups: DefaultSqlfuzzStratifyGroups,
+		StratifyOrder:  DefaultSqlfuzzStratifyOrder,
+		SampleSeed:     DefaultSqlfuzzSampleSeed,
 	}
 }
 

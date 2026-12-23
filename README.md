@@ -15,7 +15,7 @@
 
 **历史版本记录**（已全部外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)，**不代表当前行为**）
 
-- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0951--v0680共-33-版) — v0.95.1 → v0.68.0 共 33 版，最新在前
+- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0960--v0680共-34-版) — v0.96.0 → v0.68.0 共 34 版，最新在前
 - [逐版修复／功能记录](docs/CHANGELOG.md) — v0.6.0 → v0.38.0 共 22 节
 - 每轮完整理由见 `docs/requirements.md` 十四节「变更记录」
 
@@ -660,7 +660,9 @@ imex sqlfuzz cmp --left-report ./left.jsonl --right-report ./right.jsonl \
 
 三段工件都是**纯文本**：SQL 文件是 `<select id>.<序号>.sql`（一文件一 SQL）；`manifest.jsonl` 每行记 `{id, seq, file, seed, sql_sha256}` 作跨阶段对齐键；报告是 JSONL，每行一条 case，含状态、耗时统计（`avg/min/median/max/p95` 毫秒）和规范化结果行。固定 `--seed` 时 `gen` 的整目录字节可复现；`--sample-file` 可让生成完全离线（配合 `--dump-sample` 落盘采样快照）。`run` 只连一个库——要对 N 个库比对就跑 N 次；每条 SQL 先 `--warmup` 次预热再 `--repeat` 次计时。`--digest-only` 只存结果摘要（紧凑，但只能判同不同，无法定位首个差异单元格）。
 
-**分层采样**：默认仍是 `SELECT * FROM <table> LIMIT n` 的头部采样，行为不变。给 `sqlfuzz sample/samp` 或在线 `sqlfuzz gen` 加 `--stratify-by account_id` 后，会先取该列的不同非 NULL 值（最多 `--stratify-groups` 个，默认 16），再对每个分层各取 `--sample-rows` 行。这样即使大账号有海量数据、小账号只有一行，小账号的值也会进入采样池并出现在生成的 SQL 中；多列分层彼此独立，`NULL` 不作为分层。`--stratify-by` 与 `gen --sample-file` 互斥，因为离线快照已经携带最终值池。典型用法：
+**分层采样**：默认仍是 `SELECT * FROM <table> LIMIT n` 的头部采样，行为不变。给 `sqlfuzz sample/samp` 或在线 `sqlfuzz gen` 加 `--stratify-by account_id` 后，会先取该列的不同非 NULL 值（最多 `--stratify-groups` 个，默认 16），再对每个分层各取 `--sample-rows` 行。这样即使大账号有海量数据、小账号只有一行，小账号的值也会进入采样池并出现在生成的 SQL 中；多列分层彼此独立，`NULL` 不作为分层。`--stratify-by` 与 `gen --sample-file` 互斥，因为离线快照已经携带最终值池。
+
+分层值发现默认 `--stratify-order asc`（升序，行为与旧版逐字节一致）；加 `--stratify-order random` 后按引擎自动选择随机发现策略（均由 `--sample-seed` 控制，默认 42，固定种子可复现）：OceanBase（由 `SELECT VERSION()` 探测识别）用带 `LIMIT` 的 `SAMPLE(10) SEED(<seed>)`，耗时与表规模基本无关且结果集有硬上限；MySQL 8.0 不支持 `SAMPLE` 语法，改用 `ORDER BY RAND(<seed>) LIMIT`；PG/Gauss、达梦、SQL Server 分别用 `RANDOM()`／`RAND()`／`NEWID()` 加 `LIMIT`（无种子方言不可复现）。仅替换分层值发现这一步，逐层抽取流程不变。典型用法：
 
 ```bash
 imex sqlfuzz sample --sample-table orders --stratify-by account_id \
@@ -689,6 +691,7 @@ imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
 | sample/samp | `--sample-table` / `--xml` | 至少一个 | 采样来源表（可重复）/ 从 mapper 推断表 |
 | sample/samp | `--sample-rows` | `50` | 每表采样行数；分层时为每分层行数 |
 | sample/samp | `--stratify-by` / `--stratify-groups` | 空 / `16` | 分层列（可重复）/ 每列最多取多少个不同值 |
+| sample/samp | `--stratify-order` / `--sample-seed` | `asc` / `42` | 分层值发现顺序（asc/random）/ random 随机种子（0=当前时间） |
 | sample/samp | `--output` / `-o` | stdout | 采样快照 JSON 路径 |
 | gen | `--xml` | 必填 | MyBatis mapper XML 路径（单个文件） |
 | gen | `--out-dir` | 必填 | SQL 文件 + manifest 输出目录 |
@@ -696,6 +699,7 @@ imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
 | gen | `--sample-file` / `--dump-sample` | 空 | 离线采样快照的读 / 写路径 |
 | gen | `--sample-rows` | `50` | 每表采样行数；分层时为每分层行数 |
 | gen | `--stratify-by` / `--stratify-groups` | 空 / `16` | 在线采样分层；与 `--sample-file` 互斥 |
+| gen | `--stratify-order` / `--sample-seed` | `asc` / `42` | 在线采样分层值发现顺序与随机种子 |
 | gen | `--iterations-per-id` | `10` | 每个 `<select id>` 生成的随机形态数（gen-mode random） |
 | gen | `--gen-mode` | `random` | `random` 抽形态 / `exhaustive` 穷举所有分支组合 |
 | gen | `--max-shapes` | `10000` | exhaustive 每 id 组合数上限，`0` 关闭；超限报错 |

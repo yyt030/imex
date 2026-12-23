@@ -99,6 +99,10 @@ func registerSqlfuzzGenFlags(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) {
 		"Column whose distinct values define sample strata (repeatable or comma-separated; live sampling only)")
 	f.IntVar(&cfg.StratifyGroups, "stratify-groups", config.DefaultSqlfuzzStratifyGroups,
 		"Max distinct values sampled per --stratify-by column")
+	f.StringVar(&cfg.StratifyOrder, "stratify-order", config.DefaultSqlfuzzStratifyOrder,
+		"Order for discovering distinct --stratify-by values: asc (default) or random (OceanBase SAMPLE+LIMIT; other engines ORDER BY random+LIMIT)")
+	f.Int64Var(&cfg.SampleSeed, "sample-seed", config.DefaultSqlfuzzSampleSeed,
+		"Seed for --stratify-order random (0 = current time; fixed seed reproduces the same stratum values)")
 	f.Int64Var(&cfg.Seed, "seed", 0, "Random seed (0 = current time; a fixed seed reproduces a run byte-for-byte)")
 	f.IntVar(&cfg.IterationsPerID, "iterations-per-id", config.DefaultSqlfuzzIterationsPerID, "Random SELECT shapes per <select id> (gen-mode random)")
 	f.StringVar(&cfg.SelectID, "select-id", "", "Restrict generation to the statement id=... (select/insert/update/delete)")
@@ -183,6 +187,8 @@ func runSqlfuzzGen(cmd *cobra.Command, cfg *config.SqlfuzzGenConfig) error {
 			Rows:           cfg.SampleRows,
 			StratifyBy:     cfg.StratifyBy,
 			StratifyGroups: cfg.StratifyGroups,
+			StratifyOrder:  cfg.StratifyOrder,
+			SampleSeed:     cfg.SampleSeed,
 		})
 		if err != nil {
 			return err
@@ -247,6 +253,9 @@ func validateSqlfuzzGenConfig(cfg *config.SqlfuzzGenConfig) error {
 		return common.Usagef("--stratify-by cannot be combined with --sample-file")
 	}
 	if err := validateSqlfuzzStratify(cfg.StratifyBy, cfg.StratifyGroups); err != nil {
+		return err
+	}
+	if err := validateSqlfuzzStratifyOrder(cfg.StratifyOrder); err != nil {
 		return err
 	}
 	if cfg.SampleFile == "" {

@@ -1913,3 +1913,12 @@ done
 - **验证**：入库后 `bash test/imex_test_suite/run.sh` 实跑 167 条 0 panic / 0 预期不符（含 OB IP 漂移自愈生效）；`go test ./...` 17 包全绿；`git diff --check` 净。
 - **记账回填**：上版 v0.95.0 收口真值 `341fa5a`（全 `341fa5a52411629d1eec229ca9ecea160246af7c`）＋轻量 tag `v0.95.0` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.95.1`）待 push 后随下一轮回填。
 - **状态**：本轮发版收口后更新。
+
+## 发版快照 — v0.96.0（2026-12-23，分层采样随机值发现实现，Y 档 minor）
+
+- **触发**：用户「发版」。承接「方案 a 是否会造成 sql 响应过慢」「对比方案 a 和方案 b 的 sql 执行耗时性能（方案 b 带 limit）」「MySQL/ob 的数据库采用方案 b+limit 方案，其他类型数据库采用方案 a。实现并测试验证下」。
+- **内容**：`sqlfuzz sample` / 在线 `sqlfuzz gen` 新增 `--stratify-order asc|random`（默认 `asc` 字节不变）与 `--sample-seed`（默认 42，0=当前时间）。`random` 时仅替换分层值发现：OB（`-E mysql` 下 `SELECT VERSION()` 探测命中 `OceanBase`）发 `SELECT DISTINCT col FROM t SAMPLE(10) SEED(seed) LIMIT k`；MySQL 8.0 无 `SAMPLE` 语法（ERROR 1064），与 PG/Gauss/DM/MSSQL 同走方案 A `ORDER BY <RAND(seed)|RANDOM()|RAND()|NEWID()> LIMIT k`。逐层抽取流程不变；`SEED` 归一化到 `[0, 2^32-1]`；中英帮助、oracle note 69 与两段重取、README、CHANGELOG、requirements 332 同步。
+- **契约**：面①帮助面变（两新 flag + help_zh + oracle note 69 + README）、面③新增 `--stratify-order` 非法值 exit 2、面⑤仅 `random` 模式新增 `SELECT VERSION()` 探测与随机发现 SQL；面②默认产物字节、面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.95.1 → 0.96.0`。
+- **验证**：`go test ./...` 17 包全绿（含新增 5 个单测）；MySQL 8.0.46 + OB CE 4.4.2.1 真机 E2E（2000 行倾斜表：OB 发 `SAMPLE(10) SEED(42) LIMIT 8`、MySQL 发 `ORDER BY RAND(42) LIMIT 8`，两端值池均含 SMALL，同 seed 两次快照字节一致，默认 `asc` 不探测且 SQL 不变，`generate` 链路生效）；167 条回归套件全通过（0 panic、0 预期不符）；`git diff --check` 净。
+- **记账回填**：上版 v0.95.1 收口真值 `09c85bc`（全 `09c85bc25ada80f94c0086d7078bb39da735bb98`）＋轻量 tag `v0.95.1` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.96.0`）待 push 后随下一轮回填。
+- **状态**：本轮发版收口后更新。

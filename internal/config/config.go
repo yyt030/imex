@@ -147,6 +147,13 @@ const (
 	// --stratify-by column, so a high-cardinality key cannot explode the query
 	// count by accident.
 	DefaultSqlfuzzStratifyGroups = 16
+	// DefaultSqlfuzzStratifyOrder keeps the historical ascending discovery of
+	// distinct stratum values. "random" enables engine-specific random discovery
+	// (OceanBase SAMPLE + LIMIT, other engines ORDER BY random() + LIMIT).
+	DefaultSqlfuzzStratifyOrder = "asc"
+	// DefaultSqlfuzzSampleSeed is the fixed seed for random stratum discovery,
+	// so two runs against the same data produce the same stratum values.
+	DefaultSqlfuzzSampleSeed = 42
 	// DefaultSqlfuzzIterationsPerID is how many random shapes gen emits per
 	// <select id> by default.
 	DefaultSqlfuzzIterationsPerID = 10

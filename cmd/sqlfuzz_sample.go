@@ -89,6 +89,10 @@ func registerSqlfuzzSampleFlags(cmd *cobra.Command, cfg *config.SqlfuzzSampleCon
 		"Column whose distinct values define sample strata (repeatable or comma-separated)")
 	f.IntVar(&cfg.StratifyGroups, "stratify-groups", config.DefaultSqlfuzzStratifyGroups,
 		"Max distinct values sampled per --stratify-by column")
+	f.StringVar(&cfg.StratifyOrder, "stratify-order", config.DefaultSqlfuzzStratifyOrder,
+		"Order for discovering distinct --stratify-by values: asc (default) or random (OceanBase SAMPLE+LIMIT; other engines ORDER BY random+LIMIT)")
+	f.Int64Var(&cfg.SampleSeed, "sample-seed", config.DefaultSqlfuzzSampleSeed,
+		"Seed for --stratify-order random (0 = current time; fixed seed reproduces the same stratum values)")
 }
 
 func runSqlfuzzSample(cmd *cobra.Command, cfg *config.SqlfuzzSampleConfig) error {
@@ -147,6 +151,8 @@ func runSqlfuzzSample(cmd *cobra.Command, cfg *config.SqlfuzzSampleConfig) error
 		Rows:           cfg.SampleRows,
 		StratifyBy:     cfg.StratifyBy,
 		StratifyGroups: cfg.StratifyGroups,
+		StratifyOrder:  cfg.StratifyOrder,
+		SampleSeed:     cfg.SampleSeed,
 	})
 	if err != nil {
 		return err
@@ -202,11 +208,21 @@ func validateSqlfuzzStratify(columns []string, groups int) error {
 	return nil
 }
 
+func validateSqlfuzzStratifyOrder(order string) error {
+	if order != sqlfuzz.StratifyOrderAsc && order != sqlfuzz.StratifyOrderRandom {
+		return common.Usagef("--stratify-order must be asc or random")
+	}
+	return nil
+}
+
 func validateSqlfuzzSampleConfig(cfg *config.SqlfuzzSampleConfig) error {
 	if cfg.SampleRows < 1 {
 		return common.Usagef("--sample-rows must be >= 1")
 	}
 	if err := validateSqlfuzzStratify(cfg.StratifyBy, cfg.StratifyGroups); err != nil {
+		return err
+	}
+	if err := validateSqlfuzzStratifyOrder(cfg.StratifyOrder); err != nil {
 		return err
 	}
 	if len(cfg.SampleTables) == 0 && strings.TrimSpace(cfg.XML) == "" {

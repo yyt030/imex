@@ -7,9 +7,24 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/imex/internal/backend"
 	"github.com/imex/internal/common"
+)
+
+const (
+	// StratifyOrderAsc preserves the historical ascending discovery of distinct
+	// stratum values (`ORDER BY col LIMIT k`).
+	StratifyOrderAsc = "asc"
+	// StratifyOrderRandom discovers stratum values randomly: OceanBase uses its
+	// native `SAMPLE(p) SEED(seed) LIMIT k`, every other engine uses
+	// `ORDER BY <random fn>(seed) LIMIT k`.
+	StratifyOrderRandom = "random"
+
+	// oceanBaseSamplePercent is the row-sampling ratio for OceanBase stratified
+	// value discovery. LIMIT caps the result set regardless of the table size.
+	oceanBaseSamplePercent = 10
 )
 
 // SampleOptions is the engine-independent description of one sampling pass.
@@ -21,6 +36,8 @@ type SampleOptions struct {
 	Rows           int
 	StratifyBy     []string
 	StratifyGroups int
+	StratifyOrder  string // "asc" (default) or "random"
+	SampleSeed     int64  // seed for random stratum discovery (0 = current time)
 }
 
 // Sample reads schema and sample values from the source database for the named
@@ -148,9 +165,23 @@ func sampleWithQuerier(ctx context.Context, q sampleQuerier, engine string, opts
 	if opts.StratifyGroups <= 0 {
 		opts.StratifyGroups = 16
 	}
+	if opts.StratifyOrder == "" {
+		opts.StratifyOrder = StratifyOrderAsc
+	}
+	if opts.StratifyOrder != StratifyOrderAsc && opts.StratifyOrder != StratifyOrderRandom {
+		return nil, fmt.Errorf("unsupported --stratify-order %q: use asc or random", opts.StratifyOrder)
+	}
 	stratify := normalizeStratifyColumns(opts.StratifyBy)
 	be := backend.Must(backend.Normalize(engine))
 	b := newSampleBuilder()
+
+	// OceanBase is reached over the MySQL wire protocol, so `SAMPLE(p) SEED(s)`
+	// must only be emitted after the server identifies itself as OceanBase.
+	// Plain MySQL rejects that syntax (ERROR 1064). The probe happens once per
+	// sampling pass and only in random mode, keeping asc byte-for-byte stable.
+	isOceanBase := opts.StratifyOrder == StratifyOrderRandom &&
+		be.Engine() == backend.EngineMySQL && detectOceanBase(ctx, q)
+	seed := normalizeSampleSeed(opts.SampleSeed)
 
 	for _, table := range opts.Tables {
 		table = strings.TrimSpace(table)
@@ -169,7 +200,7 @@ func sampleWithQuerier(ctx context.Context, q sampleQuerier, engine string, opts
 			}
 			continue
 		}
-		if err := sampleStratifiedTable(ctx, q, b, be, table, opts.Rows, opts.StratifyGroups, stratify); err != nil {
+		if err := sampleStratifiedTable(ctx, q, b, be, table, opts.Rows, opts.StratifyGroups, stratify, opts.StratifyOrder, seed, isOceanBase); err != nil {
 			return nil, err
 		}
 	}
@@ -180,7 +211,7 @@ func sampleWithQuerier(ctx context.Context, q sampleQuerier, engine string, opts
 	return b.s, nil
 }
 
-func sampleStratifiedTable(ctx context.Context, q sampleQuerier, b *sampleBuilder, be backend.Backend, table string, rowsPerGroup, maxGroups int, stratify []string) error {
+func sampleStratifiedTable(ctx context.Context, q sampleQuerier, b *sampleBuilder, be backend.Backend, table string, rowsPerGroup, maxGroups int, stratify []string, order string, seed int64, isOceanBase bool) error {
 	metaSQL := headSampleSQL(be, table, 1)
 	common.LogInteractionSQL(metaSQL)
 	rows, err := q.QueryContext(ctx, metaSQL)
@@ -204,7 +235,7 @@ func sampleStratifiedTable(ctx context.Context, q sampleQuerier, b *sampleBuilde
 		if !ok {
 			return fmt.Errorf("stratify column %q not found in table %q", requested, table)
 		}
-		groupSQL := distinctSampleSQL(be, table, actual, maxGroups)
+		groupSQL := distinctSampleSQL(be, table, actual, maxGroups, order, seed, isOceanBase)
 		common.LogInteractionSQL(groupSQL)
 		groupRows, err := q.QueryContext(ctx, groupSQL)
 		if err != nil {
@@ -290,10 +321,76 @@ func headSampleSQL(be backend.Backend, table string, limit int) string {
 	return fmt.Sprintf("SELECT * FROM %s LIMIT %d", be.QuoteIdent(table), limit)
 }
 
-func distinctSampleSQL(be backend.Backend, table, column string, limit int) string {
+func distinctSampleSQL(be backend.Backend, table, column string, limit int, order string, seed int64, isOceanBase bool) string {
 	quoted := be.QuoteIdent(column)
+	quotedTable := be.QuoteIdent(table)
+	if order == StratifyOrderRandom {
+		if isOceanBase {
+			// OceanBase requires SAMPLE immediately after the table name; the
+			// client-side readDistinctValues drops NULL values. LIMIT is pushed
+			// into TABLE ROW SAMPLE SCAN, so the result set stays bounded.
+			return fmt.Sprintf("SELECT DISTINCT %s FROM %s SAMPLE(%d) SEED(%d) LIMIT %d",
+				quoted, quotedTable, oceanBaseSamplePercent, seed, limit)
+		}
+		return fmt.Sprintf("SELECT DISTINCT %s FROM %s WHERE %s IS NOT NULL ORDER BY %s LIMIT %d",
+			quoted, quotedTable, quoted, randomOrderExpr(be, seed), limit)
+	}
 	return fmt.Sprintf("SELECT DISTINCT %s FROM %s WHERE %s IS NOT NULL ORDER BY %s LIMIT %d",
-		quoted, be.QuoteIdent(table), quoted, quoted, limit)
+		quoted, quotedTable, quoted, quoted, limit)
+}
+
+// randomOrderExpr returns the engine's random ordering expression for
+// non-OceanBase stratified value discovery. Only the MySQL family accepts a
+// seed inline; PostgreSQL/GaussDB, Dameng and SQL Server use unseeded
+// functions (RANDOM()/RAND()/NEWID()), so their random discovery is not
+// seed-reproducible.
+func randomOrderExpr(be backend.Backend, seed int64) string {
+	switch be.Engine() {
+	case backend.EngineMySQL:
+		return fmt.Sprintf("RAND(%d)", seed)
+	case backend.EnginePG, backend.EngineGauss:
+		return "RANDOM()"
+	case backend.EngineDM:
+		return "RAND()"
+	case backend.EngineMSSQL:
+		return "NEWID()"
+	default:
+		return "RAND()"
+	}
+}
+
+// detectOceanBase probes VERSION() once per sampling pass. OceanBase speaks the
+// MySQL wire protocol and reports "5.7.25-OceanBase_CE-v4.4.2.1", so the
+// version string is the only reliable signal before emitting SAMPLE(...).
+func detectOceanBase(ctx context.Context, q sampleQuerier) bool {
+	const probe = "SELECT VERSION()"
+	common.LogInteractionSQL(probe)
+	rows, err := q.QueryContext(ctx, probe)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil || len(cols) == 0 || !rows.Next() {
+		return false
+	}
+	var v any
+	if err := rows.Scan(&v); err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(sampleText(v)), "oceanbase")
+}
+
+// normalizeSampleSeed folds a user seed into [0, 2^32-1], the range accepted
+// by OceanBase SAMPLE(...).SEED(...), and derives a time-based seed when 0.
+func normalizeSampleSeed(seed int64) int64 {
+	if seed == 0 {
+		return time.Now().UnixNano() & 0x7fffffff
+	}
+	if seed < 0 {
+		seed = -seed
+	}
+	return seed & 0xffffffff
 }
 
 func stratumSampleSQL(be backend.Backend, table, column string, limit int, value any) (string, []any) {
