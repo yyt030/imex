@@ -76,6 +76,7 @@ var kindOrder = []Kind{
 	{Short: "evt", Alias: "evt", Full: "event"},
 	{Short: "prc", Alias: "proc", Full: "procedure"},
 	{Short: "fcn", Alias: "func", Full: "function"},
+	{Short: "otl", Alias: "otl", Full: "outline"},
 }
 
 // SingleName reports whether the reference this kind takes is one whole name with
@@ -235,6 +236,9 @@ func Run(ctx context.Context, db *sql.DB, be backend.Backend, kind Kind, cfg *co
 	if ddl.Asked(string(be.Engine()), config.SQLDialect(cfg.SQLDialect)) {
 		return runConverted(ctx, db, be, kind, cfg, out)
 	}
+	if kind.Full == "outline" {
+		return runOutline(ctx, db, be, cfg, out)
+	}
 	query, column, hasTerminator, ok := be.ShowDefinition(kind.Full, cfg.Schema, cfg.Object)
 	if !ok {
 		// Unreachable through the CLI: cmd asks Refusals(CmdShow) before it dials,
@@ -370,4 +374,87 @@ func pickDefinition(columns []string, values []sql.NullString, want string) (str
 		}
 	}
 	return "", false
+}
+
+// runOutline prints the plan hint / outline text of one named outline.
+//
+// Unlike the other kinds, outline definitions are not returned by a SHOW CREATE
+// statement: OceanBase keeps them in oceanbase.DBA_OB_OUTLINES (OUTLINE_SQL is
+// the full hinted statement, OUTLINE_CONTENT is just the hint block), while
+// GaussDB(DWS) keeps plan-management outlines in dbms_om.sql_outline. cmd probes
+// SELECT VERSION() first so a plain MySQL server never receives OceanBase SQL.
+func runOutline(ctx context.Context, db *sql.DB, be backend.Backend, cfg *config.ShowConfig, out io.Writer) (int, error) {
+	query, args, err := outlineQuery(be, cfg)
+	if err != nil {
+		return 0, err
+	}
+	common.LogInteractionSQL(query, args...)
+
+	rows, err := db.QueryContext(ctx, common.TagSQL(query), args...)
+	if err != nil {
+		return 0, errors.Wrap(err, "definition query failed")
+	}
+	defer rows.Close()
+
+	columns, err := rows.Columns()
+	if err != nil {
+		return 0, errors.Wrap(err, "failed to read definition columns")
+	}
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, errors.Wrap(err, "definition query failed")
+		}
+		return 0, errors.Errorf("no outline found: %s", qualify(be, cfg.Schema, cfg.Object))
+	}
+	values := make([]sql.NullString, len(columns))
+	dest := make([]any, len(columns))
+	for i := range values {
+		dest[i] = &values[i]
+	}
+	if err := rows.Scan(dest...); err != nil {
+		return 0, errors.Wrap(err, "failed to read definition row")
+	}
+	var definition string
+	for i, name := range columns {
+		if values[i].Valid && strings.EqualFold(name, "OUTLINE_SQL") && values[i].String != "" {
+			definition = values[i].String
+			break
+		}
+		if values[i].Valid && strings.EqualFold(name, "outline") && definition == "" {
+			definition = values[i].String
+		}
+	}
+	if definition == "" {
+		for i, name := range columns {
+			if values[i].Valid && strings.EqualFold(name, "OUTLINE_CONTENT") {
+				definition = values[i].String
+				break
+			}
+		}
+	}
+	if definition == "" {
+		return 0, errors.Errorf("%s returned no outline definition", query)
+	}
+	return out.Write([]byte(normalizeDefinition(definition, false)))
+}
+
+// outlineQuery builds the catalog lookup for one named outline. It is kept
+// separate from runOutline so the SQL dialect split can be unit-tested without
+// a live server.
+func outlineQuery(be backend.Backend, cfg *config.ShowConfig) (string, []any, error) {
+	switch {
+	case be.Engine() == backend.EngineGauss:
+		return "SELECT outline FROM dbms_om.sql_outline WHERE outline_name = $1",
+			[]any{cfg.Object}, nil
+	case be.Engine() == backend.EngineMySQL && cfg.IsOceanBase:
+		query := "SELECT OUTLINE_SQL, OUTLINE_CONTENT FROM oceanbase.DBA_OB_OUTLINES WHERE OUTLINE_NAME = ?"
+		args := []any{cfg.Object}
+		if cfg.Schema != "" {
+			query += " AND DATABASE_NAME = ?"
+			args = append(args, cfg.Schema)
+		}
+		return query, args, nil
+	default:
+		return "", nil, errors.Errorf("show outline is not supported by engine %s", be.Engine())
+	}
 }

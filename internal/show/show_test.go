@@ -10,15 +10,15 @@ import (
 
 func TestKindRegistryIsConsistent(t *testing.T) {
 	kinds := Kinds()
-	if len(kinds) != 7 {
-		t.Fatalf("kinds = %d, want 7", len(kinds))
+	if len(kinds) != 8 {
+		t.Fatalf("kinds = %d, want 8", len(kinds))
 	}
 
 	be := backend.Must(backend.EngineMySQL)
-	wantShort := []string{"sch", "tab", "vws", "trg", "evt", "prc", "fcn"}
+	wantShort := []string{"sch", "tab", "vws", "trg", "evt", "prc", "fcn", "otl"}
 	// Alias is the CLI short name: 3–4 letters, with view having none.
-	wantAlias := []string{"sche", "tab", "", "trg", "evt", "proc", "func"}
-	wantFull := []string{"schema", "table", "view", "trigger", "event", "procedure", "function"}
+	wantAlias := []string{"sche", "tab", "", "trg", "evt", "proc", "func", "otl"}
+	wantFull := []string{"schema", "table", "view", "trigger", "event", "procedure", "function", "outline"}
 	shorts := map[string]bool{}
 	fulls := map[string]bool{}
 	aliases := map[string]bool{}
@@ -43,15 +43,20 @@ func TestKindRegistryIsConsistent(t *testing.T) {
 		// The statement and the result column are the dialect's now (round 133);
 		// what this package still owns is the CLI vocabulary, and every kind it
 		// registers has to be one the engine can actually print.
-		query, column, _, ok := be.ShowDefinition(k.Full, "", "users")
-		if !ok {
-			t.Errorf("kind %q: engine %s has no definition statement", k.Short, be.Engine())
-		}
-		if !strings.HasPrefix(query, "SHOW CREATE ") {
-			t.Errorf("kind %q: statement = %q", k.Short, query)
-		}
-		if column == "" {
-			t.Errorf("kind %q: no definition column", k.Short)
+		// Outline has no SHOW CREATE statement: it is read from the engine's
+		// plan-management catalog (runOutline) after SELECT VERSION() confirms
+		// OceanBase, so it has no backend.ShowDefinition entry.
+		if k.Full != "outline" {
+			query, column, _, ok := be.ShowDefinition(k.Full, "", "users")
+			if !ok {
+				t.Errorf("kind %q: engine %s has no definition statement", k.Short, be.Engine())
+			}
+			if !strings.HasPrefix(query, "SHOW CREATE ") {
+				t.Errorf("kind %q: statement = %q", k.Short, query)
+			}
+			if column == "" {
+				t.Errorf("kind %q: no definition column", k.Short)
+			}
 		}
 		if shorts[k.Short] || fulls[k.Full] || (k.Alias != "" && aliases[k.Alias]) {
 			t.Errorf("kind %q: duplicate name", k.Short)
@@ -66,7 +71,7 @@ func TestKindRegistryIsConsistent(t *testing.T) {
 	if got := ShortNames(); strings.Join(got, ",") != strings.Join(wantShort, ",") {
 		t.Errorf("ShortNames = %v", got)
 	}
-	wantAliases := []string{"sche", "tab", "trg", "evt", "proc", "func"}
+	wantAliases := []string{"sche", "tab", "trg", "evt", "proc", "func", "otl"}
 	if got := Aliases(); strings.Join(got, ",") != strings.Join(wantAliases, ",") {
 		t.Errorf("Aliases = %v, want %v", got, wantAliases)
 	}

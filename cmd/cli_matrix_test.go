@@ -1006,8 +1006,8 @@ func TestDispatchParentExplainsConnectionShorthands(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"list", "-hxx"}, `unknown shorthand flag: 'x' in -xx; imex list needs an object subcommand: databases, schemas, tables, views, columns, indexes, triggers, procedures, functions, events`},
-		{[]string{"show", "-uxx"}, `unknown shorthand flag: 'u' in -uxx; imex show needs an object subcommand: schema, table, view, trigger, event, procedure, function`},
+		{[]string{"list", "-hxx"}, `unknown shorthand flag: 'x' in -xx; imex list needs an object subcommand: databases, schemas, tables, views, columns, indexes, triggers, procedures, functions, events, outlines`},
+		{[]string{"show", "-uxx"}, `unknown shorthand flag: 'u' in -uxx; imex show needs an object subcommand: schema, table, view, trigger, event, procedure, function, outline`},
 	}
 	for _, ck := range checks {
 		resetFlagState()

@@ -23,7 +23,7 @@ BINARY := imex
 BUILD_DIR := bin
 
 # 构建产物一律不压缩（含交叉编译）。产物以静态链接二进制直接交付，
-# 由外层 tar.gz / zip 打包时统一压缩，不在 make 阶段引入 upx。
+# 由外层 tar.gz 打包时统一压缩（Linux/Windows 均用 tar.gz），不在 make 阶段引入 upx。
 
 .PHONY: all build build-all linux windows clean docker vet test test-live
 

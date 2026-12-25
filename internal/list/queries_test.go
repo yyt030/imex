@@ -15,7 +15,7 @@ func listCfg(object string) *config.ListConfig {
 }
 
 func TestObjectsCoverTheCommandTree(t *testing.T) {
-	want := []string{"databases", "schemas", "tables", "views", "columns", "indexes", "triggers", "procedures", "functions", "events"}
+	want := []string{"databases", "schemas", "tables", "views", "columns", "indexes", "triggers", "procedures", "functions", "events", "outlines"}
 	got := Objects()
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("Objects() = %v, want %v", got, want)
@@ -239,6 +239,12 @@ func TestBuildQueryUnknownObject(t *testing.T) {
 
 func TestBuildQueryAlwaysUsesInformationSchema(t *testing.T) {
 	for _, object := range Objects() {
+		// Outlines are read from the engine's plan-management catalog
+		// (oceanbase.DBA_OB_OUTLINES / dbms_om.sql_outline) via BuildOutlineQuery,
+		// after the caller has verified which server it is connected to.
+		if object == ObjectOutlines {
+			continue
+		}
 		cfg := listCfg(object)
 		cfg.Database = "mydb"
 		cfg.Table = "users"

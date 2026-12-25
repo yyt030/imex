@@ -61,6 +61,11 @@ func (postgresBackend) Refusals(c Command) []Refusal {
 				Reason:  "PostgreSQL has no event scheduler, so there is nothing to list; scheduled work lives in cron or pgAgent",
 				Applies: func(o RunOptions) bool { return o.Object == "events" },
 			},
+			{
+				Option:  static("list outlines"),
+				Reason:  "PostgreSQL has no outline object; use the pg_hint_plan extension (comment hints or hint_plan.hints) to stabilize a plan",
+				Applies: func(o RunOptions) bool { return o.Object == "outlines" },
+			},
 		}
 	case CmdShow:
 		// Definitions are printable: table/view/trigger/procedure/function are
@@ -73,6 +78,11 @@ func (postgresBackend) Refusals(c Command) []Refusal {
 				Option:  func(o RunOptions) string { return "show " + o.ShowKind },
 				Reason:  "PostgreSQL has no event scheduler, so there is no event definition to show; scheduled work lives in cron or pgAgent",
 				Applies: func(o RunOptions) bool { return o.ShowKind == "evt" || o.ShowKind == "event" },
+			},
+			{
+				Option:  func(o RunOptions) string { return "show " + o.ShowKind },
+				Reason:  "PostgreSQL has no outline object; use the pg_hint_plan extension (comment hints or hint_plan.hints) to stabilize a plan",
+				Applies: func(o RunOptions) bool { return o.ShowKind == "otl" || o.ShowKind == "outline" },
 			},
 		}
 	}

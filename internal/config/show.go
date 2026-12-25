@@ -27,6 +27,12 @@ type ShowConfig struct {
 	// `show` answers from the catalogue rather than from the server's own DDL
 	// text. See docs/requirements.md 2.1.6.
 	SQLDialect string
+
+	// IsOceanBase records the SELECT VERSION() probe result for `show outline`.
+	// OceanBase and MySQL share the mysql backend; only OceanBase has
+	// oceanbase.DBA_OB_OUTLINES, so the probe has to happen before dialing the
+	// catalog. It is false for every other kind and engine.
+	IsOceanBase bool
 }
 
 // NewShowConfig returns a ShowConfig with the shipped defaults.

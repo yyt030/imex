@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -19,8 +20,8 @@ func TestRefusalTablesAreInReportingOrder(t *testing.T) {
 	}{
 		{CmdExport, []string{"--blob-encoding raw"}},
 		{CmdImport, nil},
-		{CmdList, []string{"list events"}},
-		{CmdShow, []string{"show table"}},
+		{CmdList, []string{"list events", "list outlines"}},
+		{CmdShow, []string{"show table", "show table"}},
 	}
 	for _, tc := range cases {
 		rules := Must(EnginePG).Refusals(tc.c)
@@ -70,10 +71,10 @@ func engineScopeName(c Command) string {
 // never refused. --session-var is no longer a refusal on pg at all — the engine
 // honours it the way MySQL does — so it is not in the table.
 func TestRefusalPredicatesFireOnValueNotDefault(t *testing.T) {
-	byLabel := map[string]func(RunOptions) bool{}
+	byLabel := map[string][]func(RunOptions) bool{}
 	for _, c := range []Command{CmdExport, CmdImport, CmdList, CmdShow} {
 		for _, r := range Must(EnginePG).Refusals(c) {
-			byLabel[r.Option(RunOptions{ShowKind: "table"})] = r.Applies
+			byLabel[r.Option(RunOptions{ShowKind: "table"})] = append(byLabel[r.Option(RunOptions{ShowKind: "table"})], r.Applies)
 		}
 	}
 	cases := []struct {
@@ -85,26 +86,37 @@ func TestRefusalPredicatesFireOnValueNotDefault(t *testing.T) {
 		{"--blob-encoding raw", RunOptions{NoHexBlob: false}, false},
 		{"list events", RunOptions{Object: "events"}, true},
 		{"list events", RunOptions{Object: "tables"}, false},
-		// On pg the only show kind still refused is event; the predicate must fire
-		// on that value, not on any kind being set (view is now supported).
+		{"list outlines", RunOptions{Object: "outlines"}, true},
+		{"list outlines", RunOptions{Object: "tables"}, false},
+		// On pg the show kinds still refused are event and outline; the predicates
+		// must fire on those values, not on any kind being set (view is supported).
 		{"show table", RunOptions{ShowKind: "event"}, true},
+		{"show table", RunOptions{ShowKind: "otl"}, true},
 		{"show table", RunOptions{ShowKind: "view"}, false},
 		{"show table", RunOptions{}, false},
 	}
 	for _, tc := range cases {
-		applies, ok := byLabel[tc.option]
+		preds, ok := byLabel[tc.option]
 		if !ok {
 			t.Fatalf("no pg rule labelled %q", tc.option)
 		}
-		if got := applies(tc.o); got != tc.want {
+		got := false
+		for _, applies := range preds {
+			if applies(tc.o) {
+				got = true
+			}
+		}
+		if got != tc.want {
 			t.Errorf("%q on %+v = %v, want %v", tc.option, tc.o, got, tc.want)
 		}
 	}
 	// A run that names no option at all trips nothing on any label, in either
 	// direction: the tables decide, and they are consulted before anything else.
-	for label, applies := range byLabel {
-		if applies(RunOptions{}) {
-			t.Errorf("%q fires on an unset run", label)
+	for label, preds := range byLabel {
+		for _, applies := range preds {
+			if applies(RunOptions{}) {
+				t.Errorf("%q fires on an unset run", label)
+			}
 		}
 	}
 }
@@ -141,8 +153,8 @@ func TestValidateCharsetPinsBothMessages(t *testing.T) {
 // that dialect's name, and the label text here is what a run prints.
 func TestEngineNameInRefusalMessageIsTheValue(t *testing.T) {
 	rules := Must(EnginePG).Refusals(CmdList)
-	if len(rules) != 1 {
-		t.Fatalf("want one list rule, got %d", len(rules))
+	if len(rules) != 2 {
+		t.Fatalf("want two list rules, got %d", len(rules))
 	}
 	msg := rules[0].Option(RunOptions{Object: "events"}) + " is not supported with --engine " + string(EnginePG)
 	if msg != "list events is not supported with --engine pg" {
@@ -213,4 +225,43 @@ func TestDamengSQLRoundTripsBothWays(t *testing.T) {
 			t.Errorf("a dm refusal must not fire merely because --session-var was named")
 		}
 	}
+}
+
+// TestOutlineRefusalsAcrossEngines pins the engine boundary for outline listing
+// and printing: OceanBase reaches it through --engine mysql (with a VERSION()
+// probe), GaussDB(DWS) through --engine gauss, and every other engine refuses
+// with an explicit alternative.
+func TestOutlineRefusalsAcrossEngines(t *testing.T) {
+	for _, kind := range []string{"otl", "outline"} {
+		if err := checkRefusal(Must(EngineGauss), CmdShow, RunOptions{ShowKind: kind}); err != nil {
+			t.Errorf("gauss show %s must be allowed: %v", kind, err)
+		}
+	}
+	if err := checkRefusal(Must(EngineGauss), CmdList, RunOptions{Object: "outlines"}); err != nil {
+		t.Errorf("gauss list outlines must be allowed: %v", err)
+	}
+	for _, e := range []Engine{EnginePG, EngineDM, EngineMSSQL} {
+		if err := checkRefusal(Must(e), CmdList, RunOptions{Object: "outlines"}); err == nil {
+			t.Errorf("%s list outlines must be refused", e)
+		}
+		for _, kind := range []string{"otl", "outline"} {
+			if err := checkRefusal(Must(e), CmdShow, RunOptions{ShowKind: kind}); err == nil {
+				t.Errorf("%s show %s must be refused", e, kind)
+			}
+		}
+	}
+	for _, c := range []Command{CmdExport, CmdImport, CmdList, CmdShow} {
+		if rules := Must(EngineMySQL).Refusals(c); len(rules) != 0 {
+			t.Errorf("MySQL %s must keep zero static refusals (OceanBase is probed at runtime)", engineScopeName(c))
+		}
+	}
+}
+
+func checkRefusal(b Backend, c Command, o RunOptions) error {
+	for _, r := range b.Refusals(c) {
+		if r.Applies(o) {
+			return errors.New(r.Reason)
+		}
+	}
+	return nil
 }

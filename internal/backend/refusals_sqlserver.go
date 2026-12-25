@@ -50,6 +50,11 @@ func (sqlserverBackend) Refusals(c Command) []Refusal {
 				Reason:  "SQL Server has no event scheduler, so there is nothing to list; scheduled work lives in SQL Server Agent",
 				Applies: func(o RunOptions) bool { return o.Object == "events" },
 			},
+			{
+				Option:  static("list outlines"),
+				Reason:  "SQL Server has no outline object; use Query Store forced plans or sp_create_plan_guide instead",
+				Applies: func(o RunOptions) bool { return o.Object == "outlines" },
+			},
 		}
 	case CmdShow:
 		return []Refusal{

@@ -18,6 +18,7 @@ const (
 	ObjectProcedures = "procedures"
 	ObjectFunctions  = "functions"
 	ObjectEvents     = "events"
+	ObjectOutlines   = "outlines"
 
 	// ObjectRoutines is the internal query class used by `catalog capture` only:
 	// it enumerates procedures and functions together, then splits each row by
@@ -33,6 +34,7 @@ const (
 var objectOrder = []string{
 	ObjectDatabases, ObjectSchemas, ObjectTables, ObjectViews, ObjectColumns,
 	ObjectIndexes, ObjectTriggers, ObjectProcedures, ObjectFunctions, ObjectEvents,
+	ObjectOutlines,
 }
 
 // Objects returns the accepted object names in help/error order.

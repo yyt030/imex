@@ -119,7 +119,7 @@ func TestListCommandTree(t *testing.T) {
 	want := map[string]string{
 		"databases": "dbs", "schemas": "sche", "tables": "tab", "views": "",
 		"columns": "col", "indexes": "idx", "triggers": "trg",
-		"procedures": "proc", "functions": "func", "events": "evt",
+		"procedures": "proc", "functions": "func", "events": "evt", "outlines": "otl",
 	}
 	if len(cmd.Commands()) != len(want) {
 		t.Fatalf("subcommands = %d, want %d", len(cmd.Commands()), len(want))
@@ -153,7 +153,7 @@ func TestListCommandAliases(t *testing.T) {
 	want := map[string]string{
 		"databases": "dbs", "schemas": "sche", "tables": "tab", "views": "",
 		"columns": "col", "indexes": "idx", "triggers": "trg",
-		"procedures": "proc", "functions": "func", "events": "evt",
+		"procedures": "proc", "functions": "func", "events": "evt", "outlines": "otl",
 	}
 	cmd := newListCmd()
 	for full, alias := range want {

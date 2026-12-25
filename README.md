@@ -15,7 +15,7 @@
 
 **历史版本记录**（已全部外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)，**不代表当前行为**）
 
-- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0960--v0680共-34-版) — v0.96.0 → v0.68.0 共 34 版，最新在前
+- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0970--v0680共-35-版) — v0.97.0 → v0.68.0 共 35 版，最新在前
 - [逐版修复／功能记录](docs/CHANGELOG.md) — v0.6.0 → v0.38.0 共 22 节
 - 每轮完整理由见 `docs/requirements.md` 十四节「变更记录」
 
@@ -31,8 +31,8 @@
 - **复杂 SQL 智能检测**：集成 Vitess SQL 解析器，自动检测 JOIN 查询并降级为单线程导出，单表查询自动分片并行
 - **灵活的导入模式**：INSERT / INSERT_UPDATE / REPLACE
 - **列映射导入**：支持文件列到表列的自定义映射（DB2 风格），可按位置或按名称映射
-- **元数据查询**：`imex list` 只读查看库、表、视图、列、索引、触发器、例程与事件，结果按对齐表格输出，可写 `--output` 文件
-- **对象定义导出**：`imex show sche|tab|view|trg|evt|proc|func <名称>` 打印单个对象在服务器上的 `CREATE` 语句原文，只补终止符，不重写文本
+- **元数据查询**：`imex list` 只读查看库、表、视图、列、索引、触发器、例程、事件与执行计划 Outline（仅 OceanBase / GaussDB(DWS)），结果按对齐表格输出，可写 `--output` 文件
+- **对象定义导出**：`imex show sche|tab|view|trg|evt|proc|func <名称>` 打印单个对象在服务器上的 `CREATE` 语句原文，只补终止符，不重写文本；`imex show outline|otl <名称>` 打印执行计划 Outline 的文本（仅 OceanBase / GaussDB(DWS)）
 - **自定义分隔符**：支持单字符、多字节、十六进制格式
 - **无包裹符模式**：支持导入导出不使用字符串定界符的纯分隔符文件
 - **OceanBase 兼容**：MySQL 模式共用同一套协议、语句与文件格式，不做服务端类型探测（探测的唯一消费者随 `LOCK TABLES` 一起删除，见变更记录 72/73）
@@ -437,7 +437,7 @@ imex import [连接选项] [导入选项] [修饰选项]
 imex list <object|缩写> [连接选项] [查询选项]
 ```
 
-`list` 读取 `information_schema`。结果、日志、错误各走自己该走的通道（见下表与「输出通道」段），因此可以直接接管道。连接选项与 export 相同（含必输的 `--engine` 与六个 `IMEX_*` 连接变量，见「连接信息来自环境变量」，`--engine` 由 `-E` 或 `IMEX_ENGINE` 给出），但 `--database` 对大多数对象**不是必填**；`--password` 始终必填（缺失时提示 `--password is required (or set IMEX_PASSWORD)` 并退出码 `2`），`--host` 与 `--user` 同样走内置默认值。`--engine pg` 时九个对象里八个可用，`evt`（事件）退出 `2`；`-D` 是连接的库，对象范围取 `current_schema()`，系统 schema（`pg_catalog`、`information_schema`、`pg_toast`）默认排除，`--all` 取消排除。`--engine dm` 时八个对象可用（除 `events` 外全部：`databases`、`schemas`、`tables`、`views`、`columns`、`indexes`、`triggers`、`procedures`、`functions`），`events` 退出 `2`；`-D` 对 tables/views/triggers/procedures/functions/columns/indexes 是模式名（进 DSN 并过滤 `OWNER`），对 `databases` 过滤库名、对 `schemas` 过滤模式名且都不进 DSN；五个系统模式在 `schemas`、`tables`、`views`、`triggers`、`procedures`、`functions` 上默认排除，`--all` 取消排除（见「达梦引擎」）。子命令以英文全名为规范名、3–4 字母短名为等价别名（`imex list tables` 与 `imex list tab` 解析到同一子命令，与 `show`/`compare` 同形；下表用全名列举对象）：
+`list` 读取 `information_schema`。结果、日志、错误各走自己该走的通道（见下表与「输出通道」段），因此可以直接接管道。连接选项与 export 相同（含必输的 `--engine` 与六个 `IMEX_*` 连接变量，见「连接信息来自环境变量」，`--engine` 由 `-E` 或 `IMEX_ENGINE` 给出），但 `--database` 对大多数对象**不是必填**；`--password` 始终必填（缺失时提示 `--password is required (or set IMEX_PASSWORD)` 并退出码 `2`），`--host` 与 `--user` 同样走内置默认值。`--engine pg` 时 `evt`（事件）与 `outlines`（执行计划 Outline）退出 `2`；`-D` 是连接的库，对象范围取 `current_schema()`，系统 schema（`pg_catalog`、`information_schema`、`pg_toast`）默认排除，`--all` 取消排除。`--engine dm` 时八个对象可用（除 `events` 与 `outlines` 外全部：`databases`、`schemas`、`tables`、`views`、`columns`、`indexes`、`triggers`、`procedures`、`functions`），`events` 与 `outlines` 退出 `2`；`-D` 对 tables/views/triggers/procedures/functions/columns/indexes 是模式名（进 DSN 并过滤 `OWNER`），对 `databases` 过滤库名、对 `schemas` 过滤模式名且都不进 DSN；五个系统模式在 `schemas`、`tables`、`views`、`triggers`、`procedures`、`functions` 上默认排除，`--all` 取消排除（见「达梦引擎」）。子命令以英文全名为规范名、3–4 字母短名为等价别名（`imex list tables` 与 `imex list tab` 解析到同一子命令，与 `show`/`compare` 同形；下表用全名列举对象）：
 
 | 对象 | 需要的范围 | 输出列 |
 |------|------------|--------|
@@ -450,6 +450,9 @@ imex list <object|缩写> [连接选项] [查询选项]
 | `procedures` | 无 | `database routine type definer security deterministic data_access` |
 | `functions` | 无 | `database routine type definer security deterministic data_access` |
 | `events` | 无；`-D` 限定库 | `database event status execute_at interval_value interval_field definer last_executed` |
+| `outlines` | 仅 OceanBase（`-E mysql`）与 GaussDB(DWS)（`-E gauss`）；`-D`／`--pattern` 过滤 | OB：`outline_name database_name visible_signature sql_id outline_content create_time modify_time`；Gauss：`outline_name sql_hash plan_hash outline_version create_time outline` |
+
+`outlines` 读的是执行计划 Outline，不是 `information_schema`：OceanBase（`-E mysql`，经一次 `SELECT VERSION()` 含 `oceanbase` 探测确认）读 `oceanbase.DBA_OB_OUTLINES` 并按 `DATABASE_NAME`／`OUTLINE_NAME` 过滤；GaussDB(DWS)（`-E gauss`）读 `dbms_om.sql_outline` 并按 `outline_name` 过滤；其余引擎（含普通 MySQL、PG、DM、MSSQL）在建连后退出 `2` 并列出各自可用的等价机制（如绑定变量/计划绑定）。
 
 不给 `-D` 时，除 `databases` 外的对象只列非系统库（`information_schema`/`mysql`/`performance_schema`/`sys`），`--all` 把它们也纳入；显式给了 `-D mysql` 则照常只列 `mysql`。`--pattern` 对名称列做 `LIKE` 匹配，`%`、`_` 为通配符，反斜杠转义，例如 `--pattern 'tmp\_%'`。
 
@@ -468,6 +471,7 @@ imex list <object|缩写> [连接选项] [查询选项]
 | `procedures` | `proc` |
 | `functions` | `func` |
 | `events` | `evt` |
+| `outlines` | `otl` |
 
 **输出选项：**
 
@@ -515,7 +519,7 @@ imex list tab -u root -p pass -D shop -o /backup/shop_tables.txt
 imex show <kind> <对象名> [连接选项] [-D 库名] [-o 文件]
 ```
 
-`show` 打印**一个**对象在服务器上保存的定义，与 `list` 的「枚举一批」分工互补：批处理由 `list` 出名字，逐个取定义交给 `show`。表的建表语句也只在这里取得——`export -f sql` 的产物是纯数据，全工具取建表文本的地方只有 `show tab`。七个 kind 一律全名规范名 + 短名简称。每个引擎都取，只是取法不同：MySQL 走 `SHOW CREATE` 语句族；PostgreSQL 没有 `SHOW CREATE`，定义由系统目录重建（列、类型、默认值、约束经 `format_type`/`pg_get_constraintdef` 拼回，视图/函数/存储过程/触发器经 `pg_get_viewdef`/`pg_get_functiondef`/`pg_get_triggerdef`，模式拼成 `CREATE SCHEMA … AUTHORIZATION …;`）；达梦走 Oracle 模式的 `DBMS_METADATA.GET_DDL`，模式这一层取 `GET_DDL('USER',…)`——达梦的模式与账号是同一个对象，`GET_DDL('SCHEMA',…)` 会报 `-20001`，所以输出是 `CREATE USER … IDENTIFIED BY <PASSWORD> …`，口令由服务端元数据层脱敏成占位符。`evt`（事件）只有 MySQL 有——`--engine pg`、`--engine dm` 与 `--engine gauss` 下 `show evt` 在建库连接之前退出 `2`。Gauss 的取法又不同：`show tab` 走服务端原生 `pg_get_tabledef(regclass)`，其余 kind 没有等价的定义函数，同样在连库前退出 `2`（见「GaussDB / openGauss 引擎」）。`schema` 是唯一不带 schema 限定的 kind：模式名本身就是完整引用，`imex show schema appdb` 不需要 `-D`。下表是 MySQL 一侧的语句与结果列（`internal/backend/show_mysql.go`）：
+`show` 打印**一个**对象在服务器上保存的定义，与 `list` 的「枚举一批」分工互补：批处理由 `list` 出名字，逐个取定义交给 `show`。表的建表语句也只在这里取得——`export -f sql` 的产物是纯数据，全工具取建表文本的地方只有 `show tab`。八个 kind 一律全名规范名 + 短名简称。常规七个 kind 每个引擎都取，只是取法不同：MySQL 走 `SHOW CREATE` 语句族；PostgreSQL 没有 `SHOW CREATE`，定义由系统目录重建（列、类型、默认值、约束经 `format_type`/`pg_get_constraintdef` 拼回，视图/函数/存储过程/触发器经 `pg_get_viewdef`/`pg_get_functiondef`/`pg_get_triggerdef`，模式拼成 `CREATE SCHEMA … AUTHORIZATION …;`）；达梦走 Oracle 模式的 `DBMS_METADATA.GET_DDL`，模式这一层取 `GET_DDL('USER',…)`——达梦的模式与账号是同一个对象，`GET_DDL('SCHEMA',…)` 会报 `-20001`，所以输出是 `CREATE USER … IDENTIFIED BY <PASSWORD> …`，口令由服务端元数据层脱敏成占位符。`evt`（事件）只有 MySQL 有——`--engine pg`、`--engine dm` 与 `--engine gauss` 下 `show evt` 在建库连接之前退出 `2`。Gauss 的取法又不同：`show tab` 走服务端原生 `pg_get_tabledef(regclass)`，其余常规 kind 没有等价的定义函数，同样在连库前退出 `2`（见「GaussDB / openGauss 引擎」）；但 `show outline|otl` 在 GaussDB(DWS) 走 `dbms_om.sql_outline` 可用。`schema` 是唯一不带 schema 限定的 kind：模式名本身就是完整引用，`imex show schema appdb` 不需要 `-D`。`outline` 也不强制 `-D`：OceanBase 上 `-D` 可选，只用于按 `DATABASE_NAME` 收窄查询；GaussDB(DWS) 上 `-D` 仅决定 DSN 的库。下表是 MySQL 一侧的语句与结果列（`internal/backend/show_mysql.go`）：
 
 | 规范名（全名） | 简称 | 语句 | 定义所在列 |
 |------|------------------|------|------------|
@@ -526,6 +530,9 @@ imex show <kind> <对象名> [连接选项] [-D 库名] [-o 文件]
 | `event` | `evt` | `SHOW CREATE EVENT` | `Create Event` |
 | `procedure` | `proc` | `SHOW CREATE PROCEDURE` | `Create Procedure` |
 | `function` | `func` | `SHOW CREATE FUNCTION` | `Create Function` |
+| `outline` | `otl` | `oceanbase.DBA_OB_OUTLINES` / `dbms_om.sql_outline`（非 `SHOW CREATE`） | `OUTLINE_SQL`（回退 `OUTLINE_CONTENT`）／`outline` |
+
+`show outline` 打印的是执行计划 Outline 的 hint 文本而非 `CREATE` 语句：OceanBase（`-E mysql`，经一次 `SELECT VERSION()` 含 `oceanbase` 探测确认）读 `oceanbase.DBA_OB_OUTLINES` 的 `OUTLINE_SQL`，缺失时回退 `OUTLINE_CONTENT`，`-D` 追加 `DATABASE_NAME = ?`；GaussDB(DWS)（`-E gauss`）读 `dbms_om.sql_outline` 的 `outline` 列；普通 MySQL 在建连后探测失败退出 `2`，PG/DM/MSSQL 在建连前被拒绝规则退出 `2`（各自提示 `pg_hint_plan`、`SP_SET_PLN_BINDED`/`SYSPLNINFO`、Query Store 强制计划或 `sp_create_plan_guide` 等等价机制）。
 
 短名与全名等价（`imex show table x` 与 `imex show tab x` 逐字节相同），大小写敏感。MySQL 里 schema 就是 database，所以 `show schema` 读的是 `SHOW CREATE DATABASE`；PostgreSQL 与达梦的 schema 在 database 里面，重建/取定义的方式见上一段。上表的「语句」与「定义所在列」两列是 MySQL 一侧的方言数据（`internal/backend/show_mysql.go`，经 `Backend.ShowDefinition` 取得）；pg 侧由 `internal/backend/show_postgres.go` 交回目录重建查询、达梦侧由 `internal/backend/show_dameng.go` 交回 `DBMS_METADATA.GET_DDL` 调用，各引擎取不到定义的那个 kind（pg/dm 的 `evt`）在建连前被 `Refusals(CmdShow)` 拒掉，不会拨号。每个查询都只回一行一列，`show` 按列名取值、取不到时退化为「第一个以 `CREATE` 开头的值」，绝不把 `sql_mode` 或 `time_zone` 当定义输出。MySQL 的 `SHOW CREATE` 不返回终止符，工具补一个 `;\n`；自带结尾 `;` 的形态（Gauss/达梦 `GET_DDL` 的表与 PL/SQL、pg 的目录重建表）按 `hasTerminator` 回报，不再追加，避免出现 `;;`。
 
@@ -535,13 +542,14 @@ imex show <kind> <对象名> [连接选项] [-D 库名] [-o 文件]
 
 `show` 与其它四个命令一样接受 `--header=on/off`（默认 `on`，非法值退出码 2），但它写的是单条 CREATE 定义文本而不是表格，没有表头行，因此取值只做校验、不改变产物；旧的 `--no-col-names` 已删除且不留别名。
 
-`show` 另有 **`--sql-dialect`**（`auto`/`mysql`/`pg`/`dm`，默认 `auto`，无简写，与其余四个命令同一个枚举、同一句非法值文案 `invalid --sql-dialect "oracle": must be one of auto/mysql/pg/dm` 退出 2）。七个 kind 都接受它，因为它是注册在 kind 上的同一个选项；`auto` 就是上面那一套「逐字节抄回服务器文本」。给出与所连引擎原生语法不同的取值时，目前只有 **`--engine dm` ＋ `mysql`** 这一对有实现，且 `tab`（表，按系统目录重建）与 `vws`（视图，受控改写 SELECT 体）两种 kind 都能转换——定义不再抄服务器，而由系统目录重建（`internal/ddl`，设计与取证见「跨语法定义输出」一节）。其余两种情形在**连库之前**退出 `2`，并且各自说明缺的是哪一格：kind 不是 `tab`/`vws`（即 `trg`/`prc`/`fcn`/`sch`/`evt`）→ `--sql-dialect mysql cannot convert show <kind>: <按 kind 给出的具体原因>`（如触发器的 PL/SQL 体、例程的声明与控制流、被遮蔽的 schema 口令、达梦根本没有的事件）；pair 不是 dm→mysql → `--engine dm to --sql-dialect pg is not a conversion this build makes: only dm to mysql rebuilds a table or view definition`。同一个选项名在这里是第三种含义：`export`/`import` 那里它选 `-f sql` 产物的语法，这里它选定义打印成的语法。
+`show` 另有 **`--sql-dialect`**（`auto`/`mysql`/`pg`/`dm`，默认 `auto`，无简写，与其余四个命令同一个枚举、同一句非法值文案 `invalid --sql-dialect "oracle": must be one of auto/mysql/pg/dm` 退出 2）。八个 kind 都接受它，因为它是注册在 kind 上的同一个选项；`auto` 就是上面那一套「逐字节抄回服务器文本」。给出与所连引擎原生语法不同的取值时，目前只有 **`--engine dm` ＋ `mysql`** 这一对有实现，且 `tab`（表，按系统目录重建）与 `vws`（视图，受控改写 SELECT 体）两种 kind 都能转换——定义不再抄服务器，而由系统目录重建（`internal/ddl`，设计与取证见「跨语法定义输出」一节）。其余两种情形在**连库之前**退出 `2`，并且各自说明缺的是哪一格：kind 不是 `tab`/`vws`（即 `trg`/`prc`/`fcn`/`sch`/`evt`/`otl`）→ `--sql-dialect mysql cannot convert show <kind>: <按 kind 给出的具体原因>`（如触发器的 PL/SQL 体、例程的声明与控制流、被遮蔽的 schema 口令、达梦根本没有的事件）；pair 不是 dm→mysql → `--engine dm to --sql-dialect pg is not a conversion this build makes: only dm to mysql rebuilds a table or view definition`。同一个选项名在这里是第三种含义：`export`/`import` 那里它选 `-f sql` 产物的语法，这里它选定义打印成的语法。
 
 ```bash
 imex show tab users -D mydb                     # 打到 stdout
 imex show view v_orders -D mydb -o /backup/v_orders.sql
 imex show proc build_etl -D mydb -o /backup/etl.sql
 imex show tab mydb.users                        # 名字自带库，不需要 -D
+imex show outline otl_ob_big -D mydb            # OceanBase 的执行计划 Outline
 imex show tab t_order -E dm -D APP --sql-dialect mysql   # 达梦的表、MySQL 的语法
 imex list tab -D mydb --header=off | awk '{print $2}' | while read -r t; do
   imex show tab "$t" -D mydb -o "/backup/ddl/$t.sql" -m /backup/ddl/run.log
@@ -582,7 +590,7 @@ imex show tab users -D mydb | imex exec -D otherdb                    # 重放 s
 
 - **`compare table`**（简称 **`tab`**）读取两个表的系统目录元数据，比较**表级属性（字符集/排序规则/注释）、字段、键与索引**的结构差异。
 - **`compare data`** 全表扫描两表，比较**规范编码、顺序无关的数据摘要**。
-- **`compare <kind>`**（`schema`/`view`/`trigger`/`event`/`procedure`/`function`，简称分别为 `sche`／无／`trg`／`evt`／`proc`／`func`）比较同名对象的 **DDL 定义文本**：两侧各自经 `show` 原样读取 `SHOW CREATE`，再逐行归一化后按行号对齐比对。
+- **`compare <kind>`**（`schema`/`view`/`trigger`/`event`/`procedure`/`function`/`outline`，简称分别为 `sche`／无／`trg`／`evt`／`proc`／`func`／`otl`）比较同名对象的 **定义文本**：两侧各自经 `show` 原样读取定义（常规 kind 为 `SHOW CREATE`，`outline` 为执行计划 Outline 文本），再逐行归一化后按行号对齐比对。
 
 两侧可在同库、不同库或不同引擎（五引擎任意组合）。整个命令族简称 **`cmp`**（与 `export`/`exp`、`import`/`imp` 同形，`imex cmp table ...` 与 `imex compare table ...` 完全等价）。v0.77.0 曾把结构子命令命名为 `object`（别名 `obj`），现已改名为 `table`/`tab`；`object`/`obj` 兼容别名已删除、不再解析，帮助与文档以 `table`/`tab` 为准：
 
@@ -616,12 +624,13 @@ imex compare data -E mysql -D db1 -t users --to-engine pg --to-database db2 --to
 
 **`compare data`** 的两侧各自全表扫描，按列名（大小写不敏感）配对共有列、按类型族做规范编码（整数/小数/浮点/布尔/文本/二进制/时间；`NULL` 与空串区分），逐行哈希后以可交换累加器汇总，因此**不需要主键、`ORDER BY` 或依赖引擎排序规则**，跨引擎同一批数据得到相同摘要。报告打印两侧的 `行数 + 摘要` 与 `MATCH`/`DIFFER` 判定；行数不同直接判差异。`--ignore-columns` 同时从摘要中剔除相应列；数据不同或行数不同都计入 `--fail-on-diff`（exit 3）。这是全量精确比较、无采样，代价是双侧各一次全表读，且非同一快照的活跃写入表可能出现假差异。
 
-**八个子命令**：裸 `compare`（含 `cmp`）已是纯父命令——不带子命令时只报用法提示（exit 2），不连任何数据库；比较能力全在八个子命令里，连接/env/密码/目录读取语义与旧版裸命令一致，只是入口从"一个命令加开关"变成"明确的子命令"。
+**九个子命令**：裸 `compare`（含 `cmp`）已是纯父命令——不带子命令时只报用法提示（exit 2），不连任何数据库；比较能力全在八个子命令里，连接/env/密码/目录读取语义与旧版裸命令一致，只是入口从"一个命令加开关"变成"明确的子命令"。
 
 ```bash
 imex compare tab -E mysql -D db1 -t users --to-engine pg --to-database db2 --to-table users   # tab = table，只比结构
 imex compare data -E mysql -D db1 -t users --to-engine pg --to-database db2 --to-table users  # 只比数据摘要
 imex compare view -E mysql -D db1 -t myview --to-engine pg --to-database db2 --to-table myview  # 只比视图定义文本
+imex compare outline -E mysql -D db1 -t otl_big --to-engine mysql --to-database db2 --to-table otl_big  # OceanBase 两侧比 Outline
 imex cmp tab ...        # cmp 别名下同样可用
 ```
 
@@ -630,10 +639,11 @@ imex cmp tab ...        # cmp 别名下同样可用
 | `compare table` | `tab` | 仅表级属性/列/键/索引的结构差异 | 结构 `diff` |
 | `compare data` | — | 仅全表数据摘要段，独立给出 `MATCH`/`DIFFER` 判定 | 摘要不等或行数不同 |
 | `compare schema`/`view`/`trigger`/`event`/`procedure`/`function` | `sche`／无／`trg`／`evt`／`proc`／`func` | 对应对象的 DDL 定义文本，归一化后逐行对齐比对 | 归一化后定义不同 |
+| `compare outline` | `otl` | 执行计划 Outline 文本（OceanBase / GaussDB(DWS)），归一化后逐行对齐比对 | 归一化后定义不同 |
 
 flag 按用途收窄，且**全部挂在子命令上**（父命令没有任何比较 flag）：`data` 只保留连接、`--table`/`--to-*`、`--ignore-columns`（用于挑选参与摘要的列）、`--fail-on-diff`、`--show-same` 与输出选项；定义比对子命令同样只有连接/`--table`/`--to-*`/`--fail-on-diff`/`--show-same`/输出选项，**不带** `--ignore-columns`/`--header`/`--ignore-attrs`（DDL 定义没有列、表头或属性概念）——越界的 flag 直接报 unknown flag，不做静默忽略。旧的 `--data` 开关已整体移除。
 
-**定义比对口径**：`table` 有 typed 目录结构可做跨引擎语义级比对，定义比对的子命令没有——view/procedure/function/trigger/event/schema 只有服务器返回的 DDL 文本。两侧各自经与 `show <kind>` 完全相同的路径原样读取定义（`SHOW CREATE ...`，不解析成结构），再逐行归一化：**每行去首尾空白、行内连续空白折叠为一个空格、去掉行尾分号、丢弃整行 SQL 注释、整体转小写**，然后按行号对齐，逐行判 `Same`/`Diff`；一侧缺行记为 `(absent)` 的 `Diff`。默认只列差异行，`--show-same` 连匹配行一起列，摘要计数与 `--fail-on-diff` 判定不受展示开关影响。这是**文本级等价**而非语义解析：字符串字面量的大小写也会被折叠，故主要面向**同引擎/同方言**的两侧（同结构跨引擎因语法措辞不同会判 `Diff`，属预期）。某引擎不支持的对象（如 Gauss 仅支持 table、PG/DM 无 event、MSSQL 全不支持）在拨号后按 `show` 的同一拒绝规则报用法错误。各子命令的 `--help` 正文见 `docs/cli-oracle.txt` 的 `## compare` 各段。
+**定义比对口径**：`table` 有 typed 目录结构可做跨引擎语义级比对，定义比对的子命令没有——view/procedure/function/trigger/event/schema 只有服务器返回的 DDL 文本，`outline` 只有 Outline 的 hint 文本。两侧各自经与 `show <kind>` 完全相同的路径原样读取定义（常规 kind 为 `SHOW CREATE ...`，`outline` 读 `oceanbase.DBA_OB_OUTLINES` 或 `dbms_om.sql_outline`，均不解析成结构），再逐行归一化：**每行去首尾空白、行内连续空白折叠为一个空格、去掉行尾分号、丢弃整行 SQL 注释、整体转小写**，然后按行号对齐，逐行判 `Same`/`Diff`；一侧缺行记为 `(absent)` 的 `Diff`。默认只列差异行，`--show-same` 连匹配行一起列，摘要计数与 `--fail-on-diff` 判定不受展示开关影响。这是**文本级等价**而非语义解析：字符串字面量的大小写也会被折叠，故主要面向**同引擎/同方言**的两侧（同结构跨引擎因语法措辞不同会判 `Diff`，属预期）。某引擎不支持的对象（如 Gauss 常规定义仅支持 table、PG/DM 无 event、MSSQL 全不支持、`outline` 仅 OB/Gauss 支持）按 `show` 的同一拒绝规则报用法错误（引擎级拒绝在拨号前退出 `2`，普通 MySQL 的 `outline` 在 `SELECT VERSION()` 探测后退出 `2`）。各子命令的 `--help` 正文见 `docs/cli-oracle.txt` 的 `## compare` 各段。
 
 ### sqlfuzz - MyBatis 随机 SQL 双库比对
 
@@ -1412,9 +1422,9 @@ SQL 文件的默认布局是**每行一条 INSERT**（mysqldump `--skip-extended
 
 ## 历史版本记录
 
-> **全部版本历史已外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**：① 版本发布横幅归档（v0.95.1 → v0.68.0，共 33 版，最新在前）；② 逐版修复／功能记录（v0.6.0 → v0.38.0，共 22 节）。两批原文均一字未改、仅换载体，按「历史只追加」纪律保留，描述各版本**当时**的改动，**不代表当前行为**。旧版本里与当前实现不一致的口径属正常历史存档，不是待修错误；当前口径一律以本文上半部分的使用文档为准，每轮完整理由见 `docs/requirements.md` 十四节编号变更记录。
+> **全部版本历史已外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**：① 版本发布横幅归档（v0.97.0 → v0.68.0，共 35 版，最新在前）；② 逐版修复／功能记录（v0.6.0 → v0.38.0，共 22 节）。两批原文均一字未改、仅换载体，按「历史只追加」纪律保留，描述各版本**当时**的改动，**不代表当前行为**。旧版本里与当前实现不一致的口径属正常历史存档，不是待修错误；当前口径一律以本文上半部分的使用文档为准，每轮完整理由见 `docs/requirements.md` 十四节编号变更记录。
 
-下方保留旧记录（v0.6.0 → v0.38.0）的最近三版摘要作为导航样例；最近 33 版（v0.95.1 → v0.68.0）见 [`docs/CHANGELOG.md` 版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0951--v0680共-33-版)：
+下方保留旧记录（v0.6.0 → v0.38.0）的最近三版摘要作为导航样例；最近 35 版（v0.97.0 → v0.68.0）见 [`docs/CHANGELOG.md` 版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0970--v0680共-35-版)：
 
 | 版本 | 档位 | 一句话摘要 | 变更记录 |
 |---|---|---|---|

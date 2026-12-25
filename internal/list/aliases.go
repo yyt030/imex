@@ -21,6 +21,7 @@ var objectShort = map[string]string{
 	ObjectProcedures: "proc",
 	ObjectFunctions:  "func",
 	ObjectEvents:     "evt",
+	ObjectOutlines:   "otl",
 }
 
 // ShortName returns the alias for one object, or "" when the object has no

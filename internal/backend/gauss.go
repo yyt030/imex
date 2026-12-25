@@ -147,7 +147,8 @@ func (g gaussBackend) Refusals(c Command) []Refusal {
 				Option: func(o RunOptions) string { return "show " + o.ShowKind },
 				Reason: "Gauss table definitions are read with the native pg_get_tabledef; the other kinds have no equivalent definition function on this engine, use pg_dump for those",
 				Applies: func(o RunOptions) bool {
-					return o.ShowKind != "" && o.ShowKind != "table" && o.ShowKind != "tab"
+					return o.ShowKind != "" && o.ShowKind != "table" && o.ShowKind != "tab" &&
+						o.ShowKind != "otl" && o.ShowKind != "outline"
 				},
 			},
 		}

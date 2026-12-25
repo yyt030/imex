@@ -1920,5 +1920,14 @@ done
 - **内容**：`sqlfuzz sample` / 在线 `sqlfuzz gen` 新增 `--stratify-order asc|random`（默认 `asc` 字节不变）与 `--sample-seed`（默认 42，0=当前时间）。`random` 时仅替换分层值发现：OB（`-E mysql` 下 `SELECT VERSION()` 探测命中 `OceanBase`）发 `SELECT DISTINCT col FROM t SAMPLE(10) SEED(seed) LIMIT k`；MySQL 8.0 无 `SAMPLE` 语法（ERROR 1064），与 PG/Gauss/DM/MSSQL 同走方案 A `ORDER BY <RAND(seed)|RANDOM()|RAND()|NEWID()> LIMIT k`。逐层抽取流程不变；`SEED` 归一化到 `[0, 2^32-1]`；中英帮助、oracle note 69 与两段重取、README、CHANGELOG、requirements 332 同步。
 - **契约**：面①帮助面变（两新 flag + help_zh + oracle note 69 + README）、面③新增 `--stratify-order` 非法值 exit 2、面⑤仅 `random` 模式新增 `SELECT VERSION()` 探测与随机发现 SQL；面②默认产物字节、面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.95.1 → 0.96.0`。
 - **验证**：`go test ./...` 17 包全绿（含新增 5 个单测）；MySQL 8.0.46 + OB CE 4.4.2.1 真机 E2E（2000 行倾斜表：OB 发 `SAMPLE(10) SEED(42) LIMIT 8`、MySQL 发 `ORDER BY RAND(42) LIMIT 8`，两端值池均含 SMALL，同 seed 两次快照字节一致，默认 `asc` 不探测且 SQL 不变，`generate` 链路生效）；167 条回归套件全通过（0 panic、0 预期不符）；`git diff --check` 净。
-- **记账回填**：上版 v0.95.1 收口真值 `09c85bc`（全 `09c85bc25ada80f94c0086d7078bb39da735bb98`）＋轻量 tag `v0.95.1` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.96.0`）待 push 后随下一轮回填。
+- **记账回填**：上版 v0.95.1 收口真值 `09c85bc`（全 `09c85bc25ada80f94c0086d7078bb39da735bb98`）＋轻量 tag `v0.95.1` 已随本轮回填；本版收口真值 `6d04e5b`（全 `6d04e5b3e4f446f46cf945f230a2ed64e7856cd6`）＋轻量 tag `v0.96.0` 已随 v0.97.0 轮回填。
+- **状态**：v0.96.0 已发版（release commit `6d04e5b` + 轻量 tag `v0.96.0` + push origin/main）；真值已回填。
+
+## 发版快照 — v0.97.0（2026-12-25，OceanBase / GaussDB(DWS) Outline 的 list/show/compare 支持，Y 档 minor）
+
+- **触发**：用户「针对ob和gauss支持下outline的list，show等命令」。Outline 不是跨引擎统一对象：OB 在 `oceanbase.DBA_OB_OUTLINES`，GaussDB(DWS) 在 `dbms_om.sql_outline`；OB 与 MySQL 共用 `-E mysql`，须以 `SELECT VERSION()` 探测含 `oceanbase` 后才允许下发 OB 目录语句。
+- **内容**：新增 `internal/backend/detect.go` 统一 `DetectOceanBase`；新增 `internal/list/queries_outlines.go` 与 `ObjectOutlines`/别名 `otl`，`list outlines` 在 OB 读 `OUTLINE_NAME/DATABASE_NAME/VISIBLE_SIGNATURE/SQL_ID/OUTLINE_CONTENT/CREATE_TIME/MODIFY_TIME`（`-D` 按 `DATABASE_NAME`、`--pattern` 按 `OUTLINE_NAME` 过滤），在 Gauss 读 `outline_name/sql_hash/plan_hash/outline_version/create_time/outline`（`--pattern` 用 `$1`）；`internal/show/show.go` 新增 `otl/outline` kind 与 `runOutline`/`outlineQuery`，OB 读 `OUTLINE_SQL`（空回退 `OUTLINE_CONTENT`，`-D` 可选按 `DATABASE_NAME` 收窄），Gauss 读 `outline` 列；`compare outline|otl` 由共享 show kind 注册表自动派生，复用文本归一化与 `--fail-on-diff` exit 3；PG/DM/MSSQL 及普通 MySQL 拒绝 exit 2 并给出各自等价机制；同步中英帮助、`docs/cli-oracle.txt` note 70 与 11 段重取/新增、README 当前口径与 Makefile 注释（Linux/Windows 均 tar.gz）。
+- **契约**：面①帮助面变（list/show/compare 及七个 compare 定义段重取、三新叶子段、note 70、help_zh、README）、面③新增 outline 拒绝 exit 2、面⑤新增 OB/Gauss 目录与 `SELECT VERSION()` 探测；面②既有产物字节、面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.96.0 → 0.97.0`。
+- **验证**：`go test ./...` 17 包全绿、`gofmt`/`go vet`/`git diff --check` 净；OB CE 4.4.2.1 真机创建 `otl_ob_big`/`otl_ob_small` 后 `list outlines`/`show outline` 正常，`compare outline` 同定义 exit 0、差异 exit 3；普通 MySQL/PG/DM/MSSQL 退出 2。
+- **记账回填**：上版 v0.96.0 收口真值 `6d04e5b`（全 `6d04e5b3e4f446f46cf945f230a2ed64e7856cd6`）＋轻量 tag `v0.96.0` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.97.0`）待 push 后随下一轮回填。
 - **状态**：本轮发版收口后更新。

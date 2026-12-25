@@ -24,7 +24,7 @@ func newShowCmd() *cobra.Command {
 		Use:   "show",
 		Short: "Show the definition of one object",
 		Long: `Show the CREATE statement the server holds for one schema, table, view,
-trigger, event, procedure or function.
+trigger, event, procedure or function, or the plan outline text for one outline.
 
 The definition goes to --output when it names a file, and to stdout otherwise.
 --messages only takes the log and the errors; it never receives the definition.
@@ -45,7 +45,11 @@ A name may carry its own schema qualifier (mydb.users); otherwise --database
 supplies it, so one of the two is required. A schema name stands alone and takes
 no qualifier: on Dameng the definition is the CREATE USER text of the account the
 schema belongs to, because an Oracle-mode schema and its user are one object.
-Batches come from ` + "`imex list`" + `.`,
+Batches come from ` + "`imex list`" + `.
+
+show outline prints the plan hint text of one execution plan outline on
+OceanBase (-E mysql, detected by SELECT VERSION()) or GaussDB(DWS) (-E gauss).
+An optional schema qualifier narrows the OceanBase lookup by DATABASE_NAME.`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -83,6 +87,8 @@ func newShowKindCmd(kind show.Kind) *cobra.Command {
 		// A schema is the whole reference, so --database is not the object's
 		// scope here; saying it is "required unless qualified" would be wrong.
 		cmd.Flags().Lookup("database").Usage = "Optional for schema: the name is the schema (also IMEX_DATABASE)"
+	} else if kind.Full == "outline" {
+		cmd.Flags().Lookup("database").Usage = "Optional for outline: filter by DATABASE_NAME (also IMEX_DATABASE)"
 	}
 	return cmd
 }
@@ -184,6 +190,16 @@ func runShow(cmd *cobra.Command, cfg *config.ShowConfig, kind show.Kind, ref str
 
 	queryCtx, cancelQuery := context.WithTimeout(cmd.Context(), cfg.SocketReadTimeout)
 	defer cancelQuery()
+	if kind.Full == "outline" && e == backend.EngineMySQL {
+		version, ok, err := backend.DetectOceanBase(queryCtx, db)
+		if err != nil {
+			return errors.Wrapf(err, "show %s failed", kind.Short)
+		}
+		if !ok {
+			return common.Usagef("show outline requires OceanBase with --engine mysql (connected server VERSION()=%q); GaussDB(DWS) uses --engine gauss", version)
+		}
+		cfg.IsOceanBase = true
+	}
 	sink := newResultSink(cfg.Output, cfg.NoOverwrite, cmd.OutOrStdout())
 	written, err := show.Run(queryCtx, db, backend.Must(e), kind, cfg, sink)
 	if err != nil {
@@ -249,7 +265,7 @@ func validateShowConfig(cfg *config.ShowConfig, kind show.Kind) error {
 	// A schema is the name itself, so it needs no --database and must not be
 	// rejected for lacking one; every other kind needs a schema qualifier from
 	// the name or from --database.
-	if !kind.SingleName() && cfg.Schema == "" && cfg.Database == "" {
+	if !kind.SingleName() && kind.Full != "outline" && cfg.Schema == "" && cfg.Database == "" {
 		return common.Usagef("--database is required for show unless the object name carries a schema qualifier")
 	}
 	// --sql-dialect comes last, after every check an older build already made: a

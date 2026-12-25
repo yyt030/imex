@@ -48,7 +48,7 @@ func newCompareDefinitionCmd(kind show.Kind) *cobra.Command {
 		Long: `Compare the definitions of two ` + kind.Full + `s and print where they differ.
 
 This is a text-level comparison: there is no typed catalogue structure for a ` + kind.Full + `
-the way there is for a table, so each side's ` + "`" + `SHOW CREATE` + "`" + ` definition is read
+the way there is for a table, so each side's definition is read
 verbatim, then normalised (line by line: whitespace collapsed, trailing
 semicolons dropped, whole-line comments and blank lines removed, all lower-cased)
 and aligned by line number. Changes in whitespace, keyword case or a trailing
@@ -164,6 +164,16 @@ func readDefinition(ctx context.Context, db *sql.DB, engine backend.Engine, kind
 		Schema:     schema,
 		Object:     object,
 		SQLDialect: string(config.SQLDialectAuto),
+	}
+	if kind.Full == "outline" && engine == backend.EngineMySQL {
+		version, ok, err := backend.DetectOceanBase(ctx, db)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", common.Usagef("compare outline requires OceanBase with --engine mysql (connected server VERSION()=%q); GaussDB(DWS) uses --engine gauss", version)
+		}
+		sc.IsOceanBase = true
 	}
 	var b strings.Builder
 	if _, err := show.Run(ctx, db, backend.Must(engine), kind, sc, &b); err != nil {

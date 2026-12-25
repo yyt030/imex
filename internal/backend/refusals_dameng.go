@@ -65,6 +65,11 @@ func (damengBackend) Refusals(c Command) []Refusal {
 				Reason:  "Dameng Oracle mode has no event scheduler, so there is no scheduled event to list; scheduled work lives in the DM job package",
 				Applies: func(o RunOptions) bool { return o.Object == "events" },
 			},
+			{
+				Option:  static("list outlines"),
+				Reason:  "Dameng has no outline object; bind a cached plan with SP_SET_PLN_BINDED and inspect SYSPLNINFO instead",
+				Applies: func(o RunOptions) bool { return o.Object == "outlines" },
+			},
 		}
 	case CmdShow:
 		// Definitions are printable through DBMS_METADATA.GET_DDL (see
@@ -76,6 +81,11 @@ func (damengBackend) Refusals(c Command) []Refusal {
 				Option:  func(o RunOptions) string { return "show " + o.ShowKind },
 				Reason:  "Dameng Oracle mode has no event scheduler, so there is no event definition to show; scheduled work lives in the DM job package",
 				Applies: func(o RunOptions) bool { return o.ShowKind == "evt" || o.ShowKind == "event" },
+			},
+			{
+				Option:  func(o RunOptions) string { return "show " + o.ShowKind },
+				Reason:  "Dameng has no outline object; bind a cached plan with SP_SET_PLN_BINDED and inspect SYSPLNINFO instead",
+				Applies: func(o RunOptions) bool { return o.ShowKind == "otl" || o.ShowKind == "outline" },
 			},
 		}
 	}

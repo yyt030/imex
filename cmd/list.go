@@ -22,7 +22,7 @@ func newListCmd() *cobra.Command {
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List databases and schema objects",
-		Long: `List databases, schemas, tables, views, columns, indexes, triggers, procedures, functions or events.
+		Long: `List databases, schemas, tables, views, columns, indexes, triggers, procedures, functions, events or outlines.
 
 The result goes to --output when it names a file, and to stdout otherwise.
 --messages only takes the log and the errors; it never receives the result:
@@ -33,7 +33,10 @@ list databases names the databases the server holds (one row on Dameng, where an
 instance owns a single database); list schemas names the schemas inside them.
 Without --database, schema-scoped lists cover every non-system schema and include
 a database column; --all adds the system schemas instead of hiding them. columns
-and indexes need both --database and --table.`,
+and indexes need both --database and --table.
+
+list outlines reads execution plan outlines on OceanBase (-E mysql, detected by
+SELECT VERSION()) and GaussDB(DWS) (-E gauss); other engines have no outline object.`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -75,6 +78,7 @@ and indexes need both --database and --table.`,
 		newListObjectCmd(list.ObjectEvents, "List scheduled events", func(cfg *config.ListConfig, f *pflag.FlagSet) {
 			f.BoolVar(&cfg.All, "all", false, "Include system schemas when --database is not given")
 		}),
+		newListObjectCmd(list.ObjectOutlines, "List execution plan outlines", nil),
 	)
 	return listCmd
 }
@@ -195,7 +199,23 @@ func runList(cmd *cobra.Command, cfg *config.ListConfig, object string) error {
 	queryCtx, cancelQuery := context.WithTimeout(cmd.Context(), cfg.SocketReadTimeout)
 	defer cancelQuery()
 	sink := newResultSink(cfg.Output, cfg.NoOverwrite, cmd.OutOrStdout())
-	rows, err := list.Run(queryCtx, db, queryCfg, sink)
+	var rows int
+	if object == list.ObjectOutlines {
+		isOceanBase := false
+		if e == backend.EngineMySQL {
+			version, ok, err := backend.DetectOceanBase(queryCtx, db)
+			if err != nil {
+				return errors.Wrapf(err, "list %s failed", object)
+			}
+			if !ok {
+				return common.Usagef("list outlines requires OceanBase with --engine mysql (connected server VERSION()=%q); GaussDB(DWS) uses --engine gauss", version)
+			}
+			isOceanBase = true
+		}
+		rows, err = list.RunOutline(queryCtx, db, queryCfg, e, isOceanBase, sink)
+	} else {
+		rows, err = list.Run(queryCtx, db, queryCfg, sink)
+	}
 	if err != nil {
 		return errors.Wrapf(err, "list %s failed", object)
 	}
@@ -304,7 +324,7 @@ func validateListConfig(cfg *config.ListConfig) error {
 	}
 	switch cfg.Object {
 	case list.ObjectDatabases, list.ObjectSchemas, list.ObjectViews, list.ObjectTriggers,
-		list.ObjectProcedures, list.ObjectFunctions, list.ObjectEvents:
+		list.ObjectProcedures, list.ObjectFunctions, list.ObjectEvents, list.ObjectOutlines:
 		return nil
 	case list.ObjectTables:
 		switch cfg.Type {

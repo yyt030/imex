@@ -222,10 +222,19 @@ func TestListAndShowRefusals(t *testing.T) {
 		t.Errorf("list events refusal must exit 2, got %q", err)
 	}
 
-	// The other seven objects are supported, and validation must say nothing about
+	// Outlines are refused on PostgreSQL too: it has no outline object.
+	outlineErr := validateListConfig(newListCfg(list.ObjectOutlines))
+	if outlineErr == nil || outlineErr.Error() != "list outlines is not supported with --engine pg: PostgreSQL has no outline object; use the pg_hint_plan extension (comment hints or hint_plan.hints) to stabilize a plan" {
+		t.Fatalf("list outlines refusal = %v", outlineErr)
+	}
+	if !common.IsUsageError(outlineErr) {
+		t.Errorf("list outlines refusal must exit 2")
+	}
+
+	// The other objects are supported, and validation must say nothing about
 	// the engine for them.
 	for _, object := range list.Objects() {
-		if object == list.ObjectEvents {
+		if object == list.ObjectEvents || object == list.ObjectOutlines {
 			continue
 		}
 		cfg := newListCfg(object)
@@ -252,6 +261,16 @@ func TestListAndShowRefusals(t *testing.T) {
 			}
 			if !common.IsUsageError(err) {
 				t.Errorf("show evt refusal must exit 2")
+			}
+			continue
+		}
+		if kind.Short == "otl" {
+			want := "show otl is not supported with --engine pg: PostgreSQL has no outline object; use the pg_hint_plan extension (comment hints or hint_plan.hints) to stabilize a plan"
+			if err == nil || err.Error() != want {
+				t.Errorf("show otl refusal = %v, want %q", err, want)
+			}
+			if !common.IsUsageError(err) {
+				t.Errorf("show otl refusal must exit 2")
 			}
 			continue
 		}
@@ -716,8 +735,8 @@ func TestEngineFlagFace(t *testing.T) {
 	for _, sub := range newShowCmd().Commands() {
 		faces["show "+sub.Use] = sub
 	}
-	if len(faces) != 19 {
-		t.Fatalf("engine flag faces = %d, want 19: %v", len(faces), faces)
+	if len(faces) != 21 {
+		t.Fatalf("engine flag faces = %d, want 21: %v", len(faces), faces)
 	}
 	for name, cmd := range faces {
 		f := cmd.Flags().Lookup("engine")
@@ -774,7 +793,11 @@ func TestDMSurfaceRefusals(t *testing.T) {
 			}
 			continue
 		}
-		want := "list " + object + " is not supported with --engine dm: " + dmListReason
+		reason := dmListReason
+		if object == "outlines" {
+			reason = "Dameng has no outline object; bind a cached plan with SP_SET_PLN_BINDED and inspect SYSPLNINFO instead"
+		}
+		want := "list " + object + " is not supported with --engine dm: " + reason
 		if err == nil || err.Error() != want {
 			t.Errorf("list %s refusal = %v, want %q", object, err, want)
 		}
@@ -784,6 +807,7 @@ func TestDMSurfaceRefusals(t *testing.T) {
 	}
 
 	const dmShowEvtReason = "Dameng Oracle mode has no event scheduler, so there is no event definition to show; scheduled work lives in the DM job package"
+	const dmShowOtlReason = "Dameng has no outline object; bind a cached plan with SP_SET_PLN_BINDED and inspect SYSPLNINFO instead"
 	for _, kind := range show.Kinds() {
 		err := checkShowEngineOptions(backend.EngineDM, kind.Short)
 		if kind.Short == "evt" {
@@ -793,6 +817,16 @@ func TestDMSurfaceRefusals(t *testing.T) {
 			}
 			if !common.IsUsageError(err) {
 				t.Errorf("show evt refusal must exit 2")
+			}
+			continue
+		}
+		if kind.Short == "otl" {
+			want := "show otl is not supported with --engine dm: " + dmShowOtlReason
+			if err == nil || err.Error() != want {
+				t.Errorf("show otl refusal = %v, want %q", err, want)
+			}
+			if !common.IsUsageError(err) {
+				t.Errorf("show otl refusal must exit 2")
 			}
 			continue
 		}
