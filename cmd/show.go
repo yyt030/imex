@@ -49,7 +49,9 @@ Batches come from ` + "`imex list`" + `.
 
 show outline prints the plan hint text of one execution plan outline on
 OceanBase (-E mysql, detected by SELECT VERSION()) or GaussDB(DWS) (-E gauss).
-An optional schema qualifier narrows the OceanBase lookup by DATABASE_NAME.`,
+An optional schema qualifier narrows the OceanBase lookup by DATABASE_NAME.
+OceanBase 3.x reads gv$outline.OUTLINE_SQL only; 4.x prefers OUTLINE_SQL and
+falls back to OUTLINE_CONTENT (outlines created by SQL_ID).`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -199,6 +201,7 @@ func runShow(cmd *cobra.Command, cfg *config.ShowConfig, kind show.Kind, ref str
 			return common.Usagef("show outline requires OceanBase with --engine mysql (connected server VERSION()=%q); GaussDB(DWS) uses --engine gauss", version)
 		}
 		cfg.IsOceanBase = true
+		cfg.OceanBaseMajor = backend.OceanBaseMajor(version)
 	}
 	sink := newResultSink(cfg.Output, cfg.NoOverwrite, cmd.OutOrStdout())
 	written, err := show.Run(queryCtx, db, backend.Must(e), kind, cfg, sink)

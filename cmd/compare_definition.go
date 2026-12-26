@@ -174,6 +174,7 @@ func readDefinition(ctx context.Context, db *sql.DB, engine backend.Engine, kind
 			return "", common.Usagef("compare outline requires OceanBase with --engine mysql (connected server VERSION()=%q); GaussDB(DWS) uses --engine gauss", version)
 		}
 		sc.IsOceanBase = true
+		sc.OceanBaseMajor = backend.OceanBaseMajor(version)
 	}
 	var b strings.Builder
 	if _, err := show.Run(ctx, db, backend.Must(engine), kind, sc, &b); err != nil {

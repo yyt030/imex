@@ -12,6 +12,7 @@ func TestOutlineQuery(t *testing.T) {
 		name     string
 		engine   backend.Engine
 		isOB     bool
+		obMajor  int
 		schema   string
 		want     string
 		wantArgs []any
@@ -27,6 +28,16 @@ func TestOutlineQuery(t *testing.T) {
 			wantArgs: []any{"otl_1", "perf_skew"},
 		},
 		{
+			name: "oceanbase 3.x unqualified", engine: backend.EngineMySQL, isOB: true, obMajor: 3,
+			want:     "SELECT OUTLINE_SQL FROM oceanbase.gv$outline WHERE OUTLINE_NAME = ?",
+			wantArgs: []any{"otl_1"},
+		},
+		{
+			name: "oceanbase 3.x qualified", engine: backend.EngineMySQL, isOB: true, obMajor: 3, schema: "test",
+			want:     "SELECT OUTLINE_SQL FROM oceanbase.gv$outline WHERE OUTLINE_NAME = ? AND DATABASE_NAME = ?",
+			wantArgs: []any{"otl_1", "test"},
+		},
+		{
 			name: "gauss", engine: backend.EngineGauss,
 			want:     "SELECT outline FROM dbms_om.sql_outline WHERE outline_name = $1",
 			wantArgs: []any{"outline_1"},
@@ -34,7 +45,7 @@ func TestOutlineQuery(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &config.ShowConfig{Schema: tc.schema, Object: "otl_1", IsOceanBase: tc.isOB}
+			cfg := &config.ShowConfig{Schema: tc.schema, Object: "otl_1", IsOceanBase: tc.isOB, OceanBaseMajor: tc.obMajor}
 			if tc.engine == backend.EngineGauss {
 				cfg.Object = "outline_1"
 			}

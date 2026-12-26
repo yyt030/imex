@@ -379,10 +379,11 @@ func pickDefinition(columns []string, values []sql.NullString, want string) (str
 // runOutline prints the plan hint / outline text of one named outline.
 //
 // Unlike the other kinds, outline definitions are not returned by a SHOW CREATE
-// statement: OceanBase keeps them in oceanbase.DBA_OB_OUTLINES (OUTLINE_SQL is
-// the full hinted statement, OUTLINE_CONTENT is just the hint block), while
-// GaussDB(DWS) keeps plan-management outlines in dbms_om.sql_outline. cmd probes
-// SELECT VERSION() first so a plain MySQL server never receives OceanBase SQL.
+// statement: OceanBase 4.x keeps them in oceanbase.DBA_OB_OUTLINES (OUTLINE_SQL
+// is the full hinted statement, OUTLINE_CONTENT is just the hint block), 3.x
+// keeps them in oceanbase.gv$outline (OUTLINE_SQL only), while GaussDB(DWS)
+// keeps plan-management outlines in dbms_om.sql_outline. cmd probes SELECT
+// VERSION() first so a plain MySQL server never receives OceanBase SQL.
 func runOutline(ctx context.Context, db *sql.DB, be backend.Backend, cfg *config.ShowConfig, out io.Writer) (int, error) {
 	query, args, err := outlineQuery(be, cfg)
 	if err != nil {
@@ -447,7 +448,16 @@ func outlineQuery(be backend.Backend, cfg *config.ShowConfig) (string, []any, er
 		return "SELECT outline FROM dbms_om.sql_outline WHERE outline_name = $1",
 			[]any{cfg.Object}, nil
 	case be.Engine() == backend.EngineMySQL && cfg.IsOceanBase:
-		query := "SELECT OUTLINE_SQL, OUTLINE_CONTENT FROM oceanbase.DBA_OB_OUTLINES WHERE OUTLINE_NAME = ?"
+		// OB 3.x's gv$outline has no OUTLINE_CONTENT column; OUTLINE_SQL is the
+		// only definition text it exposes. OB 4.x prefers OUTLINE_SQL and falls
+		// back to OUTLINE_CONTENT when the outline was created by SQL_ID.
+		column := "OUTLINE_SQL, OUTLINE_CONTENT"
+		table := "oceanbase.DBA_OB_OUTLINES"
+		if cfg.OceanBaseMajor == 3 {
+			column = "OUTLINE_SQL"
+			table = "oceanbase.gv$outline"
+		}
+		query := "SELECT " + column + " FROM " + table + " WHERE OUTLINE_NAME = ?"
 		args := []any{cfg.Object}
 		if cfg.Schema != "" {
 			query += " AND DATABASE_NAME = ?"

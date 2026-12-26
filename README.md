@@ -15,7 +15,7 @@
 
 **历史版本记录**（已全部外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)，**不代表当前行为**）
 
-- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0970--v0680共-35-版) — v0.97.0 → v0.68.0 共 35 版，最新在前
+- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0980--v0680共-36-版) — v0.98.0 → v0.68.0 共 36 版，最新在前
 - [逐版修复／功能记录](docs/CHANGELOG.md) — v0.6.0 → v0.38.0 共 22 节
 - 每轮完整理由见 `docs/requirements.md` 十四节「变更记录」
 
@@ -450,9 +450,9 @@ imex list <object|缩写> [连接选项] [查询选项]
 | `procedures` | 无 | `database routine type definer security deterministic data_access` |
 | `functions` | 无 | `database routine type definer security deterministic data_access` |
 | `events` | 无；`-D` 限定库 | `database event status execute_at interval_value interval_field definer last_executed` |
-| `outlines` | 仅 OceanBase（`-E mysql`）与 GaussDB(DWS)（`-E gauss`）；`-D`／`--pattern` 过滤 | OB：`outline_name database_name visible_signature sql_id outline_content create_time modify_time`；Gauss：`outline_name sql_hash plan_hash outline_version create_time outline` |
+| `outlines` | 仅 OceanBase（`-E mysql`）与 GaussDB(DWS)（`-E gauss`）；`-D`／`--pattern` 过滤 | OB 4.x：`outline_name database_name visible_signature sql_id outline_content create_time modify_time`；OB 3.x：`outline_name database_name visible_signature sql_text outline_target outline_sql`；Gauss：`outline_name sql_hash plan_hash outline_version create_time outline` |
 
-`outlines` 读的是执行计划 Outline，不是 `information_schema`：OceanBase（`-E mysql`，经一次 `SELECT VERSION()` 含 `oceanbase` 探测确认）读 `oceanbase.DBA_OB_OUTLINES` 并按 `DATABASE_NAME`／`OUTLINE_NAME` 过滤；GaussDB(DWS)（`-E gauss`）读 `dbms_om.sql_outline` 并按 `outline_name` 过滤；其余引擎（含普通 MySQL、PG、DM、MSSQL）在建连后退出 `2` 并列出各自可用的等价机制（如绑定变量/计划绑定）。
+`outlines` 读的是执行计划 Outline，不是 `information_schema`：OceanBase（`-E mysql`，经一次 `SELECT VERSION()` 含 `oceanbase` 探测确认）按版本号分派——3.x 读 `oceanbase.gv$outline`（9 列视图，无 `SQL_ID`/`OUTLINE_CONTENT`/时间列），4.x 读 `oceanbase.DBA_OB_OUTLINES`，两者均按 `DATABASE_NAME`／`OUTLINE_NAME` 过滤；GaussDB(DWS)（`-E gauss`）读 `dbms_om.sql_outline` 并按 `outline_name` 过滤；其余引擎（含普通 MySQL、PG、DM、MSSQL）在建连后退出 `2` 并列出各自可用的等价机制（如绑定变量/计划绑定）。
 
 不给 `-D` 时，除 `databases` 外的对象只列非系统库（`information_schema`/`mysql`/`performance_schema`/`sys`），`--all` 把它们也纳入；显式给了 `-D mysql` 则照常只列 `mysql`。`--pattern` 对名称列做 `LIKE` 匹配，`%`、`_` 为通配符，反斜杠转义，例如 `--pattern 'tmp\_%'`。
 
@@ -530,9 +530,9 @@ imex show <kind> <对象名> [连接选项] [-D 库名] [-o 文件]
 | `event` | `evt` | `SHOW CREATE EVENT` | `Create Event` |
 | `procedure` | `proc` | `SHOW CREATE PROCEDURE` | `Create Procedure` |
 | `function` | `func` | `SHOW CREATE FUNCTION` | `Create Function` |
-| `outline` | `otl` | `oceanbase.DBA_OB_OUTLINES` / `dbms_om.sql_outline`（非 `SHOW CREATE`） | `OUTLINE_SQL`（回退 `OUTLINE_CONTENT`）／`outline` |
+| `outline` | `otl` | `oceanbase.DBA_OB_OUTLINES`（4.x）／`oceanbase.gv$outline`（3.x）／`dbms_om.sql_outline`（非 `SHOW CREATE`） | `OUTLINE_SQL`（4.x 回退 `OUTLINE_CONTENT`，3.x 仅此列）／`outline` |
 
-`show outline` 打印的是执行计划 Outline 的 hint 文本而非 `CREATE` 语句：OceanBase（`-E mysql`，经一次 `SELECT VERSION()` 含 `oceanbase` 探测确认）读 `oceanbase.DBA_OB_OUTLINES` 的 `OUTLINE_SQL`，缺失时回退 `OUTLINE_CONTENT`，`-D` 追加 `DATABASE_NAME = ?`；GaussDB(DWS)（`-E gauss`）读 `dbms_om.sql_outline` 的 `outline` 列；普通 MySQL 在建连后探测失败退出 `2`，PG/DM/MSSQL 在建连前被拒绝规则退出 `2`（各自提示 `pg_hint_plan`、`SP_SET_PLN_BINDED`/`SYSPLNINFO`、Query Store 强制计划或 `sp_create_plan_guide` 等等价机制）。
+`show outline` 打印的是执行计划 Outline 的 hint 文本而非 `CREATE` 语句：OceanBase（`-E mysql`，经一次 `SELECT VERSION()` 含 `oceanbase` 探测确认）按版本号分派——4.x 读 `oceanbase.DBA_OB_OUTLINES` 的 `OUTLINE_SQL`，缺失时回退 `OUTLINE_CONTENT`（按 `SQL_ID` 创建的 Outline）；3.x 读 `oceanbase.gv$outline` 的 `OUTLINE_SQL`（该视图没有 `OUTLINE_CONTENT` 列，按 `SQL_ID` 创建且 `OUTLINE_SQL` 为空的 Outline 会报「returned no outline definition」）；两种版本 `-D` 均追加 `DATABASE_NAME = ?`。GaussDB(DWS)（`-E gauss`）读 `dbms_om.sql_outline` 的 `outline` 列；普通 MySQL 在建连后探测失败退出 `2`，PG/DM/MSSQL 在建连前被拒绝规则退出 `2`（各自提示 `pg_hint_plan`、`SP_SET_PLN_BINDED`/`SYSPLNINFO`、Query Store 强制计划或 `sp_create_plan_guide` 等等价机制）。
 
 短名与全名等价（`imex show table x` 与 `imex show tab x` 逐字节相同），大小写敏感。MySQL 里 schema 就是 database，所以 `show schema` 读的是 `SHOW CREATE DATABASE`；PostgreSQL 与达梦的 schema 在 database 里面，重建/取定义的方式见上一段。上表的「语句」与「定义所在列」两列是 MySQL 一侧的方言数据（`internal/backend/show_mysql.go`，经 `Backend.ShowDefinition` 取得）；pg 侧由 `internal/backend/show_postgres.go` 交回目录重建查询、达梦侧由 `internal/backend/show_dameng.go` 交回 `DBMS_METADATA.GET_DDL` 调用，各引擎取不到定义的那个 kind（pg/dm 的 `evt`）在建连前被 `Refusals(CmdShow)` 拒掉，不会拨号。每个查询都只回一行一列，`show` 按列名取值、取不到时退化为「第一个以 `CREATE` 开头的值」，绝不把 `sql_mode` 或 `time_zone` 当定义输出。MySQL 的 `SHOW CREATE` 不返回终止符，工具补一个 `;\n`；自带结尾 `;` 的形态（Gauss/达梦 `GET_DDL` 的表与 PL/SQL、pg 的目录重建表）按 `hasTerminator` 回报，不再追加，避免出现 `;;`。
 
@@ -643,7 +643,7 @@ imex cmp tab ...        # cmp 别名下同样可用
 
 flag 按用途收窄，且**全部挂在子命令上**（父命令没有任何比较 flag）：`data` 只保留连接、`--table`/`--to-*`、`--ignore-columns`（用于挑选参与摘要的列）、`--fail-on-diff`、`--show-same` 与输出选项；定义比对子命令同样只有连接/`--table`/`--to-*`/`--fail-on-diff`/`--show-same`/输出选项，**不带** `--ignore-columns`/`--header`/`--ignore-attrs`（DDL 定义没有列、表头或属性概念）——越界的 flag 直接报 unknown flag，不做静默忽略。旧的 `--data` 开关已整体移除。
 
-**定义比对口径**：`table` 有 typed 目录结构可做跨引擎语义级比对，定义比对的子命令没有——view/procedure/function/trigger/event/schema 只有服务器返回的 DDL 文本，`outline` 只有 Outline 的 hint 文本。两侧各自经与 `show <kind>` 完全相同的路径原样读取定义（常规 kind 为 `SHOW CREATE ...`，`outline` 读 `oceanbase.DBA_OB_OUTLINES` 或 `dbms_om.sql_outline`，均不解析成结构），再逐行归一化：**每行去首尾空白、行内连续空白折叠为一个空格、去掉行尾分号、丢弃整行 SQL 注释、整体转小写**，然后按行号对齐，逐行判 `Same`/`Diff`；一侧缺行记为 `(absent)` 的 `Diff`。默认只列差异行，`--show-same` 连匹配行一起列，摘要计数与 `--fail-on-diff` 判定不受展示开关影响。这是**文本级等价**而非语义解析：字符串字面量的大小写也会被折叠，故主要面向**同引擎/同方言**的两侧（同结构跨引擎因语法措辞不同会判 `Diff`，属预期）。某引擎不支持的对象（如 Gauss 常规定义仅支持 table、PG/DM 无 event、MSSQL 全不支持、`outline` 仅 OB/Gauss 支持）按 `show` 的同一拒绝规则报用法错误（引擎级拒绝在拨号前退出 `2`，普通 MySQL 的 `outline` 在 `SELECT VERSION()` 探测后退出 `2`）。各子命令的 `--help` 正文见 `docs/cli-oracle.txt` 的 `## compare` 各段。
+**定义比对口径**：`table` 有 typed 目录结构可做跨引擎语义级比对，定义比对的子命令没有——view/procedure/function/trigger/event/schema 只有服务器返回的 DDL 文本，`outline` 只有 Outline 的 hint 文本。两侧各自经与 `show <kind>` 完全相同的路径原样读取定义（常规 kind 为 `SHOW CREATE ...`，`outline` 按版本读 `oceanbase.DBA_OB_OUTLINES`／`oceanbase.gv$outline` 或 `dbms_om.sql_outline`，均不解析成结构），再逐行归一化：**每行去首尾空白、行内连续空白折叠为一个空格、去掉行尾分号、丢弃整行 SQL 注释、整体转小写**，然后按行号对齐，逐行判 `Same`/`Diff`；一侧缺行记为 `(absent)` 的 `Diff`。默认只列差异行，`--show-same` 连匹配行一起列，摘要计数与 `--fail-on-diff` 判定不受展示开关影响。这是**文本级等价**而非语义解析：字符串字面量的大小写也会被折叠，故主要面向**同引擎/同方言**的两侧（同结构跨引擎因语法措辞不同会判 `Diff`，属预期）。某引擎不支持的对象（如 Gauss 常规定义仅支持 table、PG/DM 无 event、MSSQL 全不支持、`outline` 仅 OB/Gauss 支持）按 `show` 的同一拒绝规则报用法错误（引擎级拒绝在拨号前退出 `2`，普通 MySQL 的 `outline` 在 `SELECT VERSION()` 探测后退出 `2`）。各子命令的 `--help` 正文见 `docs/cli-oracle.txt` 的 `## compare` 各段。
 
 ### sqlfuzz - MyBatis 随机 SQL 双库比对
 
@@ -1422,9 +1422,9 @@ SQL 文件的默认布局是**每行一条 INSERT**（mysqldump `--skip-extended
 
 ## 历史版本记录
 
-> **全部版本历史已外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**：① 版本发布横幅归档（v0.97.0 → v0.68.0，共 35 版，最新在前）；② 逐版修复／功能记录（v0.6.0 → v0.38.0，共 22 节）。两批原文均一字未改、仅换载体，按「历史只追加」纪律保留，描述各版本**当时**的改动，**不代表当前行为**。旧版本里与当前实现不一致的口径属正常历史存档，不是待修错误；当前口径一律以本文上半部分的使用文档为准，每轮完整理由见 `docs/requirements.md` 十四节编号变更记录。
+> **全部版本历史已外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**：① 版本发布横幅归档（v0.98.0 → v0.68.0，共 36 版，最新在前）；② 逐版修复／功能记录（v0.6.0 → v0.38.0，共 22 节）。两批原文均一字未改、仅换载体，按「历史只追加」纪律保留，描述各版本**当时**的改动，**不代表当前行为**。旧版本里与当前实现不一致的口径属正常历史存档，不是待修错误；当前口径一律以本文上半部分的使用文档为准，每轮完整理由见 `docs/requirements.md` 十四节编号变更记录。
 
-下方保留旧记录（v0.6.0 → v0.38.0）的最近三版摘要作为导航样例；最近 35 版（v0.97.0 → v0.68.0）见 [`docs/CHANGELOG.md` 版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0970--v0680共-35-版)：
+下方保留旧记录（v0.6.0 → v0.38.0）的最近三版摘要作为导航样例；最近 36 版（v0.98.0 → v0.68.0）见 [`docs/CHANGELOG.md` 版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0980--v0680共-36-版)：
 
 | 版本 | 档位 | 一句话摘要 | 变更记录 |
 |---|---|---|---|

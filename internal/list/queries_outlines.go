@@ -14,17 +14,17 @@ import (
 
 // BuildOutlineQuery returns the catalog query for `imex list outlines`.
 //
-// Outlines are not a uniform SQL object across engines: OceanBase stores them in
-// oceanbase.DBA_OB_OUTLINES (with SQL_TEXT / VISIBLE_SIGNATURE / OUTLINE_CONTENT),
-// while GaussDB(DWS) stores plan-management outlines in dbms_om.sql_outline
-// (keyed by sql_hash / plan_hash). The probe result is passed in by cmd because
-// OceanBase and MySQL share the mysql backend and can only be told apart by
-// SELECT VERSION().
+// Outlines are not a uniform SQL object across engines. OceanBase 3.x exposes
+// oceanbase.gv$outline (9 columns, no SQL_ID / OUTLINE_CONTENT / timestamps),
+// while OceanBase 4.x switched to oceanbase.DBA_OB_OUTLINES at v4.0.0;
+// GaussDB(DWS) stores plan-management outlines in dbms_om.sql_outline (keyed by
+// sql_hash / plan_hash). The probe result is passed in by cmd because OceanBase
+// and MySQL share the mysql backend and can only be told apart by SELECT VERSION().
 //
 // --database filters DATABASE_NAME on OceanBase; GaussDB(DWS)'s SQL_OUTLINE has
 // no database column, so the connection's --database only selects the DSN there.
 // --pattern filters the outline name on both engines.
-func BuildOutlineQuery(e backend.Engine, cfg *config.ListConfig, isOceanBase bool) (string, []any, []string, error) {
+func BuildOutlineQuery(e backend.Engine, cfg *config.ListConfig, obVersion string) (string, []any, []string, error) {
 	switch {
 	case e == backend.EngineGauss:
 		var args []any
@@ -38,7 +38,7 @@ func BuildOutlineQuery(e backend.Engine, cfg *config.ListConfig, isOceanBase boo
 		return query, args, []string{
 			"outline_name", "sql_hash", "plan_hash", "outline_version", "create_time", "outline",
 		}, nil
-	case e == backend.EngineMySQL && isOceanBase:
+	case e == backend.EngineMySQL && obVersion != "":
 		var args []any
 		var conds []string
 		if cfg.Database != "" {
@@ -52,6 +52,16 @@ func BuildOutlineQuery(e backend.Engine, cfg *config.ListConfig, isOceanBase boo
 		where := ""
 		if len(conds) > 0 {
 			where = " WHERE " + joinAnd(conds)
+		}
+		if backend.OceanBaseMajor(obVersion) == 3 {
+			query := "SELECT OUTLINE_NAME, DATABASE_NAME, VISIBLE_SIGNATURE, SQL_TEXT," +
+				" OUTLINE_TARGET, OUTLINE_SQL" +
+				" FROM oceanbase.gv$outline" + where +
+				" ORDER BY DATABASE_NAME, OUTLINE_NAME"
+			return query, args, []string{
+				"outline_name", "database_name", "visible_signature", "sql_text",
+				"outline_target", "outline_sql",
+			}, nil
 		}
 		query := "SELECT OUTLINE_NAME, DATABASE_NAME, VISIBLE_SIGNATURE, SQL_ID," +
 			" OUTLINE_CONTENT, CREATE_TIME, MODIFY_TIME" +
@@ -76,8 +86,8 @@ func joinAnd(parts []string) string {
 
 // RunOutline executes the outline catalog query for a verified engine and writes
 // its rows through the same renderer as every other `imex list` command.
-func RunOutline(ctx context.Context, db *sql.DB, cfg *config.ListConfig, e backend.Engine, isOceanBase bool, out io.Writer) (int, error) {
-	query, args, columns, err := BuildOutlineQuery(e, cfg, isOceanBase)
+func RunOutline(ctx context.Context, db *sql.DB, cfg *config.ListConfig, e backend.Engine, obVersion string, out io.Writer) (int, error) {
+	query, args, columns, err := BuildOutlineQuery(e, cfg, obVersion)
 	if err != nil {
 		return 0, err
 	}

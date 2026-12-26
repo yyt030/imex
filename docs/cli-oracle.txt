@@ -1568,6 +1568,7 @@ and indexes need both --database and --table.
 
 list outlines reads execution plan outlines on OceanBase (-E mysql, detected by
 SELECT VERSION()) and GaussDB(DWS) (-E gauss); other engines have no outline object.
+OceanBase 3.x reads oceanbase.gv$outline, 4.x reads oceanbase.DBA_OB_OUTLINES.
 
 Usage:
   imex list [flags]
@@ -1973,6 +1974,8 @@ Batches come from `imex list`.
 show outline prints the plan hint text of one execution plan outline on
 OceanBase (-E mysql, detected by SELECT VERSION()) or GaussDB(DWS) (-E gauss).
 An optional schema qualifier narrows the OceanBase lookup by DATABASE_NAME.
+OceanBase 3.x reads gv$outline.OUTLINE_SQL only; 4.x prefers OUTLINE_SQL and
+falls back to OUTLINE_CONTENT (outlines created by SQL_ID).
 
 Usage:
   imex show [flags]

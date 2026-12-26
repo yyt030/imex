@@ -8,10 +8,10 @@ import (
 	"github.com/imex/internal/config"
 )
 
-func TestBuildOutlineQueryOceanBase(t *testing.T) {
+func TestBuildOutlineQueryOceanBase4x(t *testing.T) {
 	cfg := config.NewListConfig()
 	cfg.Object = ObjectOutlines
-	query, args, columns, err := BuildOutlineQuery(backend.EngineMySQL, cfg, true)
+	query, args, columns, err := BuildOutlineQuery(backend.EngineMySQL, cfg, "5.7.25-OceanBase_CE-v4.4.2.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestBuildOutlineQueryOceanBase(t *testing.T) {
 
 	cfg.Database = "perf_skew"
 	cfg.Pattern = "otl_%"
-	query, args, _, err = BuildOutlineQuery(backend.EngineMySQL, cfg, true)
+	query, args, _, err = BuildOutlineQuery(backend.EngineMySQL, cfg, "5.7.25-OceanBase-v4.2.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,11 +39,44 @@ func TestBuildOutlineQueryOceanBase(t *testing.T) {
 	}
 }
 
+func TestBuildOutlineQueryOceanBase3x(t *testing.T) {
+	cfg := config.NewListConfig()
+	cfg.Object = ObjectOutlines
+	query, args, columns, err := BuildOutlineQuery(backend.EngineMySQL, cfg, "5.7.25-OceanBase_CE-v3.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "SELECT OUTLINE_NAME, DATABASE_NAME, VISIBLE_SIGNATURE, SQL_TEXT, OUTLINE_TARGET, OUTLINE_SQL" +
+		" FROM oceanbase.gv$outline ORDER BY DATABASE_NAME, OUTLINE_NAME"
+	if query != want {
+		t.Errorf("query = %q, want %q", query, want)
+	}
+	if len(args) != 0 || len(columns) != 6 {
+		t.Fatalf("args = %v, columns = %v", args, columns)
+	}
+
+	cfg.Database = "test"
+	cfg.Pattern = "otl_%"
+	query, args, _, err = BuildOutlineQuery(backend.EngineMySQL, cfg, "5.7.25-OceanBase_CE-v3.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "SELECT OUTLINE_NAME, DATABASE_NAME, VISIBLE_SIGNATURE, SQL_TEXT, OUTLINE_TARGET, OUTLINE_SQL" +
+		" FROM oceanbase.gv$outline WHERE DATABASE_NAME = ? AND OUTLINE_NAME LIKE ?" +
+		" ORDER BY DATABASE_NAME, OUTLINE_NAME"
+	if query != want {
+		t.Errorf("query = %q, want %q", query, want)
+	}
+	if len(args) != 2 || args[0] != "test" || args[1] != "otl_%" {
+		t.Errorf("args = %v", args)
+	}
+}
+
 func TestBuildOutlineQueryGauss(t *testing.T) {
 	cfg := config.NewListConfig()
 	cfg.Object = ObjectOutlines
 	cfg.Pattern = "outline_%"
-	query, args, columns, err := BuildOutlineQuery(backend.EngineGauss, cfg, false)
+	query, args, columns, err := BuildOutlineQuery(backend.EngineGauss, cfg, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,16 +94,16 @@ func TestBuildOutlineQueryRejectsUnsupportedEngines(t *testing.T) {
 	cfg := config.NewListConfig()
 	cfg.Object = ObjectOutlines
 	for _, tc := range []struct {
-		engine backend.Engine
-		isOB   bool
+		engine    backend.Engine
+		obVersion string
 	}{
-		{backend.EngineMySQL, false}, // plain MySQL: no DBA_OB_OUTLINES
-		{backend.EnginePG, false},
-		{backend.EngineDM, false},
-		{backend.EngineMSSQL, false},
+		{backend.EngineMySQL, ""}, // plain MySQL: no outline catalog view
+		{backend.EnginePG, ""},
+		{backend.EngineDM, ""},
+		{backend.EngineMSSQL, ""},
 	} {
-		if _, _, _, err := BuildOutlineQuery(tc.engine, cfg, tc.isOB); err == nil {
-			t.Errorf("engine %s (isOB=%v): expected refusal", tc.engine, tc.isOB)
+		if _, _, _, err := BuildOutlineQuery(tc.engine, cfg, tc.obVersion); err == nil {
+			t.Errorf("engine %s (obVersion=%q): expected refusal", tc.engine, tc.obVersion)
 		}
 	}
 }

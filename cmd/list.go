@@ -36,7 +36,8 @@ a database column; --all adds the system schemas instead of hiding them. columns
 and indexes need both --database and --table.
 
 list outlines reads execution plan outlines on OceanBase (-E mysql, detected by
-SELECT VERSION()) and GaussDB(DWS) (-E gauss); other engines have no outline object.`,
+SELECT VERSION()) and GaussDB(DWS) (-E gauss); other engines have no outline object.
+OceanBase 3.x reads oceanbase.gv$outline, 4.x reads oceanbase.DBA_OB_OUTLINES.`,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -201,7 +202,7 @@ func runList(cmd *cobra.Command, cfg *config.ListConfig, object string) error {
 	sink := newResultSink(cfg.Output, cfg.NoOverwrite, cmd.OutOrStdout())
 	var rows int
 	if object == list.ObjectOutlines {
-		isOceanBase := false
+		obVersion := ""
 		if e == backend.EngineMySQL {
 			version, ok, err := backend.DetectOceanBase(queryCtx, db)
 			if err != nil {
@@ -210,9 +211,9 @@ func runList(cmd *cobra.Command, cfg *config.ListConfig, object string) error {
 			if !ok {
 				return common.Usagef("list outlines requires OceanBase with --engine mysql (connected server VERSION()=%q); GaussDB(DWS) uses --engine gauss", version)
 			}
-			isOceanBase = true
+			obVersion = version
 		}
-		rows, err = list.RunOutline(queryCtx, db, queryCfg, e, isOceanBase, sink)
+		rows, err = list.RunOutline(queryCtx, db, queryCfg, e, obVersion, sink)
 	} else {
 		rows, err = list.Run(queryCtx, db, queryCfg, sink)
 	}
