@@ -11,29 +11,28 @@ func TestOutlineQuery(t *testing.T) {
 	cases := []struct {
 		name     string
 		engine   backend.Engine
-		isOB     bool
-		obMajor  int
+		flavor   config.Flavor
 		schema   string
 		want     string
 		wantArgs []any
 	}{
 		{
-			name: "oceanbase unqualified", engine: backend.EngineMySQL, isOB: true,
+			name: "oceanbase unqualified", engine: backend.EngineMySQL, flavor: config.FlavorOceanBase4,
 			want:     "SELECT OUTLINE_SQL, OUTLINE_CONTENT FROM oceanbase.DBA_OB_OUTLINES WHERE OUTLINE_NAME = ?",
 			wantArgs: []any{"otl_1"},
 		},
 		{
-			name: "oceanbase qualified", engine: backend.EngineMySQL, isOB: true, schema: "perf_skew",
+			name: "oceanbase qualified", engine: backend.EngineMySQL, flavor: config.FlavorOceanBase4, schema: "perf_skew",
 			want:     "SELECT OUTLINE_SQL, OUTLINE_CONTENT FROM oceanbase.DBA_OB_OUTLINES WHERE OUTLINE_NAME = ? AND DATABASE_NAME = ?",
 			wantArgs: []any{"otl_1", "perf_skew"},
 		},
 		{
-			name: "oceanbase 3.x unqualified", engine: backend.EngineMySQL, isOB: true, obMajor: 3,
+			name: "oceanbase 3.x unqualified", engine: backend.EngineMySQL, flavor: config.FlavorOceanBase3,
 			want:     "SELECT OUTLINE_SQL FROM oceanbase.gv$outline WHERE OUTLINE_NAME = ?",
 			wantArgs: []any{"otl_1"},
 		},
 		{
-			name: "oceanbase 3.x qualified", engine: backend.EngineMySQL, isOB: true, obMajor: 3, schema: "test",
+			name: "oceanbase 3.x qualified", engine: backend.EngineMySQL, flavor: config.FlavorOceanBase3, schema: "test",
 			want:     "SELECT OUTLINE_SQL FROM oceanbase.gv$outline WHERE OUTLINE_NAME = ? AND DATABASE_NAME = ?",
 			wantArgs: []any{"otl_1", "test"},
 		},
@@ -45,7 +44,7 @@ func TestOutlineQuery(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &config.ShowConfig{Schema: tc.schema, Object: "otl_1", IsOceanBase: tc.isOB, OceanBaseMajor: tc.obMajor}
+			cfg := &config.ShowConfig{Schema: tc.schema, Object: "otl_1", Flavor: tc.flavor}
 			if tc.engine == backend.EngineGauss {
 				cfg.Object = "outline_1"
 			}

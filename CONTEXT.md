@@ -1938,5 +1938,14 @@ done
 - **内容**：`internal/backend/detect.go` 新增 `OceanBaseMajor(version)` 从 `SELECT VERSION()` 解析主版本（3／4，无法解析回退 4.x），配套 `detect_test.go`；`internal/list/queries_outlines.go` 的 `BuildOutlineQuery`／`RunOutline` 改收 `obVersion string` 并按主版本分派，3.x 读 `oceanbase.gv$outline` 的 `OUTLINE_NAME/DATABASE_NAME/VISIBLE_SIGNATURE/SQL_TEXT/OUTLINE_TARGET/OUTLINE_SQL` 六列；`internal/show/show.go` 的 `outlineQuery` 在 3.x 只读 `gv$outline.OUTLINE_SQL`（无 `OUTLINE_CONTENT` 回退）；`config.ShowConfig` 加 `OceanBaseMajor`，`cmd/list.go`、`cmd/show.go`、`cmd/compare_definition.go` 透传探测版本；同步中英帮助、`docs/cli-oracle.txt` 两段重取、README 当前口径及三组单测。
 - **契约**：面①帮助面变（list/show 父命令 Long 补 3.x 分派说明 + help_zh + oracle 两段重取 + README 口径）、面⑤仅 OB 3.x 下发 `gv$outline` 目录语句（4.x 语句不变）；面②既有产物字节、面③退出码、面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.97.0 → 0.98.0`。
 - **验证**：`go test ./...` 17 包全绿、`gofmt`/`go vet`/`git diff --check` 净；oracle 帮助段 45 段一致（4 段为历史快照段）；OB CE 4.4.2.1 真机回归 `list outlines`／`show outline`／`compare outline` 同定义 exit 0、差异 `--fail-on-diff` exit 3 均正常；3.x 分支由 `TestBuildOutlineQueryOceanBase3x`、`TestOutlineQuery`、`TestOceanBaseMajor` 覆盖（本地无 3.x 实例，未做真机连通验证）。
-- **记账回填**：上版 v0.97.0 收口真值 `b8c85dd`（全 `b8c85dd76102f95df79bfaf0f958857972af569f`）＋轻量 tag `v0.97.0` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.98.0`）待 push 后随下一轮回填。
+- **记账回填**：上版 v0.97.0 收口真值 `b8c85dd`（全 `b8c85dd76102f95df79bfaf0f958857972af569f`）＋轻量 tag `v0.97.0` 已随本轮回填；本版收口真值 `e1cf2ae`（全 `e1cf2ae961edfa3626f1ec760f0b6fcc2210d7c9`）＋轻量 tag `v0.98.0` 已随 v0.99.0 轮回填并补推。
+- **状态**：v0.98.0 已发版（release commit `e1cf2ae` + 轻量 tag `v0.98.0` + push origin/main；标签已于 v0.99.0 轮补推）；真值已回填。
+
+## 发版快照 — v0.99.0（2026-12-27，方案 A 收敛 OB 服务端身份判定，Z 档 patch）
+
+- **触发**：用户「评估新建engine，将ob单独拆分出来」→ 评估结论为「技术可行但当前不建议拆，先按方案 A 下沉 Flavor」→ 用户「方案a」→「可以，按 Z 档发版并补推 v0.98.0 标签」。
+- **内容**：新增 `internal/config/flavor.go`（`FlavorMySQL`/`FlavorOceanBase3`/`FlavorOceanBase4` + `ParseFlavor` + `IsOceanBase()`/`Major()`）作为 OB 身份与主版本判定的唯一真相源；`internal/backend/detect.go` 将 `DetectOceanBase`＋`OceanBaseMajor` 合并为 `DetectFlavor` 并导出 `VersionProbeSQL`；`config.ShowConfig` 的 `IsOceanBase`/`OceanBaseMajor` 两字段收敛为单一 `Flavor`；`cmd/{list,show,compare_definition}.go`、`internal/list/queries_outlines.go`、`internal/show/show.go` 统一按 `Flavor` 分派且 SQL 与列一字未改；`internal/sqlfuzz/sample.go` 删除重复字符串判定改调 `config.ParseFlavor`；删 `internal/backend/detect_test.go`、新增 `internal/config/flavor_test.go`。同时补推此前因网络中断未上传的轻量 tag `v0.98.0`。
+- **契约**：五面（帮助面、产物字节、退出码、`IMEX_*`、服务端语句含文本与顺序）全不变 ⇒ Z 档 patch `0.98.0 → 0.99.0`。
+- **验证**：`go test ./...` 17 包全绿、`gofmt`/`go vet`/`git diff --check` 净、oracle 帮助段 45 段一致、变更清单无任何帮助/文档文件；OB CE 4.4.2.1 真机回归 `list outlines`／`show outline`／`compare outline` 同定义 exit 0、差异 `--fail-on-diff` exit 3 正常，交互日志为 `SELECT VERSION()` → `SELECT OUTLINE_SQL, OUTLINE_CONTENT FROM oceanbase.DBA_OB_OUTLINES ...`，与 v0.98.0 一致。
+- **记账回填**：上版 v0.98.0 收口真值 `e1cf2ae`（全 `e1cf2ae961edfa3626f1ec760f0b6fcc2210d7c9`）＋轻量 tag `v0.98.0` 已随本轮回填并补推；本版收口真值（release commit hash + 轻量 tag `v0.99.0`）待 push 后随下一轮回填。
 - **状态**：本轮发版收口后更新。

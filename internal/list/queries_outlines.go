@@ -24,7 +24,7 @@ import (
 // --database filters DATABASE_NAME on OceanBase; GaussDB(DWS)'s SQL_OUTLINE has
 // no database column, so the connection's --database only selects the DSN there.
 // --pattern filters the outline name on both engines.
-func BuildOutlineQuery(e backend.Engine, cfg *config.ListConfig, obVersion string) (string, []any, []string, error) {
+func BuildOutlineQuery(e backend.Engine, cfg *config.ListConfig, flavor config.Flavor) (string, []any, []string, error) {
 	switch {
 	case e == backend.EngineGauss:
 		var args []any
@@ -38,7 +38,7 @@ func BuildOutlineQuery(e backend.Engine, cfg *config.ListConfig, obVersion strin
 		return query, args, []string{
 			"outline_name", "sql_hash", "plan_hash", "outline_version", "create_time", "outline",
 		}, nil
-	case e == backend.EngineMySQL && obVersion != "":
+	case e == backend.EngineMySQL && flavor.IsOceanBase():
 		var args []any
 		var conds []string
 		if cfg.Database != "" {
@@ -53,7 +53,7 @@ func BuildOutlineQuery(e backend.Engine, cfg *config.ListConfig, obVersion strin
 		if len(conds) > 0 {
 			where = " WHERE " + joinAnd(conds)
 		}
-		if backend.OceanBaseMajor(obVersion) == 3 {
+		if flavor == config.FlavorOceanBase3 {
 			query := "SELECT OUTLINE_NAME, DATABASE_NAME, VISIBLE_SIGNATURE, SQL_TEXT," +
 				" OUTLINE_TARGET, OUTLINE_SQL" +
 				" FROM oceanbase.gv$outline" + where +
@@ -86,8 +86,8 @@ func joinAnd(parts []string) string {
 
 // RunOutline executes the outline catalog query for a verified engine and writes
 // its rows through the same renderer as every other `imex list` command.
-func RunOutline(ctx context.Context, db *sql.DB, cfg *config.ListConfig, e backend.Engine, obVersion string, out io.Writer) (int, error) {
-	query, args, columns, err := BuildOutlineQuery(e, cfg, obVersion)
+func RunOutline(ctx context.Context, db *sql.DB, cfg *config.ListConfig, e backend.Engine, flavor config.Flavor, out io.Writer) (int, error) {
+	query, args, columns, err := BuildOutlineQuery(e, cfg, flavor)
 	if err != nil {
 		return 0, err
 	}

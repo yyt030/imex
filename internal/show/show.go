@@ -447,13 +447,13 @@ func outlineQuery(be backend.Backend, cfg *config.ShowConfig) (string, []any, er
 	case be.Engine() == backend.EngineGauss:
 		return "SELECT outline FROM dbms_om.sql_outline WHERE outline_name = $1",
 			[]any{cfg.Object}, nil
-	case be.Engine() == backend.EngineMySQL && cfg.IsOceanBase:
+	case be.Engine() == backend.EngineMySQL && cfg.Flavor.IsOceanBase():
 		// OB 3.x's gv$outline has no OUTLINE_CONTENT column; OUTLINE_SQL is the
 		// only definition text it exposes. OB 4.x prefers OUTLINE_SQL and falls
 		// back to OUTLINE_CONTENT when the outline was created by SQL_ID.
 		column := "OUTLINE_SQL, OUTLINE_CONTENT"
 		table := "oceanbase.DBA_OB_OUTLINES"
-		if cfg.OceanBaseMajor == 3 {
+		if cfg.Flavor == config.FlavorOceanBase3 {
 			column = "OUTLINE_SQL"
 			table = "oceanbase.gv$outline"
 		}

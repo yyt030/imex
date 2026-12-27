@@ -28,16 +28,11 @@ type ShowConfig struct {
 	// text. See docs/requirements.md 2.1.6.
 	SQLDialect string
 
-	// IsOceanBase records the SELECT VERSION() probe result for `show outline`.
-	// OceanBase and MySQL share the mysql backend; only OceanBase has outline
-	// catalog views, so the probe has to happen before dialing the catalog. It is
-	// false for every other kind and engine.
-	IsOceanBase bool
-
-	// OceanBaseMajor is the parsed major version (3 or 4) from SELECT VERSION().
-	// OB 3.x exposes oceanbase.gv$outline (9 columns, no OUTLINE_CONTENT), while
-	// OB 4.x exposes oceanbase.DBA_OB_OUTLINES. Zero means "4.x fallback".
-	OceanBaseMajor int
+	// Flavor records the SELECT VERSION() probe result for `show outline` and
+	// `compare outline`. OceanBase and MySQL share the mysql backend, so the
+	// probe has to happen before dialing the OB-only outline catalog. It stays
+	// FlavorMySQL for every other kind and engine.
+	Flavor Flavor
 }
 
 // NewShowConfig returns a ShowConfig with the shipped defaults.

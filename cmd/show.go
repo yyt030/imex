@@ -193,15 +193,14 @@ func runShow(cmd *cobra.Command, cfg *config.ShowConfig, kind show.Kind, ref str
 	queryCtx, cancelQuery := context.WithTimeout(cmd.Context(), cfg.SocketReadTimeout)
 	defer cancelQuery()
 	if kind.Full == "outline" && e == backend.EngineMySQL {
-		version, ok, err := backend.DetectOceanBase(queryCtx, db)
+		flavor, version, err := backend.DetectFlavor(queryCtx, db)
 		if err != nil {
 			return errors.Wrapf(err, "show %s failed", kind.Short)
 		}
-		if !ok {
+		if !flavor.IsOceanBase() {
 			return common.Usagef("show outline requires OceanBase with --engine mysql (connected server VERSION()=%q); GaussDB(DWS) uses --engine gauss", version)
 		}
-		cfg.IsOceanBase = true
-		cfg.OceanBaseMajor = backend.OceanBaseMajor(version)
+		cfg.Flavor = flavor
 	}
 	sink := newResultSink(cfg.Output, cfg.NoOverwrite, cmd.OutOrStdout())
 	written, err := show.Run(queryCtx, db, backend.Must(e), kind, cfg, sink)

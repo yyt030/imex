@@ -3,48 +3,27 @@ package backend
 import (
 	"context"
 	"database/sql"
-	"regexp"
-	"strconv"
-	"strings"
 
 	"github.com/pkg/errors"
 
 	"github.com/imex/internal/common"
+	"github.com/imex/internal/config"
 )
 
-var oceanBaseVersionSuffix = regexp.MustCompile(`(?i)v([0-9]+)\.`)
+// VersionProbeSQL is the single statement used to identify a MySQL-protocol
+// server. cmd scripts and sqlfuzz both send this exact text, so the server-side
+// statement contract stays byte-identical across both paths.
+const VersionProbeSQL = "SELECT VERSION()"
 
-// DetectOceanBase asks a MySQL-protocol server for VERSION() and reports the
-// version string plus whether it is OceanBase. OceanBase speaks the MySQL wire
-// protocol and identifies itself as e.g. "5.7.25-OceanBase_CE-v4.4.2.1", so the
-// version string is the only reliable signal before emitting OceanBase-only
-// system catalog queries (such as oceanbase.DBA_OB_OUTLINES).
-//
-// A probe error, an empty result, or a scanning failure is reported as "not
-// OceanBase" with the error attached: callers must never fall through to
-// OceanBase-only SQL on an unverified server.
-func DetectOceanBase(ctx context.Context, db *sql.DB) (string, bool, error) {
-	const probe = "SELECT VERSION()"
-	common.LogInteractionSQL(probe)
+// DetectFlavor asks a MySQL-protocol server for VERSION() once and returns the
+// classified flavor plus the raw version string (used in usage errors). A probe
+// error or an empty result is reported as an error: callers must never fall
+// through to OceanBase-only system catalog queries on an unverified server.
+func DetectFlavor(ctx context.Context, db *sql.DB) (config.Flavor, string, error) {
+	common.LogInteractionSQL(VersionProbeSQL)
 	var version sql.NullString
-	if err := db.QueryRowContext(ctx, common.TagSQL(probe)).Scan(&version); err != nil {
-		return "", false, errors.Wrap(err, "version probe failed")
+	if err := db.QueryRowContext(ctx, common.TagSQL(VersionProbeSQL)).Scan(&version); err != nil {
+		return config.FlavorMySQL, "", errors.Wrap(err, "version probe failed")
 	}
-	return version.String, strings.Contains(strings.ToLower(version.String), "oceanbase"), nil
-}
-
-// OceanBaseMajor extracts the major version from an OceanBase VERSION() string
-// such as "5.7.25-OceanBase_CE-v3.2.3" (3) or "5.7.25-OceanBase_CE-v4.4.2.1"
-// (4). It returns 0 when no version suffix can be parsed, in which case callers
-// fall back to the 4.x catalogue (DBA_OB_OUTLINES).
-func OceanBaseMajor(version string) int {
-	m := oceanBaseVersionSuffix.FindStringSubmatch(version)
-	if len(m) != 2 {
-		return 0
-	}
-	major, err := strconv.Atoi(m[1])
-	if err != nil {
-		return 0
-	}
-	return major
+	return config.ParseFlavor(version.String), version.String, nil
 }

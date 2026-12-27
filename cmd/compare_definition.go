@@ -166,15 +166,14 @@ func readDefinition(ctx context.Context, db *sql.DB, engine backend.Engine, kind
 		SQLDialect: string(config.SQLDialectAuto),
 	}
 	if kind.Full == "outline" && engine == backend.EngineMySQL {
-		version, ok, err := backend.DetectOceanBase(ctx, db)
+		flavor, version, err := backend.DetectFlavor(ctx, db)
 		if err != nil {
 			return "", err
 		}
-		if !ok {
+		if !flavor.IsOceanBase() {
 			return "", common.Usagef("compare outline requires OceanBase with --engine mysql (connected server VERSION()=%q); GaussDB(DWS) uses --engine gauss", version)
 		}
-		sc.IsOceanBase = true
-		sc.OceanBaseMajor = backend.OceanBaseMajor(version)
+		sc.Flavor = flavor
 	}
 	var b strings.Builder
 	if _, err := show.Run(ctx, db, backend.Must(engine), kind, sc, &b); err != nil {

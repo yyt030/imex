@@ -202,18 +202,18 @@ func runList(cmd *cobra.Command, cfg *config.ListConfig, object string) error {
 	sink := newResultSink(cfg.Output, cfg.NoOverwrite, cmd.OutOrStdout())
 	var rows int
 	if object == list.ObjectOutlines {
-		obVersion := ""
+		flavor := config.FlavorMySQL
 		if e == backend.EngineMySQL {
-			version, ok, err := backend.DetectOceanBase(queryCtx, db)
+			detected, version, err := backend.DetectFlavor(queryCtx, db)
 			if err != nil {
 				return errors.Wrapf(err, "list %s failed", object)
 			}
-			if !ok {
+			if !detected.IsOceanBase() {
 				return common.Usagef("list outlines requires OceanBase with --engine mysql (connected server VERSION()=%q); GaussDB(DWS) uses --engine gauss", version)
 			}
-			obVersion = version
+			flavor = detected
 		}
-		rows, err = list.RunOutline(queryCtx, db, queryCfg, e, obVersion, sink)
+		rows, err = list.RunOutline(queryCtx, db, queryCfg, e, flavor, sink)
 	} else {
 		rows, err = list.Run(queryCtx, db, queryCfg, sink)
 	}

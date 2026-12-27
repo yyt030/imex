@@ -11,7 +11,7 @@ import (
 func TestBuildOutlineQueryOceanBase4x(t *testing.T) {
 	cfg := config.NewListConfig()
 	cfg.Object = ObjectOutlines
-	query, args, columns, err := BuildOutlineQuery(backend.EngineMySQL, cfg, "5.7.25-OceanBase_CE-v4.4.2.1")
+	query, args, columns, err := BuildOutlineQuery(backend.EngineMySQL, cfg, config.FlavorOceanBase4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestBuildOutlineQueryOceanBase4x(t *testing.T) {
 
 	cfg.Database = "perf_skew"
 	cfg.Pattern = "otl_%"
-	query, args, _, err = BuildOutlineQuery(backend.EngineMySQL, cfg, "5.7.25-OceanBase-v4.2.1")
+	query, args, _, err = BuildOutlineQuery(backend.EngineMySQL, cfg, config.FlavorOceanBase4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestBuildOutlineQueryOceanBase4x(t *testing.T) {
 func TestBuildOutlineQueryOceanBase3x(t *testing.T) {
 	cfg := config.NewListConfig()
 	cfg.Object = ObjectOutlines
-	query, args, columns, err := BuildOutlineQuery(backend.EngineMySQL, cfg, "5.7.25-OceanBase_CE-v3.2.3")
+	query, args, columns, err := BuildOutlineQuery(backend.EngineMySQL, cfg, config.FlavorOceanBase3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestBuildOutlineQueryOceanBase3x(t *testing.T) {
 
 	cfg.Database = "test"
 	cfg.Pattern = "otl_%"
-	query, args, _, err = BuildOutlineQuery(backend.EngineMySQL, cfg, "5.7.25-OceanBase_CE-v3.2.3")
+	query, args, _, err = BuildOutlineQuery(backend.EngineMySQL, cfg, config.FlavorOceanBase3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestBuildOutlineQueryGauss(t *testing.T) {
 	cfg := config.NewListConfig()
 	cfg.Object = ObjectOutlines
 	cfg.Pattern = "outline_%"
-	query, args, columns, err := BuildOutlineQuery(backend.EngineGauss, cfg, "")
+	query, args, columns, err := BuildOutlineQuery(backend.EngineGauss, cfg, config.FlavorMySQL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,16 +94,16 @@ func TestBuildOutlineQueryRejectsUnsupportedEngines(t *testing.T) {
 	cfg := config.NewListConfig()
 	cfg.Object = ObjectOutlines
 	for _, tc := range []struct {
-		engine    backend.Engine
-		obVersion string
+		engine backend.Engine
+		flavor config.Flavor
 	}{
-		{backend.EngineMySQL, ""}, // plain MySQL: no outline catalog view
-		{backend.EnginePG, ""},
-		{backend.EngineDM, ""},
-		{backend.EngineMSSQL, ""},
+		{backend.EngineMySQL, config.FlavorMySQL}, // plain MySQL: no outline catalog view
+		{backend.EnginePG, config.FlavorMySQL},
+		{backend.EngineDM, config.FlavorMySQL},
+		{backend.EngineMSSQL, config.FlavorMySQL},
 	} {
-		if _, _, _, err := BuildOutlineQuery(tc.engine, cfg, tc.obVersion); err == nil {
-			t.Errorf("engine %s (obVersion=%q): expected refusal", tc.engine, tc.obVersion)
+		if _, _, _, err := BuildOutlineQuery(tc.engine, cfg, tc.flavor); err == nil {
+			t.Errorf("engine %s (flavor=%v): expected refusal", tc.engine, tc.flavor)
 		}
 	}
 }

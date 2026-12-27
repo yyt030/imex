@@ -11,6 +11,7 @@ import (
 
 	"github.com/imex/internal/backend"
 	"github.com/imex/internal/common"
+	"github.com/imex/internal/config"
 )
 
 const (
@@ -180,7 +181,7 @@ func sampleWithQuerier(ctx context.Context, q sampleQuerier, engine string, opts
 	// Plain MySQL rejects that syntax (ERROR 1064). The probe happens once per
 	// sampling pass and only in random mode, keeping asc byte-for-byte stable.
 	isOceanBase := opts.StratifyOrder == StratifyOrderRandom &&
-		be.Engine() == backend.EngineMySQL && detectOceanBase(ctx, q)
+		be.Engine() == backend.EngineMySQL && probeOceanBaseFlavor(ctx, q)
 	seed := normalizeSampleSeed(opts.SampleSeed)
 
 	for _, table := range opts.Tables {
@@ -359,13 +360,14 @@ func randomOrderExpr(be backend.Backend, seed int64) string {
 	}
 }
 
-// detectOceanBase probes VERSION() once per sampling pass. OceanBase speaks the
-// MySQL wire protocol and reports "5.7.25-OceanBase_CE-v4.4.2.1", so the
-// version string is the only reliable signal before emitting SAMPLE(...).
-func detectOceanBase(ctx context.Context, q sampleQuerier) bool {
-	const probe = "SELECT VERSION()"
-	common.LogInteractionSQL(probe)
-	rows, err := q.QueryContext(ctx, probe)
+// probeOceanBaseFlavor sends the shared VERSION() probe through the sampler's
+// buffered querier and classifies the result with config.ParseFlavor — the same
+// identity rule backend.DetectFlavor uses for cmd. The thin wrapper exists only
+// because sampleQuerier's QueryContext returns sampleRows rather than *sql.Rows,
+// so it cannot satisfy a *sql.DB-shaped QueryRowContext interface.
+func probeOceanBaseFlavor(ctx context.Context, q sampleQuerier) bool {
+	common.LogInteractionSQL(backend.VersionProbeSQL)
+	rows, err := q.QueryContext(ctx, backend.VersionProbeSQL)
 	if err != nil {
 		return false
 	}
@@ -378,7 +380,7 @@ func detectOceanBase(ctx context.Context, q sampleQuerier) bool {
 	if err := rows.Scan(&v); err != nil {
 		return false
 	}
-	return strings.Contains(strings.ToLower(sampleText(v)), "oceanbase")
+	return config.ParseFlavor(sampleText(v)).IsOceanBase()
 }
 
 // normalizeSampleSeed folds a user seed into [0, 2^32-1], the range accepted
