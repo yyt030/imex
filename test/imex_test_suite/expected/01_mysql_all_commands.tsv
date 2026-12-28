@@ -68,7 +68,6 @@ sqlfuzz	sqlfuzz run 正常	exit0	0
 sqlfuzz	sqlfuzz run 目标端正常	exit0	0
 sqlfuzz	sqlfuzz cmp 相同	exit0	0
 sqlfuzz	sqlfuzz rpt 正常	exit0	0
-sqlfuzz	sqlfuzz baseline 相同	exit0	0
 sqlfuzz	sqlfuzz gen 缺--xml	exit2	2
 sqlfuzz	sqlfuzz run 缺--sql-dir	exit2	2
 sqlfuzz	sqlfuzz cmp 坏报告	exit1	1

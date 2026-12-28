@@ -66,7 +66,6 @@ run alias "sqlfuzz gen 别名" "exit0" $IME sqlfuzz gen --xml "$XML" --out-dir "
 run alias "sqlfuzz run 正常" "exit0" $IME sqlfuzz run --sql-dir "$OUTDIR/a_fuzzsql" --report "$OUTDIR/a_left.jsonl" "${CONN[@]}" -D "$DB" --repeat 1 --warmup 0 --log-level error
 run alias "sqlfuzz cmp 别名" "exit0" $IME sqlfuzz cmp --left-report "$OUTDIR/a_left.jsonl" --right-report "$OUTDIR/fz_right.jsonl"
 run alias "sqlfuzz rpt 别名" "exit0" $IME sqlfuzz rpt -i "$OUTDIR/rptroot" -o "$OUTDIR/a_rpt.xlsx"
-run alias "sqlfuzz bl 别名" "exit0" $IME sqlfuzz bl "${CONN[@]}" -D "$DB" -t users --to-engine mysql --to-host 127.0.0.1 --to-port 3306 --to-database "$DB2" --to-user root --to-password secret --to-table users --fail-on-diff --log-level error
 
 echo "################ 关键选项组合 ################"
 run opts "export --compress zstd" "exit0" $IME export -D "$DB" -q "SELECT * FROM users" -o "$OUTDIR/c.zst" --compress zstd "${CONN[@]}" --log-level error

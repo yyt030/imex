@@ -465,41 +465,24 @@ func TestSqlfuzzReportFailOnDiff(t *testing.T) {
 	}
 }
 
-func TestSqlfuzzBaselineCommand(t *testing.T) {
-	cmd := newSqlfuzzBaselineCmd()
-	if cmd.Use != "baseline" {
-		t.Errorf("baseline Use = %q, want baseline", cmd.Use)
-	}
-	found := false
-	for _, a := range cmd.Aliases {
-		if a == "bl" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("baseline missing alias %q: %v", "bl", cmd.Aliases)
-	}
-	// baseline is a connected stage: it owns both sides' DSN flags.
-	for _, name := range []string{
-		"engine", "host", "port", "user", "password", "database", "table",
-		"to-engine", "to-host", "to-port", "to-user", "to-password", "to-database", "to-table",
-		"ignore-columns", "fail-on-diff", "output", "no-overwrite",
-	} {
-		if cmd.Flags().Lookup(name) == nil {
-			t.Errorf("baseline missing flag --%s", name)
-		}
-	}
-}
-
-func TestSqlfuzzParentListsBaseline(t *testing.T) {
+func TestSqlfuzzParentSubcommands(t *testing.T) {
 	parent := newSqlfuzzCmd()
 	names := map[string]bool{}
 	for _, c := range parent.Commands() {
 		names[c.Name()] = true
 	}
-	for _, want := range []string{"baseline", "sample", "generate", "run", "compare", "report"} {
-		if !names[want] {
-			t.Errorf("sqlfuzz parent missing subcommand %q", want)
+	want := []string{"sample", "generate", "run", "compare", "report"}
+	if len(names) != len(want) {
+		t.Errorf("sqlfuzz has %d subcommands (%v), want exactly %v", len(names), names, want)
+	}
+	for _, name := range want {
+		if !names[name] {
+			t.Errorf("sqlfuzz parent missing subcommand %q", name)
+		}
+	}
+	for _, removed := range []string{"baseline", "bl"} {
+		if c, _, err := parent.Find([]string{removed}); err == nil && c != nil && c != parent {
+			t.Errorf("removed subcommand %q still resolves to %q", removed, c.Name())
 		}
 	}
 }

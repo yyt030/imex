@@ -1,13 +1,13 @@
 # imex 测试用例清单
 
-共 **167** 条用例，与 4 个脚本逐条对应。`expect` 为预期退出码/门禁，`exit` 为 v0.95.0 实跑基线。
+共 **165** 条用例，与 4 个脚本逐条对应。`expect` 为预期退出码/门禁，`exit` 为 v0.100.0 实跑基线。
 
 退出码约定：`0` 成功 / `1` 运行时错误 / `2` 用法错误 / `3` 差异门禁。
 
 | 脚本 | 环境 | 用例数 | 覆盖 |
 |---|---|---:|---|
-| `01_mysql_all_commands.sh` | MySQL 8.0 | 82 | MySQL 全命令全子命令 |
-| `02_mysql_aliases_options.sh` | MySQL 8.0 | 46 | MySQL 别名与关键选项 |
+| `01_mysql_all_commands.sh` | MySQL 8.0 | 81 | MySQL 全命令全子命令 |
+| `02_mysql_aliases_options.sh` | MySQL 8.0 | 45 | MySQL 别名与关键选项 |
 | `03_mysql_ob_exception.sh` | MySQL 8.0 × OceanBase | 28 | 跨引擎异常输入与一致性 |
 | `04_mysql_ob_deep.sh` | MySQL 8.0 × OceanBase | 11 | 跨引擎深度对比 |
 
@@ -88,19 +88,18 @@
 | 67 | sqlfuzz | sqlfuzz run 目标端正常 | exit0 | 0 |
 | 68 | sqlfuzz | sqlfuzz cmp 相同 | exit0 | 0 |
 | 69 | sqlfuzz | sqlfuzz rpt 正常 | exit0 | 0 |
-| 70 | sqlfuzz | sqlfuzz baseline 相同 | exit0 | 0 |
-| 71 | sqlfuzz | sqlfuzz gen 缺--xml | exit2 | 2 |
-| 72 | sqlfuzz | sqlfuzz run 缺--sql-dir | exit2 | 2 |
-| 73 | sqlfuzz | sqlfuzz cmp 坏报告 | exit1 | 1 |
-| 74 | helpall | imex --help | exit0 | 0 |
-| 75 | helpall | imex -h | exit0 | 0 |
-| 76 | helpall | imex 无参数 | exit0 | 0 |
-| 77 | helpall | imex 未知命令 | exit2 | 2 |
-| 78 | helpall | imex --version | exit2 | 2 |
-| 79 | helpall | imex --error-stack version | exit0 | 0 |
-| 80 | helpall | imex --no-sql-tag version | exit0 | 0 |
-| 81 | helpall | imex --echo-sql-values version | exit0 | 0 |
-| 82 | helpall | imex version --bogus-global | exit2 | 2 |
+| 70 | sqlfuzz | sqlfuzz gen 缺--xml | exit2 | 2 |
+| 71 | sqlfuzz | sqlfuzz run 缺--sql-dir | exit2 | 2 |
+| 72 | sqlfuzz | sqlfuzz cmp 坏报告 | exit1 | 1 |
+| 73 | helpall | imex --help | exit0 | 0 |
+| 74 | helpall | imex -h | exit0 | 0 |
+| 75 | helpall | imex 无参数 | exit0 | 0 |
+| 76 | helpall | imex 未知命令 | exit2 | 2 |
+| 77 | helpall | imex --version | exit2 | 2 |
+| 78 | helpall | imex --error-stack version | exit0 | 0 |
+| 79 | helpall | imex --no-sql-tag version | exit0 | 0 |
+| 80 | helpall | imex --echo-sql-values version | exit0 | 0 |
+| 81 | helpall | imex version --bogus-global | exit2 | 2 |
 
 ## MySQL 别名与关键选项（`02_mysql_aliases_options.sh`）
 
@@ -141,19 +140,18 @@
 | 31 | alias | sqlfuzz run 正常 | exit0 | 0 |
 | 32 | alias | sqlfuzz cmp 别名 | exit0 | 0 |
 | 33 | alias | sqlfuzz rpt 别名 | exit0 | 0 |
-| 34 | alias | sqlfuzz bl 别名 | exit0 | 0 |
-| 35 | opts | export --compress zstd | exit0 | 0 |
-| 36 | opts | export --threads 2 | exit0 | 0 |
-| 37 | opts | export -f sql --extended-insert | exit0 | 0 |
-| 38 | opts | export --no-overwrite 重复 | exit1 | 1 |
-| 39 | opts | import -M insert_update | exit0 | 0 |
-| 40 | opts | import -M replace | exit0 | 0 |
-| 41 | opts | import --row-count 2 | exit0 | 0 |
-| 42 | opts | import --format sql | exit0 | 0 |
-| 43 | opts | exec --output 文件 | exit0 | 0 |
-| 44 | opts | profile --sample-rows 3 | exit0 | 0 |
-| 45 | opts | compare data --fail-on-diff 相同 | exit0 | 0 |
-| 46 | opts | sqlfuzz rpt --fail-on-diff 相同 | exit0 | 0 |
+| 34 | opts | export --compress zstd | exit0 | 0 |
+| 35 | opts | export --threads 2 | exit0 | 0 |
+| 36 | opts | export -f sql --extended-insert | exit0 | 0 |
+| 37 | opts | export --no-overwrite 重复 | exit1 | 1 |
+| 38 | opts | import -M insert_update | exit0 | 0 |
+| 39 | opts | import -M replace | exit0 | 0 |
+| 40 | opts | import --row-count 2 | exit0 | 0 |
+| 41 | opts | import --format sql | exit0 | 0 |
+| 42 | opts | exec --output 文件 | exit0 | 0 |
+| 43 | opts | profile --sample-rows 3 | exit0 | 0 |
+| 44 | opts | compare data --fail-on-diff 相同 | exit0 | 0 |
+| 45 | opts | sqlfuzz rpt --fail-on-diff 相同 | exit0 | 0 |
 
 ## 跨引擎异常输入与一致性（`03_mysql_ob_exception.sh`）
 
@@ -161,9 +159,9 @@
 
 | # | 分组 | 用例 | 预期 | 基线 exit |
 |---:|---|---|---|---:|
-| 1 | A-consistency | baseline users MySQL vs OB 一致 | exit0-MATCH | 0 |
-| 2 | A-consistency | baseline orders MySQL vs OB 一致 | exit0-MATCH | 0 |
-| 3 | A-consistency | baseline OB侧篡改balance -> DIFFER门禁 | exit3-DIFFER | 3 |
+| 1 | A-consistency | compare data users MySQL vs OB 一致 | exit0 | 0 |
+| 2 | A-consistency | compare data orders MySQL vs OB 一致 | exit0 | 0 |
+| 3 | A-consistency | compare data OB侧篡改balance -> DIFFER门禁 | exit3 | 3 |
 | 4 | A-consistency | sample MySQL users/orders | exit0 | 0 |
 | 5 | A-consistency | sample OB users/orders | exit0 | 0 |
 | 6 | A-consistency | gen 离线生成SQL(seed=42) | exit0 | 0 |
@@ -200,7 +198,7 @@
 | 2 | E-dml-txn | DML默认回滚 run OB | exit0 | 0 |
 | 3 | E-dml-txn | 默认回滚两端零污染 | exit0-rows-unchanged | 0 |
 | 4 | E-dml-txn | DML回滚两端报告一致 | exit0 | 0 |
-| 5 | F-attribution | OB侧balance篡改 baseline DIFFER门禁 | exit3 | 3 |
+| 5 | F-attribution | OB侧balance篡改 compare data DIFFER门禁 | exit3 | 3 |
 | 6 | F-attribution | run OB篡改库(单侧报错非致命) | exit0 | 0 |
 | 7 | F-attribution | cmp 真实篡改差异归因门禁 | exit3 | 3 |
 | 8 | G-stratify | MySQL默认头部采样(漏小账号) | exit0 | 0 |

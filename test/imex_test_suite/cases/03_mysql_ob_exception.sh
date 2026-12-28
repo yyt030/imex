@@ -36,25 +36,25 @@ rm -f "$RESULT"; printf 'section\tcase\texpect\texit\tpanic\toutfile\n' > "$RESU
 
 echo "========== A. 跨引擎功能一致性（MySQL <-> OB） =========="
 
-# A1. baseline 基线一致（users）
-run "$WORK/A1_baseline_users.out" "exit0-MATCH" "A-consistency" \
-  "baseline users MySQL vs OB 一致" \
-  $IME sqlfuzz baseline $MYSQL_COMMON -D ob_exc_src -t users \
+# A1. compare data 两库一致（users）
+run "$WORK/A1_compare_data_users.out" "exit0" "A-consistency" \
+  "compare data users MySQL vs OB 一致" \
+  $IME compare data $MYSQL_COMMON -D ob_exc_src -t users \
     --to-engine mysql --to-host 127.0.0.1 --to-port 2881 --to-database ob_exc_src \
     --to-user root@test --to-password secret --to-table users --fail-on-diff --log-level error
 
-# A2. baseline 基线一致（orders）
-run "$WORK/A2_baseline_orders.out" "exit0-MATCH" "A-consistency" \
-  "baseline orders MySQL vs OB 一致" \
-  $IME sqlfuzz baseline $MYSQL_COMMON -D ob_exc_src -t orders \
+# A2. compare data 两库一致（orders）
+run "$WORK/A2_compare_data_orders.out" "exit0" "A-consistency" \
+  "compare data orders MySQL vs OB 一致" \
+  $IME compare data $MYSQL_COMMON -D ob_exc_src -t orders \
     --to-engine mysql --to-host 127.0.0.1 --to-port 2881 --to-database ob_exc_src \
     --to-user root@test --to-password secret --to-table orders --fail-on-diff --log-level error
 
-# A3. baseline 数据篡改 -> exit3
+# A3. compare data 数据篡改 -> exit3
 "${ob_cli[@]}" -e "UPDATE ob_exc_dst.users SET balance=88888.88 WHERE id=2;" 2>/dev/null
-run "$WORK/A3_baseline_tamper.out" "exit3-DIFFER" "A-consistency" \
-  "baseline OB侧篡改balance -> DIFFER门禁" \
-  $IME sqlfuzz baseline $MYSQL_COMMON -D ob_exc_src -t users \
+run "$WORK/A3_compare_data_tamper.out" "exit3" "A-consistency" \
+  "compare data OB侧篡改balance -> DIFFER门禁" \
+  $IME compare data $MYSQL_COMMON -D ob_exc_src -t users \
     --to-engine mysql --to-host 127.0.0.1 --to-port 2881 --to-database ob_exc_dst \
     --to-user root@test --to-password secret --to-table users --fail-on-diff --log-level error
 # 恢复

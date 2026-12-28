@@ -1947,5 +1947,14 @@ done
 - **内容**：新增 `internal/config/flavor.go`（`FlavorMySQL`/`FlavorOceanBase3`/`FlavorOceanBase4` + `ParseFlavor` + `IsOceanBase()`/`Major()`）作为 OB 身份与主版本判定的唯一真相源；`internal/backend/detect.go` 将 `DetectOceanBase`＋`OceanBaseMajor` 合并为 `DetectFlavor` 并导出 `VersionProbeSQL`；`config.ShowConfig` 的 `IsOceanBase`/`OceanBaseMajor` 两字段收敛为单一 `Flavor`；`cmd/{list,show,compare_definition}.go`、`internal/list/queries_outlines.go`、`internal/show/show.go` 统一按 `Flavor` 分派且 SQL 与列一字未改；`internal/sqlfuzz/sample.go` 删除重复字符串判定改调 `config.ParseFlavor`；删 `internal/backend/detect_test.go`、新增 `internal/config/flavor_test.go`。同时补推此前因网络中断未上传的轻量 tag `v0.98.0`。
 - **契约**：五面（帮助面、产物字节、退出码、`IMEX_*`、服务端语句含文本与顺序）全不变 ⇒ Z 档 patch `0.98.0 → 0.99.0`。
 - **验证**：`go test ./...` 17 包全绿、`gofmt`/`go vet`/`git diff --check` 净、oracle 帮助段 45 段一致、变更清单无任何帮助/文档文件；OB CE 4.4.2.1 真机回归 `list outlines`／`show outline`／`compare outline` 同定义 exit 0、差异 `--fail-on-diff` exit 3 正常，交互日志为 `SELECT VERSION()` → `SELECT OUTLINE_SQL, OUTLINE_CONTENT FROM oceanbase.DBA_OB_OUTLINES ...`，与 v0.98.0 一致。
-- **记账回填**：上版 v0.98.0 收口真值 `e1cf2ae`（全 `e1cf2ae961edfa3626f1ec760f0b6fcc2210d7c9`）＋轻量 tag `v0.98.0` 已随本轮回填并补推；本版收口真值（release commit hash + 轻量 tag `v0.99.0`）待 push 后随下一轮回填。
+- **记账回填**：上版 v0.98.0 收口真值 `e1cf2ae`（全 `e1cf2ae961edfa3626f1ec760f0b6fcc2210d7c9`）＋轻量 tag `v0.98.0` 已随本轮回填并补推；本版收口真值 `85cedb8`（全 `85cedb8fa7d375e0801bc8970ce4b293675f4a5d`）＋轻量 tag `v0.99.0` 已随 v0.100.0 轮回填。
+- **状态**：v0.99.0 已发版（release commit `85cedb8` + 轻量 tag `v0.99.0` + push origin/main）；真值已回填。
+
+## 发版快照 — v0.100.0（2026-12-28，移除 sqlfuzz baseline / bl，Y 档 minor）
+
+- **触发**：用户「bl 是什么」→「两库数据不一样时，怎么快速定位是哪张表」→「bl 有什么必要？我只是想比较下左库和右库得差异，性能差异」→「2 bl 移除」→「可以，按 Y 档发版」。
+- **内容**：删除 `cmd/sqlfuzz_baseline.go`，`cmd/sqlfuzz.go` 子命令表收敛为 `sample/generate/run/compare/report` 五个并同步父命令缺子命令报错文案；`cmd/help_zh_text.go`、README 阶段与 P0 表述同步；`docs/cli-oracle.txt` 新增 note 71、逐字节重取 `## sqlfuzz` 并删除 `## sqlfuzz baseline` 段；`cmd/sqlfuzz_test.go` 断言恰好 5 个子命令且 `baseline`/`bl` exit 2；测试套件删除 2 条 baseline 专属用例、4 条数据门禁用例迁至 `compare data`，167→165 条（81+45+28+11），cases/expected/testcases.md/testcases.tsv 同步。
+- **契约**：面①帮助面变（`sqlfuzz` 父命令帮助、中文帮助、oracle note 71 与两段重取、README）、面③ `sqlfuzz baseline`/`bl` 作为命令消失、落入未知子命令 exit 2；面②其余产物字节、面④ `IMEX_*`、面⑤其余服务端语句不变 ⇒ Y 档 minor `0.99.0 → 0.100.0`。
+- **验证**：`go test ./...` 17 包全绿、`gofmt`/`go vet`/`git diff --check` 净；oracle 帮助段 48 段中 44 段逐字节一致（4 段为历史快照段 `export`/`import`/`exec`/`version`）；真机 MySQL 8.0.46 + OceanBase CE 4.4.2.1 全量 E2E 165/165 PASS（81+45+28+11，0 PANIC，0 预期不符）。
+- **记账回填**：上版 v0.99.0 收口真值 `85cedb8`（全 `85cedb8fa7d375e0801bc8970ce4b293675f4a5d`）＋轻量 tag `v0.99.0` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.100.0`）待 push 后随下一轮回填。
 - **状态**：本轮发版收口后更新。

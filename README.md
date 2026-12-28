@@ -15,7 +15,7 @@
 
 **历史版本记录**（已全部外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)，**不代表当前行为**）
 
-- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0990--v0680共-37-版) — v0.99.0 → v0.68.0 共 37 版，最新在前
+- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v01000--v0680共-38-版) — v0.100.0 → v0.68.0 共 38 版，最新在前
 - [逐版修复／功能记录](docs/CHANGELOG.md) — v0.6.0 → v0.38.0 共 22 节
 - 每轮完整理由见 `docs/requirements.md` 十四节「变更记录」
 
@@ -721,9 +721,6 @@ imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
 | run | `--commit` | false | 提交 DML 事务而非回滚（DML 只执行一次、不重复；SELECT 不受影响） |
 | run | `--multi-statement` | false | 按行尾分号把每个 .sql 文件切分为多条语句（手工 SQL 目录无需 XML/sample/gen） |
 | run | `--digest-only` / `--fail-fast` | false | 只存摘要 / 首错即停 |
-| baseline/bl | `-t` / `--to-table` | 必填 | 两库基线校验：左表 / 右表（顺序无关全表摘要，与 `compare data` 同核心） |
-| baseline/bl | `--fail-on-diff` / `--ignore-columns` | false / 空 | 基线不一致 exit 3 / 摘要时剔除易变列 |
-| baseline/bl | `-E/-h/-P/-D/-u/-p` + `--to-*` | 必填 | 左库 DSN + 右库 DSN（同 `compare data`） |
 | cmp | `--left-report` / `--right-report` | 必填 | 两份 run 报告 |
 | cmp | `--show-same` / `--fail-on-diff` | false | 列出相同项 / 有差异 exit 3 |
 | cmp | `--latency-ratio` | `0` | 相对性能阈值（0=关），右侧耗时≥左侧 N 倍 |
@@ -746,9 +743,9 @@ imex sqlfuzz gen --xml UserMapper.xml --out-dir ./fuzzsql \
 
 **差异归因分类（P2）**：比对核心在 same/diff 判定之外，额外把每处差异归类为 `missing`（单侧缺失）/`one-sided-error`（一侧报错）/`status`（状态或报错信息不一致）/`row-count`（行数不同）/`column-count`（列数不同）/`header`（列名不同）/`row-order`（行序不同，行集合相同仅顺序变化）/`cell-value`（单元格值不同）/`digest`（摘要不同）之一——`EntryVerdict.DiffKind` 与 `CompareResult.DiffKinds` 聚合。`cmp` 文本输出逐条显示归因并给出汇总分布；`rpt` 总览页加 8 个「差异:*」统计列、逐语句明细页加「差异归因」列，`--json-dump` 带 `diff_kinds`。行序变化由「有序比对报差异但行集合（规范化后）相同」判定，与真正的单元格值差异区分。
 
-**基线一致性预检（P0）**：`sqlfuzz baseline`（别名 `bl`）是连库的**阶段 0** 命令，用与 `compare data` 完全相同的顺序无关摘要核心比对两库同名表的全表数据，回答"两库是否起始数据一致"。这是升级验证的前置门禁——若基线不一致，下游所有 SQL 差异都混杂了数据漂移、不可归因于版本。它刻意做成独立命令而非 cmp/rpt 的 flag，以保持后者"纯离线文件过滤器、不连库"的契约；多表场景在脚本里对每张表循环调用即可。配合 `--fail-on-diff`，基线不一致 exit 3，可在信任任何比较结果之前阻断升级。
+**两库数据一致性核验**：由 `imex compare data` 负责（顺序无关全表摘要，支持跨引擎与 `--fail-on-diff` exit 3）；下库的差异与性能比对路径是 `sqlfuzz generate` → 两次 `sqlfuzz run` → `sqlfuzz compare` / `sqlfuzz report`，后者输出逐语句耗时与 `--perf-report` CSV。原先的 `sqlfuzz baseline`（别名 `bl`）已移除，其数据校验职责由 `compare data` 承担。
 
-无子命令的 `imex sqlfuzz`（单次跑完三段、直接双库比对）保留为**已弃用**的兼容路径并给出迁移提示。完整帮助见 `imex sqlfuzz --help` 与各子命令 `--help`，设计与取证见需求文档「变更记录」与 CONTEXT 对应快照节。
+无子命令的 `imex sqlfuzz` 是纯父命令：只打印阶段提示、不连接任何数据库并退出 `2`。完整帮助见 `imex sqlfuzz --help` 与各子命令 `--help`，设计与取证见需求文档「变更记录」与 CONTEXT 对应快照节。
 
 ### version - 版本信息
 
@@ -1422,9 +1419,9 @@ SQL 文件的默认布局是**每行一条 INSERT**（mysqldump `--skip-extended
 
 ## 历史版本记录
 
-> **全部版本历史已外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**：① 版本发布横幅归档（v0.99.0 → v0.68.0，共 37 版，最新在前）；② 逐版修复／功能记录（v0.6.0 → v0.38.0，共 22 节）。两批原文均一字未改、仅换载体，按「历史只追加」纪律保留，描述各版本**当时**的改动，**不代表当前行为**。旧版本里与当前实现不一致的口径属正常历史存档，不是待修错误；当前口径一律以本文上半部分的使用文档为准，每轮完整理由见 `docs/requirements.md` 十四节编号变更记录。
+> **全部版本历史已外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**：① 版本发布横幅归档（v0.100.0 → v0.68.0，共 38 版，最新在前）；② 逐版修复／功能记录（v0.6.0 → v0.38.0，共 22 节）。两批原文均一字未改、仅换载体，按「历史只追加」纪律保留，描述各版本**当时**的改动，**不代表当前行为**。旧版本里与当前实现不一致的口径属正常历史存档，不是待修错误；当前口径一律以本文上半部分的使用文档为准，每轮完整理由见 `docs/requirements.md` 十四节编号变更记录。
 
-下方保留旧记录（v0.6.0 → v0.38.0）的最近三版摘要作为导航样例；最近 37 版（v0.99.0 → v0.68.0）见 [`docs/CHANGELOG.md` 版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v0990--v0680共-37-版)：
+下方保留旧记录（v0.6.0 → v0.38.0）的最近三版摘要作为导航样例；最近 38 版（v0.100.0 → v0.68.0）见 [`docs/CHANGELOG.md` 版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v01000--v0680共-38-版)：
 
 | 版本 | 档位 | 一句话摘要 | 变更记录 |
 |---|---|---|---|

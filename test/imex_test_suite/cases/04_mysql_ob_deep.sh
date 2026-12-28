@@ -55,10 +55,10 @@ run "$WORK/E3_dml_cmp.out" "exit0" "E-dml-txn" "DML回滚两端报告一致" \
   $IME sqlfuzz cmp --left-report "$WORK/dml_left.jsonl" --right-report "$WORK/dml_right.jsonl" --fail-on-diff
 
 echo "========== F. 真实数据篡改跨引擎差异归因 =========="
-# 篡改 OB ob_exc_dst 一行 balance，MySQL 用 ob_exc_src，baseline 定位差异
+# 篡改 OB ob_exc_dst 一行 balance，MySQL 用 ob_exc_src，compare data 定位差异
 $OB -e "UPDATE ob_exc_dst.users SET balance=999999.99 WHERE id=3;" 2>/dev/null
-run "$WORK/F1_tamper_baseline.out" "exit3" "F-attribution" "OB侧balance篡改 baseline DIFFER门禁" \
-  $IME sqlfuzz baseline $MYSQL_COMMON -D ob_exc_src -t users \
+run "$WORK/F1_tamper_compare_data.out" "exit3" "F-attribution" "OB侧balance篡改 compare data DIFFER门禁" \
+  $IME compare data $MYSQL_COMMON -D ob_exc_src -t users \
     --to-engine mysql --to-host 127.0.0.1 --to-port 2881 --to-database ob_exc_dst \
     --to-user root@test --to-password secret --to-table users --fail-on-diff --log-level error
 # 恢复

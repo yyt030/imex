@@ -136,8 +136,6 @@ cp "$OUTDIR/fz_left.jsonl" "$OUTDIR/rptroot/rptcase/left.jsonl"
 cp "$OUTDIR/fz_right.jsonl" "$OUTDIR/rptroot/rptcase/right.jsonl"
 cp "$OUTDIR"/fuzzsql/*.sql "$OUTDIR/rptroot/rptcase/sql/" 2>/dev/null
 run sqlfuzz "sqlfuzz rpt 正常" "exit0" $IME sqlfuzz rpt -i "$OUTDIR/rptroot" -o "$OUTDIR/rpt.xlsx" --markdown "$OUTDIR/rpt.md"
-# baseline
-run sqlfuzz "sqlfuzz baseline 相同" "exit0" $IME sqlfuzz baseline "${CONN[@]}" -D "$DB" -t users --to-engine mysql --to-host 127.0.0.1 --to-port 3306 --to-database "$DB2" --to-user root --to-password secret --to-table users --fail-on-diff --log-level error
 # 异常
 run sqlfuzz "sqlfuzz gen 缺--xml" "exit2" $IME sqlfuzz gen --out-dir "$OUTDIR/x" --log-level error
 run sqlfuzz "sqlfuzz run 缺--sql-dir" "exit2" $IME sqlfuzz run --report "$OUTDIR/x.jsonl" --log-level error

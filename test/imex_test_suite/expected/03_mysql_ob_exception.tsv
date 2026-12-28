@@ -1,7 +1,7 @@
 section	case	expect	exit
-A-consistency	baseline users MySQL vs OB 一致	exit0-MATCH	0
-A-consistency	baseline orders MySQL vs OB 一致	exit0-MATCH	0
-A-consistency	baseline OB侧篡改balance -> DIFFER门禁	exit3-DIFFER	3
+A-consistency	compare data users MySQL vs OB 一致	exit0	0
+A-consistency	compare data orders MySQL vs OB 一致	exit0	0
+A-consistency	compare data OB侧篡改balance -> DIFFER门禁	exit3	3
 A-consistency	sample MySQL users/orders	exit0	0
 A-consistency	sample OB users/orders	exit0	0
 A-consistency	gen 离线生成SQL(seed=42)	exit0	0

@@ -764,6 +764,8 @@
 # Re-baselined note 67 (2026-12-20): sqlfuzz run gained --commit (default false). In the default rollback mode DML runs inside a transaction that is always rolled back and keeps the --warmup/--repeat schedule (idempotent, comparable affected-row counts). With --commit the DML transaction is committed instead, persisting the writes; because a commit mutates data and makes affected-row counts non-idempotent, committed DML runs exactly once (effectiveRuns forces warmup=0, repeat=1) while SELECT keeps the schedule in both modes. SqlfuzzRunConfig gains Commit bool; RunRepeated/runOnce/runOnceDML take a commit flag; the deferred Rollback is kept on both paths (harmless ErrTxDone after Commit). Help text CHANGED: the `## sqlfuzz run` body was regenerated verbatim under LC_ALL=C (Long text documents --commit, flag list gains --commit); help_zh_text.go maps updated. Runtime output for SELECT and default DML, exit codes, IMEX_* env, report/compare artifacts and server statements unchanged. Y-档 minor, pending release. See requirements.md 325 and CONTEXT.md.
 # Re-baselined note 68 (2026-12-20): sqlfuzz run gained --multi-statement (default false). When enabled, each .sql file is split into multiple statements at a semicolon at the end of a line (trailing whitespace or a line comment `-- ...` / `#...` allowed; semicolons inside strings, quoted identifiers, line comments or block comments are ignored). Each statement becomes its own report case with id "<file-id>#<n>" and seq base*1000+n so cmp pairs them across the two databases; a hand-built SQL directory therefore needs no XML, sample or manifest. New internal/sqlfuzz/split.go SplitSQLStatements with a small state machine (quote/identifier/block-comment aware, no CREATE PROCEDURE/DELIMITER support) and split_test.go covering line-end semicolons, string/comment semicolons, multi-line statements, empty/comment fragments and EOF-without-semicolon. SqlfuzzRunConfig gains MultiStatement bool; run's per-file loop splits when enabled and ids each case with #<n>. Help text CHANGED: the `## sqlfuzz run` body was regenerated verbatim under LC_ALL=C (Long documents --multi-statement, flag list gains --multi-statement); help_zh_text.go maps updated. Server statements, exit codes, IMEX_* env and single-statement artifacts unchanged. Y-档 minor, pending release. See requirements.md 327 and CONTEXT.md.
 # Re-baselined note 70 (2026-12-25): added outline catalog support for OceanBase and GaussDB(DWS): `imex list outlines` (alias `otl`), `imex show outline` (alias `otl`), and `imex compare outline` (alias `otl`, generated from the shared show kind registry). OceanBase is detected with one `SELECT VERSION()` probe on -E mysql and reads oceanbase.DBA_OB_OUTLINES / OUTLINE_SQL; GaussDB(DWS) reads dbms_om.sql_outline with $n placeholders; PG/DM/MSSQL and plain MySQL refuse with exit 2 and name their native plan-binding alternative. Help text CHANGED: the `## list`, `## show`, `## compare` and the seven `## compare <kind>` bodies were regenerated verbatim under LC_ALL=C (Available Commands gains outlines/outline; compare definition Long drops the inaccurate `SHOW CREATE` wording), and the three new leaf sections were appended; help_zh_text.go covers every new English string. Existing object SQL, exit codes, IMEX_* env and report/compare artifacts unchanged. Y-档 minor, pending release.
+
+# Re-baselined note 71 (2026-12-27): removed `sqlfuzz baseline` (alias `bl`) per user decision ("2 bl 移除"). The stage-0 connected preflight duplicated `compare data`'s canonical order-independent row digest and did not participate in performance comparison; baseline data consistency checks remain available through `compare data`, while latency/result comparison stays in `sqlfuzz run` -> `cmp`/`rpt`. Help text CHANGED: the `## sqlfuzz` body was regenerated verbatim under LC_ALL=C (stage list, Long prose, example and parent error wording drop baseline/bl) and the `## sqlfuzz baseline` leaf section was deleted; help_zh_text.go mapping synced. No remaining command, option, exit code, IMEX_* env, artifact byte or server statement changed. Y-档 minor, pending release.
 # Re-baselined note 69 (2026-12-23): sqlfuzz stratified sampling gained --stratify-order asc|random (default asc, byte-identical to prior releases) and --sample-seed (default 42, 0 = current time) on both `sqlfuzz sample` and `sqlfuzz gen`. In random mode the engine-specific discovery of distinct --stratify-by values is: OceanBase (detected via one `SELECT VERSION()` probe on -E mysql only) uses `SELECT DISTINCT col FROM t SAMPLE(10) SEED(seed) LIMIT k` (plan: LIMIT -> HASH DISTINCT -> TABLE ROW SAMPLE SCAN, bounded result set); MySQL 8.0 rejects SAMPLE syntax (ERROR 1064) and uses `ORDER BY RAND(seed) LIMIT k`; PG/Gauss, DM and MSSQL use RANDOM()/RAND()/NEWID() with LIMIT k. Only the stratum-value discovery SQL changes; the per-stratum `SELECT * WHERE col = ? LIMIT n` extraction and all other sampling semantics stay unchanged. Help text CHANGED: the `## sqlfuzz sample` and `## sqlfuzz gen` bodies were regenerated verbatim under LC_ALL=C (flag list gains --stratify-order and --sample-seed); help_zh_text.go maps both. Exit codes, IMEX_* env, report/compare artifacts and default asc server statements unchanged. Y-档 minor, pending release. See requirements.md 332 and CONTEXT.md.
 
 ## compare
@@ -2336,30 +2338,21 @@ Flags:
 Use "imex [command] --help" for more information about a command.
 
 ## sqlfuzz
-
 Generate random SELECTs from a MyBatis mapper and compare two databases.
 
 The work is a stage-oriented pipeline; pick one stage as a subcommand:
 
-  sqlfuzz baseline check both databases hold identical baseline table data (alias: bl)
   sqlfuzz sample   sample values/columns into a reusable JSON snapshot (alias: samp)
   sqlfuzz generate parse XML, sample values, write <id>.<seq>.sql files + manifest
   sqlfuzz run      execute a SQL file set on one database, write a JSONL report
   sqlfuzz compare  compare two run reports row by row, write a difference analysis
   sqlfuzz report   aggregate gen/run/cmp artifacts into a unified Excel report (alias: rpt)
 
-baseline is an optional stage-0 preflight: it connects to both databases and
-verifies they start from identical data, so any SQL difference found later is
-attributable to the version upgrade rather than data drift. Run it first with
---fail-on-diff to block the upgrade before trusting any comparison.
-
 sample is optional: run it once to capture a snapshot, then hand that snapshot
 to generate with --sample-file and generate SQL offline, as many times as you like.
 generate/run/compare are independent file-to-file filters. Run generate once, run the result
 against each database, then compare the two reports:
 
-  imex sqlfuzz baseline -t users -E mysql -h dbA -D db1 -u root -p pw \
-    --to-engine mysql --to-host dbB --to-database db2 --to-user root --to-password pw --to-table users --fail-on-diff
   imex sqlfuzz generate --xml UserMapper.xml --out-dir ./fuzzsql \
     -E mysql -h 127.0.0.1 -D db1 -u root -p pw --sample-table users --seed 42
   imex sqlfuzz run --sql-dir ./fuzzsql --report ./left.jsonl -E mysql -h dbA -D db1 -u root -p pw
@@ -2371,14 +2364,13 @@ gen/run/cmp artifacts and it renders one unified Excel report with an overview,
 per-statement detail and totals — no database connection needed.
 
 Running "imex sqlfuzz" without a subcommand prints this hint and does not
-connect to either database. Pick baseline, sample, generate, run, compare or report to run a stage.
+connect to either database. Pick sample, generate, run, compare or report to run a stage.
 
 Usage:
   imex sqlfuzz [flags]
   imex sqlfuzz [command]
 
 Available Commands:
-  baseline, bl  Verify both databases hold identical baseline table data (upgrade preflight)
   compare, cmp  Compare two sqlfuzz run reports and analyse differences
   generate, gen Generate executable SQL files from a MyBatis mapper
   report, rpt   Aggregate gen/run/cmp artifacts into a unified Excel report
@@ -2394,65 +2386,6 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 Use "imex sqlfuzz [command] --help" for more information about a command.
-
-## sqlfuzz baseline
-
-Verify that two databases are seeded with identical baseline data before a
-version-upgrade comparison. This is the stage-0 preflight that prevents false
-differences: if the two sides start from different rows, every downstream
-SQL difference is confounded by data drift rather than engine behaviour.
-
-One table per side is compared via canonical, order-independent row digests —
-the same core as `compare data`. Rows are paired by name and values are
-normalised by type family across engines; NULL stays distinct from empty. No
-ORDER BY or primary key is needed and collation cannot create a false diff.
-Use --ignore-columns to exclude volatile columns (timestamps, counters).
-
-The left table is named by -E/-h/-P/-D/-u/-p plus -t/--table; the right by the
-matching --to-* flags (also IMEX_TO_*). With --fail-on-diff the command exits 3
-when the digests differ or the row counts differ, so CI can block the upgrade
-before trusting any SQL comparison. The verdict goes to stdout, or --output.
-
-Usage:
-  imex sqlfuzz baseline [flags]
-
-Aliases:
-  baseline, bl
-
-Flags:
-      --connect-timeout duration        TCP connect timeout (default 5s)
-  -D, --database string                 Database of the left table (also IMEX_DATABASE)
-      --default-charset string          Connection charset for the left table (default "utf8mb4")
-  -E, --engine string                   Database engine (required): mysql, pg, dm, gauss, mssql; also IMEX_ENGINE
-      --fail-on-diff                    Exit with code 3 when the data digests differ (or row counts differ)
-  -?, --help                            help for sqlfuzz baseline
-  -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
-      --ignore-columns strings          Skip columns (case-insensitive, comma-separated or repeatable)
-      --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
-      --log-level string                Log level (debug/info/warn/error) (default "info")
-  -m, --messages string                 Log/error file; result still goes to stdout or --output; nothing on screen
-      --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
-  -o, --output string                   Write the report to this file (default: stdout)
-  -p, --password string                 Database password (also IMEX_PASSWORD)
-  -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
-      --show-same                       Also list fields that match (default: differences only)
-      --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
-      --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
-  -t, --table string                    Left table to compare
-      --to-database string              Database of the right table (required; also IMEX_TO_DATABASE)
-      --to-default-charset string       Connection charset for the right table (default "utf8mb4")
-      --to-engine string                Engine of the right table (required): mysql, pg, dm, gauss, mssql; also IMEX_TO_ENGINE
-      --to-host string                  Host of the right table (also IMEX_TO_HOST) (default "127.0.0.1")
-      --to-password string              Password for the right table (also IMEX_TO_PASSWORD)
-      --to-port int                     Port of the right table (also IMEX_TO_PORT) (default 3306)
-      --to-table string                 Right table to compare (required; also IMEX_TO_TABLE)
-      --to-user string                  Username for the right table (also IMEX_TO_USER) (default "root")
-  -u, --user string                     Database username (also IMEX_USER) (default "root")
-
-Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
-      --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
-      --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## sqlfuzz sample
 
