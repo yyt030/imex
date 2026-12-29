@@ -18,15 +18,15 @@ func Seconds(d time.Duration) string {
 	return fmt.Sprintf("%.3fs", d.Seconds())
 }
 
-// InfoEnabled reports whether the global logger will emit an info record.
+// DebugEnabled reports whether the global logger will emit a debug record.
 // Callers that must assemble extra attributes (a worker id and shard index next
 // to the statement, for instance) guard on this so they do no work — and log no
-// line — unless --log-level is at info or below.
-func InfoEnabled() bool {
-	return Logger.Enabled(context.Background(), slog.LevelInfo)
+// line — unless --log-level is debug.
+func DebugEnabled() bool {
+	return Logger.Enabled(context.Background(), slog.LevelDebug)
 }
 
-// LogInteractionSQL records, at the default info level, one statement the tool
+// LogInteractionSQL records, at the debug level, one statement the tool
 // sends to the server as part of the export/import *conversation* — schema and
 // metadata lookups (SHOW CREATE, INFORMATION_SCHEMA probes, MIN/MAX bounds,
 // shard boundary probes), the per-shard SELECT the parallel export runs,
@@ -37,10 +37,9 @@ func InfoEnabled() bool {
 // tables, shards and batches, never with rows. Measured against a 200,000-row SQL
 // dump import the whole trace is 4 records; a 4-thread, 8-shard export of the
 // same table is 32, because each shard connection opens its own snapshot. The
-// team asked to read the statements without raising the log level first, because
-// "what did the tool actually send" is the first thing to check when an import or
-// export misbehaves on a real server. --log-level warn, or error, is the way to
-// silence them again.
+// default --log-level info keeps the command log quiet; --log-level debug turns
+// the trace on when "what did the tool actually send" is the first thing to
+// check after an import or export misbehaves on a real server.
 //
 // Bulk data statements are deliberately NOT routed here. A parallel import's
 // batched INSERTs run into the millions, and the operator asked specifically to
@@ -52,12 +51,11 @@ func InfoEnabled() bool {
 // inlining them (same switch as the failing-SQL echo). Either way the text is
 // clipped to MaxSQLInteractionPreview so a caller-supplied multi-kilobyte query
 // repeated across shard SELECTs cannot turn the log into the biggest file of the
-// run. The default redaction is why the trace is safe to carry at the level that
-// is on by default and safe to write to a --messages file; with the switch on,
-// real values DO reach those sinks by explicit opt-in.
+// run. The default redaction is why the trace is safe to write to a --messages
+// file; with the switch on, real values DO reach those sinks by explicit opt-in.
 func LogInteractionSQL(query string, args ...interface{}) {
-	if !Logger.Enabled(context.Background(), slog.LevelInfo) {
+	if !DebugEnabled() {
 		return
 	}
-	Logger.Info("db interaction", "sql", InteractionSQLPreview(query, args))
+	Logger.Debug("db interaction", "sql", InteractionSQLPreview(query, args))
 }

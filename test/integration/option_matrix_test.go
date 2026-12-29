@@ -833,11 +833,11 @@ func textKeyRows(t *testing.T, env *cliEnv, table string) []string {
 // TestOptionMatrixEchoesInteractionSQL pins the three operator-facing log
 // changes: (1) the final total time always reads in plain seconds with three
 // decimals, (2) the statements the tool exchanges with the server are printed at
-// the default level, never as raw values, and cover the list query and the
-// consistent-snapshot statements as well, and (3) every parallel worker's log
-// line carries a worker id so a failing shard is attributable. A batch INSERT is
-// data rather than conversation and must stay out even here; raising the level to
-// warn is the only way to silence the trace.
+// debug level (and stay silent at the default info level), never as raw values,
+// and cover the list query and the consistent-snapshot statements as well, and
+// (3) every parallel worker's log line carries a worker id so a failing shard is
+// attributable. A batch INSERT is data rather than conversation and must stay
+// out even at debug; --log-level debug is the only way to turn the trace on.
 func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 	env := newCLILive(t)
 	src := env.liveTable(t, "dbgsql_src")
@@ -853,35 +853,19 @@ func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 	}
 	env.exec(t, "INSERT INTO `"+src+"` (id, v) VALUES "+values.String())
 
-	// The info level — what the CLI defaults to, spelled out here because the
-	// shared base flags pin --log-level error to keep the other cases quiet — now
-	// carries the trace: an operator reading a failed run has to see what was sent
-	// without re-running it under --log-level debug. The two snapshot statements
-	// only appear because the run asked for them with --snapshot-consistency; the
-	// default run is checked without the flag below.
+	// The default info level keeps the command log quiet: no interaction SQL is
+	// emitted unless the operator opts in with --log-level debug.
 	infoOut, code := env.runExportCLI(t, "-q", "SELECT * FROM `"+src+"`", "-f", "sql",
 		"-o", filepath.Join(env.dir, "dbgsql_info.sql"), "--threads", "4", "--shard-rows", "2",
 		"--snapshot-consistency", "--log-level", "info")
 	if code != 0 {
 		t.Fatalf("info-level parallel export: exit %d\n%s", code, infoOut)
 	}
-	for _, want := range []string{"db interaction", "information_schema",
-		"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", "START TRANSACTION WITH CONSISTENT SNAPSHOT"} {
-		if !strings.Contains(strings.ToLower(infoOut), strings.ToLower(want)) {
-			t.Errorf("info-level run missing %q in the SQL echo\n%s", want, infoOut)
-		}
-	}
-	// The batch INSERT is data, not conversation: it must not be echoed.
-	if regexp.MustCompile(`db interaction.*INSERT INTO`).MatchString(infoOut) {
-		t.Errorf("a bulk INSERT was echoed as an interaction statement:\n%s", infoOut)
-	}
-	// Bound values stay type tags: this is what makes the trace safe to carry at
-	// the level that is on by default, and safe to write into a --messages file.
-	if strings.Contains(infoOut, "'row-1'") {
-		t.Errorf("a real row value appeared in the interaction echo:\n%s", infoOut)
+	if strings.Contains(infoOut, "db interaction") {
+		t.Errorf("default info-level run leaked interaction SQL:\n%s", infoOut)
 	}
 
-	// --log-level warn is the off switch, and the only one.
+	// --log-level warn (and error) stays quiet as well.
 	warnOut, code := env.runExportCLI(t, "-q", "SELECT * FROM `"+src+"`", "-f", "sql",
 		"-o", filepath.Join(env.dir, "dbgsql_warn.sql"), "--threads", "4", "--shard-rows", "2",
 		"--snapshot-consistency", "--log-level", "warn")
@@ -892,14 +876,29 @@ func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 		t.Errorf("warn-level run leaked interaction SQL:\n%s", warnOut)
 	}
 
+	// --log-level debug turns the trace on. The two snapshot statements only
+	// appear because the run asked for them with --snapshot-consistency; the
+	// default run is checked without the flag below.
 	out, code := env.runExportCLI(t, "-q", "SELECT * FROM `"+src+"`", "-f", "sql",
 		"-o", filepath.Join(env.dir, "dbgsql_debug.sql"), "--threads", "4", "--shard-rows", "2",
 		"--snapshot-consistency", "--log-level", "debug")
 	if code != 0 {
 		t.Fatalf("debug parallel export: exit %d\n%s", code, out)
 	}
+	for _, want := range []string{"db interaction", "information_schema",
+		"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", "START TRANSACTION WITH CONSISTENT SNAPSHOT"} {
+		if !strings.Contains(strings.ToLower(out), strings.ToLower(want)) {
+			t.Errorf("debug-level run missing %q in the SQL echo\n%s", want, out)
+		}
+	}
+	// The batch INSERT is data, not conversation: it must not be echoed.
 	if regexp.MustCompile(`db interaction.*INSERT INTO`).MatchString(out) {
 		t.Errorf("a bulk INSERT was echoed as an interaction statement:\n%s", out)
+	}
+	// Bound values stay type tags: this is what makes the trace safe to write
+	// into a --messages file even with debug logging on.
+	if strings.Contains(out, "'row-1'") {
+		t.Errorf("a real row value appeared in the interaction echo:\n%s", out)
 	}
 
 	// (3) each completed shard is attributable to a worker, and so is the snapshot
@@ -920,17 +919,17 @@ func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 	}
 
 	// The default is the other face of the same contract: with no
-	// --snapshot-consistency, a run echoes its read but sends no isolation
-	// statement at all, on the main pool or on a shard connection. This is the
-	// server-visible-SQL change the option exists to make, so it is pinned here
-	// rather than only in the unit test over the step list.
+	// --snapshot-consistency, a run echoes its read at debug level but sends no
+	// isolation statement at all, on the main pool or on a shard connection.
+	// This is the server-visible-SQL change the option exists to make, so it is
+	// pinned here rather than only in the unit test over the step list.
 	defaultOut, code := env.runExportCLI(t, "-q", "SELECT * FROM `"+src+"`", "-f", "sql",
-		"-o", filepath.Join(env.dir, "dbgsql_default.sql"), "--threads", "4", "--shard-rows", "2", "--log-level", "info")
+		"-o", filepath.Join(env.dir, "dbgsql_default.sql"), "--threads", "4", "--shard-rows", "2", "--log-level", "debug")
 	if code != 0 {
 		t.Fatalf("default parallel export: exit %d\n%s", code, defaultOut)
 	}
 	if !strings.Contains(defaultOut, "db interaction") {
-		t.Errorf("the default run echoed no read statement at all:\n%s", defaultOut)
+		t.Errorf("the debug run echoed no read statement at all:\n%s", defaultOut)
 	}
 	for _, absent := range []string{"SET TRANSACTION ISOLATION LEVEL", "START TRANSACTION WITH CONSISTENT SNAPSHOT"} {
 		if strings.Contains(defaultOut, absent) {
@@ -938,14 +937,22 @@ func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 		}
 	}
 
-	// list runs its metadata query through the same recorder, and its rows still
-	// go to stdout alone — the trace must not land in the output an operator pipes.
-	stdout, stderr, code := env.runListCLI(t, "columns", "-t", src, "--log-level", "info")
+	// list runs its metadata query through the same recorder, silently at info
+	// and visibly at debug; its rows still go to stdout alone — the trace must
+	// not land in the output an operator pipes.
+	_, infoErr, code := env.runListCLI(t, "columns", "-t", src, "--log-level", "info")
 	if code != 0 {
-		t.Fatalf("list columns: exit %d\n%s", code, stderr)
+		t.Fatalf("list columns info: exit %d\n%s", code, infoErr)
+	}
+	if strings.Contains(infoErr, "db interaction") {
+		t.Errorf("list leaked interaction SQL at info level:\n%s", infoErr)
+	}
+	stdout, stderr, code := env.runListCLI(t, "columns", "-t", src, "--log-level", "debug")
+	if code != 0 {
+		t.Fatalf("list columns debug: exit %d\n%s", code, stderr)
 	}
 	if !strings.Contains(stderr, "db interaction") {
-		t.Errorf("list echoed no metadata query at info level:\n%s", stderr)
+		t.Errorf("list echoed no metadata query at debug level:\n%s", stderr)
 	}
 	if strings.Contains(stdout, "db interaction") {
 		t.Errorf("the SQL trace leaked into list stdout:\n%s", stdout)
@@ -953,8 +960,8 @@ func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 
 	// show runs its own definition query through the same recorder. Since a SQL
 	// export stopped reading SHOW CREATE TABLE, this is the only command that
-	// sends it, and an operator still has to see it at the default level.
-	showOut, showErr, code := env.runShowCLI(t, "tab", src, "--log-level", "info",
+	// sends it, and --log-level debug reveals it.
+	showOut, showErr, code := env.runShowCLI(t, "tab", src, "--log-level", "debug",
 		"-o", filepath.Join(env.dir, "dbgsql_show.sql"))
 	if code != 0 {
 		t.Fatalf("show tab: exit %d\n%s", code, showErr)
@@ -963,7 +970,7 @@ func TestOptionMatrixEchoesInteractionSQL(t *testing.T) {
 		t.Errorf("--output must keep show's stdout empty, got:\n%s", showOut)
 	}
 	if !strings.Contains(showErr, "db interaction") || !strings.Contains(showErr, "SHOW CREATE TABLE") {
-		t.Errorf("show echoed no definition query at info level:\n%s", showErr)
+		t.Errorf("show echoed no definition query at debug level:\n%s", showErr)
 	}
 }
 

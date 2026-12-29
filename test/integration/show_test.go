@@ -111,8 +111,8 @@ func TestShowCLIKinds(t *testing.T) {
 	for _, k := range kinds {
 		t.Run(k.alias, func(t *testing.T) {
 			name := fix.names()[k.full]
-			// info level so the interaction echo, which lives at info, is visible.
-			out, errOut, code := env.runShowCLI(t, "--log-level", "info", k.alias, name)
+			// debug level so the interaction echo, which lives at debug, is visible.
+			out, errOut, code := env.runShowCLI(t, "--log-level", "debug", k.alias, name)
 			if code != 0 {
 				t.Fatalf("exit %d, stderr:\n%s", code, errOut)
 			}

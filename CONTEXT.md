@@ -1956,5 +1956,14 @@ done
 - **内容**：删除 `cmd/sqlfuzz_baseline.go`，`cmd/sqlfuzz.go` 子命令表收敛为 `sample/generate/run/compare/report` 五个并同步父命令缺子命令报错文案；`cmd/help_zh_text.go`、README 阶段与 P0 表述同步；`docs/cli-oracle.txt` 新增 note 71、逐字节重取 `## sqlfuzz` 并删除 `## sqlfuzz baseline` 段；`cmd/sqlfuzz_test.go` 断言恰好 5 个子命令且 `baseline`/`bl` exit 2；测试套件删除 2 条 baseline 专属用例、4 条数据门禁用例迁至 `compare data`，167→165 条（81+45+28+11），cases/expected/testcases.md/testcases.tsv 同步。
 - **契约**：面①帮助面变（`sqlfuzz` 父命令帮助、中文帮助、oracle note 71 与两段重取、README）、面③ `sqlfuzz baseline`/`bl` 作为命令消失、落入未知子命令 exit 2；面②其余产物字节、面④ `IMEX_*`、面⑤其余服务端语句不变 ⇒ Y 档 minor `0.99.0 → 0.100.0`。
 - **验证**：`go test ./...` 17 包全绿、`gofmt`/`go vet`/`git diff --check` 净；oracle 帮助段 48 段中 44 段逐字节一致（4 段为历史快照段 `export`/`import`/`exec`/`version`）；真机 MySQL 8.0.46 + OceanBase CE 4.4.2.1 全量 E2E 165/165 PASS（81+45+28+11，0 PANIC，0 预期不符）。
-- **记账回填**：上版 v0.99.0 收口真值 `85cedb8`（全 `85cedb8fa7d375e0801bc8970ce4b293675f4a5d`）＋轻量 tag `v0.99.0` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.100.0`）待 push 后随下一轮回填。
+- **记账回填**：上版 v0.99.0 收口真值 `85cedb8`（全 `85cedb8fa7d375e0801bc8970ce4b293675f4a5d`）＋轻量 tag `v0.99.0` 已随本轮回填；本版收口真值 `7612ab0`（全 `7612ab05df917725f7382f3fc9904ac685804219`）＋轻量 tag `v0.100.0` 已随 v0.101.0 轮回填。
+- **状态**：v0.100.0 已发版（release commit `7612ab0` + 轻量 tag `v0.100.0` + push origin/main）；真值已回填。
+
+## 发版快照 — v0.101.0（2026-12-29，系统 SQL 交互日志由 info 调整为 debug，Y 档 minor）
+
+- **触发**：用户「将现在默认工具执行的系统sql调整到debug日志级别」→「发版 继续执行任务」。
+- **内容**：`internal/common/logsql.go` 将 `LogInteractionSQL` 的级别守卫与写入从 info 改为 debug，`InfoEnabled()` 收敛为 `DebugEnabled()`；`internal/export/exporter.go` 的并行分片 SELECT 与快照语句两处带 `worker`/`shard` 的交互日志同步降为 debug；`internal/common/logsql_test.go`、`test/integration/option_matrix_test.go`、`test/integration/show_test.go` 同步断言默认 info 静默、debug 输出、warn 静默、参数仍脱敏且批量 INSERT 不进交互日志；README 与 requirements 3.3.2/3.4/3.4.1 的当前口径、示例和测试清单同步；测试套件实跑基线标注更新为 v0.101.0。
+- **契约**：五面中帮助面、产物字节、退出码、`IMEX_*`、服务端实际下发 SQL（含文本与顺序）均不变；仅默认日志可见性变化——info 不再输出 `db interaction`，debug 才输出 ⇒ Y 档 minor `0.100.0 → 0.101.0`。
+- **验证**：`go test ./...` 17 包全绿、`gofmt`/`go vet`/`git diff --check` 净；真机 MySQL 8.0.46 + OceanBase CE 4.4.2.1 全量 E2E 165/165 PASS（0 PANIC、0 预期不符）；真机实测 `list tables`、`show tab t1`、`export` 在默认 info 下 `db interaction` 均为 0 条，`--log-level debug` 下输出 `DEBUG db interaction ...` 且参数仍以 `str(N)` 脱敏。已知边界：`test/integration` 的 `runListCLI`/`runShowCLI` 在 list/show 段仍受既有 harness 将连接参数放在父命令与对象子命令之间影响而退出 2，该问题在 HEAD 上即存在，与本版无关。
+- **记账回填**：上版 v0.100.0 收口真值 `7612ab0`（全 `7612ab05df917725f7382f3fc9904ac685804219`）＋轻量 tag `v0.100.0` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.101.0`）待 push 后随下一轮回填。
 - **状态**：本轮发版收口后更新。

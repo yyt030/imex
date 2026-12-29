@@ -896,8 +896,8 @@ func (e *Exporter) exportShard(ctx context.Context, workerID int, shardIdx int, 
 
 	// Execute shard query with attribution tag
 	taggedShardQuery := common.TagSQL(shardQuery)
-	if common.InfoEnabled() {
-		common.Logger.Info("db interaction", "worker", workerID, "shard", shardIdx, "sql", common.SQLInteractionPreview(shardQuery, nil))
+	if common.DebugEnabled() {
+		common.Logger.Debug("db interaction", "worker", workerID, "shard", shardIdx, "sql", common.SQLInteractionPreview(shardQuery, nil))
 	}
 	rows, err := db.QueryContext(ctx, taggedShardQuery)
 	if err != nil {
@@ -1087,8 +1087,8 @@ func (e *Exporter) createShardConnection(workerID, shardIdx int) (*sql.DB, error
 	// both the interaction log and any warning to the worker and shard that ran
 	// them.
 	for _, step := range snapshotSteps(e.backend(), e.config.SnapshotConsistency) {
-		if common.InfoEnabled() {
-			common.Logger.Info("db interaction", "worker", workerID, "shard", shardIdx, "sql", step.SQL)
+		if common.DebugEnabled() {
+			common.Logger.Debug("db interaction", "worker", workerID, "shard", shardIdx, "sql", step.SQL)
 		}
 		if _, err := db.Exec(step.SQL); err != nil {
 			common.Logger.Warn(step.Warn+" for shard", "worker", workerID, "shard", shardIdx, "error", err)

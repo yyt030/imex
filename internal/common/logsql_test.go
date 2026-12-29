@@ -32,30 +32,41 @@ func TestSecondsAlwaysPlainSeconds(t *testing.T) {
 	}
 }
 
-// The team asked to see the statements the tool sends without raising the log
-// level first, so the trace carries at the default info level and disappears
-// only above it. A warn run must not emit a single interaction line, and
-// InfoEnabled has to agree with what the logger actually writes.
-func TestLogInteractionSQLCarriesAtDefaultLevel(t *testing.T) {
+// The interaction trace carries at debug level, so the default info run stays
+// quiet and --log-level debug opts into seeing what the tool sent. A warn run
+// must not emit a single interaction line either, and DebugEnabled has to agree
+// with what the logger actually writes.
+func TestLogInteractionSQLCarriesAtDebugLevel(t *testing.T) {
 	defer InitLogger(config.LogLevelInfo)
 	InitLogger(config.LogLevelInfo)
-	if !InfoEnabled() {
-		t.Fatal("InfoEnabled() false at the default level")
+	if DebugEnabled() {
+		t.Fatal("DebugEnabled() true at the default info level")
 	}
 
 	out := captureStderr(t, func() {
 		LogInteractionSQL("SHOW CREATE TABLE `t`")
 	})
+	if out != "" {
+		t.Errorf("default info-level run leaked an interaction line: %q", out)
+	}
+
+	InitLogger(config.LogLevelDebug)
+	if !DebugEnabled() {
+		t.Fatal("DebugEnabled() false at debug level")
+	}
+	out = captureStderr(t, func() {
+		LogInteractionSQL("SHOW CREATE TABLE `t`")
+	})
 	if !strings.Contains(out, "db interaction") {
-		t.Errorf("default-level run emitted no interaction line: %q", out)
+		t.Errorf("debug-level run emitted no interaction line: %q", out)
 	}
 	if !strings.Contains(out, "SHOW CREATE TABLE") {
 		t.Errorf("statement text not echoed: %q", out)
 	}
 
 	InitLogger(config.LogLevelWarn)
-	if InfoEnabled() {
-		t.Error("InfoEnabled() true at warn level")
+	if DebugEnabled() {
+		t.Error("DebugEnabled() true at warn level")
 	}
 	out = captureStderr(t, func() {
 		LogInteractionSQL("SHOW CREATE TABLE `t`")
@@ -68,11 +79,11 @@ func TestLogInteractionSQLCarriesAtDefaultLevel(t *testing.T) {
 // The statement text is echoed as written — up to MaxSQLInteractionPreview — but
 // bound boundary/arg values stay redacted to type tags through
 // SQLInteractionPreview, the same disclosure rule that governs failing-SQL
-// echoes, and the reason the trace is safe to carry at the level that is on by
-// default. A real value must never reach the sink.
+// echoes, and the reason the trace is safe to write to a --messages file even
+// when debug logging is enabled. A real value must never reach the sink.
 func TestLogInteractionSQLRedactsArgs(t *testing.T) {
 	defer InitLogger(config.LogLevelInfo)
-	InitLogger(config.LogLevelInfo)
+	InitLogger(config.LogLevelDebug)
 
 	const secret = "hunter2secret"
 	out := captureStderr(t, func() {
@@ -102,7 +113,7 @@ func TestLogInteractionSQLRedactsArgs(t *testing.T) {
 // because an error prints one statement per run and the reader needs all of it.
 func TestLogInteractionSQLClipsLongerThanTheErrorPreview(t *testing.T) {
 	defer InitLogger(config.LogLevelInfo)
-	InitLogger(config.LogLevelInfo)
+	InitLogger(config.LogLevelDebug)
 
 	var b strings.Builder
 	b.WriteString("SELECT * FROM big WHERE id IN (")
@@ -151,7 +162,7 @@ func TestLogInteractionSQLClipsLongerThanTheErrorPreview(t *testing.T) {
 // cannot flood the log with inlined values.
 func TestLogInteractionSQLHonorsEchoSwitch(t *testing.T) {
 	defer func() { EchoSQLValues = false; InitLogger(config.LogLevelInfo) }()
-	InitLogger(config.LogLevelInfo)
+	InitLogger(config.LogLevelDebug)
 
 	const secret = "hunter2secret"
 	query := "SELECT k FROM `t` WHERE k = ?"
@@ -176,7 +187,7 @@ func TestLogInteractionSQLHonorsEchoSwitch(t *testing.T) {
 // (not the larger error cap) so the per-statement trace stays bounded.
 func TestLogInteractionSQLValuesStillClipAtInteractionCap(t *testing.T) {
 	defer func() { EchoSQLValues = false; InitLogger(config.LogLevelInfo) }()
-	InitLogger(config.LogLevelInfo)
+	InitLogger(config.LogLevelDebug)
 	EchoSQLValues = true
 
 	query := "SELECT * FROM big WHERE id IN ("
