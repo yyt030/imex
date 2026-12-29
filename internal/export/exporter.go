@@ -1254,10 +1254,11 @@ func mergeSumFile(output, runTag string) string {
 // to a compressed single-threaded one. Compressed shards are read through a
 // 256 KiB bufio whose underlying writer hides the codec's io.ReaderFrom, so the
 // encoder sees the same 256 KiB chunks as the serial path; uncompressed shards
-// take a plain 1 MiB read/write copy, avoiding copy_file_range (measured ~30x
-// slower on overlayfs). The assembled file goes to a ".sum" staging path and
-// is renamed over the target only on success, so readers never see a partial
-// dump and a failure leaves no truncated file under the final name.
+// are copied in parallel straight to their precomputed offsets with WriteAt
+// (avoiding copy_file_range, measured ~30x slower on overlayfs). The assembled
+// file goes to a ".sum" staging path and is renamed over the target only on
+// success, so readers never see a partial dump and a failure leaves no
+// truncated file under the final name.
 func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag string) error {
 	if len(tempFiles) == 0 {
 		// No range was emitted: a plain empty output is the only honest result.
@@ -1357,39 +1358,25 @@ func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag
 		if _, err := shared.Write(header.Bytes()); err != nil {
 			return errors.Wrap(err, "failed to write header")
 		}
-	} else if len(header.Bytes()) > 0 {
-		if _, err := outputFile.Write(header.Bytes()); err != nil {
-			return errors.Wrap(err, "failed to write header")
-		}
-	}
-
-	copyBuf := make([]byte, mergeReadBufferSize)
-	for i, tempFile := range tempFiles {
-		common.Logger.Info("shard merge begin", "shard", i)
-		shardFile, err := os.Open(tempFile)
-		if err != nil {
-			return errors.Wrapf(err, "failed to open shard %d file", i)
-		}
-		var copied int64
-		if compressed {
+		for i, tempFile := range tempFiles {
+			common.Logger.Info("shard merge begin", "shard", i)
+			shardFile, err := os.Open(tempFile)
+			if err != nil {
+				return errors.Wrapf(err, "failed to open shard %d file", i)
+			}
 			// bufio.ReadFrom reads straight into the 256 KiB buffer and flushes
 			// on exact buffer boundaries; writerOnly above keeps it from
 			// delegating to the codec's ReaderFrom.
-			copied, err = shared.ReadFrom(shardFile)
-		} else {
-			copied, err = copyShardDirect(outputFile, shardFile, copyBuf)
+			copied, err := shared.ReadFrom(shardFile)
+			if err != nil {
+				shardFile.Close()
+				return errors.Wrapf(err, "failed to copy shard %d to sum", i)
+			}
+			if cerr := shardFile.Close(); cerr != nil {
+				return errors.Wrapf(cerr, "failed to close shard %d file", i)
+			}
+			common.Logger.Info("shard merge done", "shard", i, "bytes", copied)
 		}
-		if err != nil {
-			shardFile.Close()
-			return errors.Wrapf(err, "failed to copy shard %d to sum", i)
-		}
-		if cerr := shardFile.Close(); cerr != nil {
-			return errors.Wrapf(cerr, "failed to close shard %d file", i)
-		}
-		common.Logger.Info("shard merge done", "shard", i, "bytes", copied)
-	}
-
-	if compressed {
 		if len(footer) > 0 {
 			if _, err := shared.Write(footer); err != nil {
 				return errors.Wrap(err, "failed to write footer")
@@ -1400,10 +1387,8 @@ func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag
 		if err := shared.Flush(); err != nil {
 			return errors.Wrap(err, "failed to flush merge buffer")
 		}
-	} else if len(footer) > 0 {
-		if _, err := outputFile.Write(footer); err != nil {
-			return errors.Wrap(err, "failed to write footer")
-		}
+	} else if err := e.mergeShardsParallel(outputFile, tempFiles, header.Bytes(), footer); err != nil {
+		return err
 	}
 
 	// Flush the compression epilogue and close the file BEFORE the rename: on
@@ -1422,28 +1407,156 @@ func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag
 	return nil
 }
 
-// mergeReadBufferSize is the read size used while merging compressed dumps.
-// Reading 1 MiB at a time cuts read syscalls by 64x versus the historical
-// 4 KiB loop; the bytes are still handed to the 256 KiB bufio in <= 256 KiB
-// slices so the compressor sees the same 256 KiB flush boundaries as the
-// serial path and the output stays byte-identical.
+// mergeReadBufferSize is the per-worker copy buffer for the parallel
+// uncompressed merge. Independent workers each allocate one, so memory scales
+// with the merge worker count (at most --threads), not with shard count.
 const mergeReadBufferSize = 1024 * 1024
 
-// copyShardDirect copies an uncompressed shard to the output file with a large
-// reusable buffer. It deliberately does not use io.Copy: dst is *os.File and
-// src is *os.File, so io.Copy takes the copy_file_range path, which measured
-// ~30x slower than a plain read/write loop on overlayfs (32 MiB: ~0.9 s vs a
-// few ms) while offering no benefit for a single sequential copy.
-func copyShardDirect(dst io.Writer, src *os.File, buf []byte) (int64, error) {
+// errMergeAborted tells a merge worker that another worker already failed and
+// its own copy was cut short on purpose; the first error is the one reported.
+var errMergeAborted = errors.New("merge aborted")
+
+// mergeShardsParallel writes header, every shard body in shard order, and
+// footer into out for an UNCOMPRESSED dump. Shard sizes are known before any
+// byte moves, so each shard's destination offset is fixed up front and workers
+// copy different shards into disjoint ranges with WriteAt at the same time.
+// Bytes are never transformed, so the assembled file is byte-identical to the
+// serial header + shard0 + shard1 + ... + footer concatenation. Concurrency is
+// bounded by --threads, the same knob that drove the parallel export.
+func (e *Exporter) mergeShardsParallel(out *os.File, tempFiles []string, header, footer []byte) error {
+	sizes := make([]int64, len(tempFiles))
+	total := int64(len(header))
+	for i, f := range tempFiles {
+		fi, err := os.Stat(f)
+		if err != nil {
+			return errors.Wrapf(err, "failed to open shard %d file", i)
+		}
+		sizes[i] = fi.Size()
+		total += sizes[i]
+	}
+
+	offsets := make([]int64, len(tempFiles))
+	off := int64(len(header))
+	for i := range tempFiles {
+		offsets[i] = off
+		off += sizes[i]
+	}
+	footerOff := off
+
+	// Size the output up front: bytes land via WriteAt at arbitrary offsets, so
+	// a trailing empty shard or empty footer would otherwise leave the file
+	// short. The deferred cleanup in mergeShardsToSum removes the whole .sum
+	// file on any error, so a partial file never takes the final name.
+	if err := out.Truncate(footerOff + int64(len(footer))); err != nil {
+		return errors.Wrap(err, "failed to size sum file")
+	}
+	if len(header) > 0 {
+		if _, err := out.WriteAt(header, 0); err != nil {
+			return errors.Wrap(err, "failed to write header")
+		}
+	}
+
+	workers := e.config.Threads
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(tempFiles) {
+		workers = len(tempFiles)
+	}
+
+	jobs := make(chan int)
+	stop := make(chan struct{})
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+	)
+	fail := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			close(stop)
+		})
+	}
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			buf := make([]byte, mergeReadBufferSize)
+			for idx := range jobs {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				common.Logger.Info("shard merge begin", "shard", idx)
+				shardFile, err := os.Open(tempFiles[idx])
+				if err != nil {
+					fail(errors.Wrapf(err, "failed to open shard %d file", idx))
+					return
+				}
+				copied, err := copyShardAt(out, shardFile, offsets[idx], buf, stop)
+				if err != nil {
+					shardFile.Close()
+					if err != errMergeAborted {
+						fail(errors.Wrapf(err, "failed to copy shard %d to sum", idx))
+					}
+					return
+				}
+				if cerr := shardFile.Close(); cerr != nil {
+					fail(errors.Wrapf(cerr, "failed to close shard %d file", idx))
+					return
+				}
+				if copied != sizes[idx] {
+					fail(errors.Errorf("shard %d changed while merging: copied %d of %d bytes", idx, copied, sizes[idx]))
+					return
+				}
+				common.Logger.Info("shard merge done", "shard", idx, "bytes", copied)
+			}
+		}()
+	}
+
+feed:
+	for i := range tempFiles {
+		select {
+		case <-stop:
+			break feed
+		case jobs <- i:
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+
+	if len(footer) > 0 {
+		if _, err := out.WriteAt(footer, footerOff); err != nil {
+			return errors.Wrap(err, "failed to write footer")
+		}
+	}
+	return nil
+}
+
+// copyShardAt copies src into dst starting at offset, checking stop between
+// chunks so a failure in another worker aborts promptly. It deliberately does
+// not use io.Copy: src and dst are *os.File, so io.Copy would take the
+// copy_file_range path, which measured ~30x slower than a plain read/write loop
+// on overlayfs while offering no benefit here.
+func copyShardAt(dst *os.File, src *os.File, offset int64, buf []byte, stop <-chan struct{}) (int64, error) {
 	var total int64
 	for {
+		select {
+		case <-stop:
+			return total, errMergeAborted
+		default:
+		}
 		n, readErr := src.Read(buf)
 		if n > 0 {
-			written, writeErr := dst.Write(buf[:n])
-			total += int64(written)
-			if writeErr != nil {
+			if _, writeErr := dst.WriteAt(buf[:n], offset+total); writeErr != nil {
 				return total, writeErr
 			}
+			total += int64(n)
 		}
 		if readErr == io.EOF {
 			return total, nil

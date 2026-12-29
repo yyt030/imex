@@ -22,43 +22,46 @@ func BenchmarkMergeShards(b *testing.B) {
 	columns := []string{"id", "name", "amount"}
 
 	for _, codec := range []string{config.CompressionNone, config.CompressionSnappy, config.CompressionZstd} {
-		b.Run(codec, func(b *testing.B) {
-			dir := b.TempDir()
-			files := make([]string, shards)
-			for i := range files {
-				files[i] = fmt.Sprintf("%s/out.del.%s.%d", dir, testRunTag, i)
-			}
-			for i := 0; i < b.N; i++ {
-				b.StopTimer()
-				for _, f := range files {
-					if err := os.WriteFile(f, payload, 0o644); err != nil {
-						b.Fatal(err)
-					}
+		for _, threads := range []int{1, 4} {
+			b.Run(fmt.Sprintf("%s/t%d", codec, threads), func(b *testing.B) {
+				dir := b.TempDir()
+				files := make([]string, shards)
+				for i := range files {
+					files[i] = fmt.Sprintf("%s/out.del.%s.%d", dir, testRunTag, i)
 				}
-				cfg := config.NewExportConfig()
-				cfg.Output = dir + "/out.del"
-				cfg.Format = "del"
-				cfg.Query = "SELECT * FROM users"
-				cfg.Compress = codec
-				e := &Exporter{config: cfg, sqlParser: NewSQLParser()}
-				b.StartTimer()
+				for i := 0; i < b.N; i++ {
+					b.StopTimer()
+					for _, f := range files {
+						if err := os.WriteFile(f, payload, 0o644); err != nil {
+							b.Fatal(err)
+						}
+					}
+					cfg := config.NewExportConfig()
+					cfg.Output = dir + "/out.del"
+					cfg.Format = "del"
+					cfg.Query = "SELECT * FROM users"
+					cfg.Compress = codec
+					cfg.Threads = threads
+					e := &Exporter{config: cfg, sqlParser: NewSQLParser()}
+					b.StartTimer()
 
-				if err := e.mergeShardsToSum(files, columns, testRunTag); err != nil {
-					b.Fatal(err)
-				}
-				if b.N == 1 {
-					f, err := os.Open(cfg.Output)
-					if err != nil {
+					if err := e.mergeShardsToSum(files, columns, testRunTag); err != nil {
 						b.Fatal(err)
 					}
-					n, err := io.Copy(io.Discard, f)
-					_ = f.Close()
-					if err != nil {
-						b.Fatal(err)
+					if b.N == 1 {
+						f, err := os.Open(cfg.Output)
+						if err != nil {
+							b.Fatal(err)
+						}
+						n, err := io.Copy(io.Discard, f)
+						_ = f.Close()
+						if err != nil {
+							b.Fatal(err)
+						}
+						b.ReportMetric(float64(shards*shardBytes)/float64(n), "in/out")
 					}
-					b.ReportMetric(float64(shards*shardBytes)/float64(n), "in/out")
 				}
-			}
-		})
+			})
+		}
 	}
 }

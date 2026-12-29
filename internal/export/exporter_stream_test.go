@@ -231,6 +231,88 @@ func TestMergeShards_OutputOrderIsShardOrderNotFinishOrder(t *testing.T) {
 	}
 }
 
+// TestMergeShardsUncompressedParallel pins the parallel uncompressed merge:
+// workers copy different shards into precomputed offsets with WriteAt at the
+// same time, yet the assembled bytes still equal header + shards in order.
+// Uneven sizes (including an empty shard and one larger than the per-worker
+// copy buffer) exercise the offset arithmetic and multi-chunk copies.
+func TestMergeShardsUncompressedParallel(t *testing.T) {
+	e := mergeTestExporter(t, "del", false)
+	e.config.Threads = 4
+	columns := []string{"id", "name"}
+
+	bodies := []string{
+		"1,\"a\"\n",
+		strings.Repeat("2,\"bbbbbbbbbb\"\n", 80000),
+		"",
+		"4,\"d\"\n",
+		strings.Repeat("5,\"eeeeeeeeee\"\n", 12345),
+		"6,\"f\"\n",
+		"7,\"g\"\n",
+	}
+	files := make([]string, len(bodies))
+	for i, body := range bodies {
+		files[i] = filledShardFile(t, e.config.Output, i, body)
+	}
+
+	if err := e.mergeShardsToSum(files, columns, testRunTag); err != nil {
+		t.Fatalf("mergeShardsToSum: %v", err)
+	}
+
+	var header bytes.Buffer
+	hw := NewDelWriter(&header, &e.config.DelModifier, true, nil)
+	if err := hw.WriteHeader(columns); err != nil {
+		t.Fatal(err)
+	}
+	if err := hw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	want := header.String() + strings.Join(bodies, "")
+
+	got, err := os.ReadFile(e.config.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Errorf("parallel uncompressed merge = %d bytes, want %d bytes (content mismatch)", len(got), len(want))
+	}
+
+	scratch := append([]string{mergeSumFile(e.config.Output, testRunTag)}, files...)
+	for _, f := range scratch {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("scratch file %q still present after merge: %v", f, err)
+		}
+	}
+}
+
+// A missing shard in the parallel path must abort the other workers, fail the
+// merge, and leave neither a final output nor any scratch file behind.
+func TestMergeShardsUncompressedParallelFailureCleansUp(t *testing.T) {
+	e := mergeTestExporter(t, "del", true)
+	e.config.Threads = 4
+	const shards = 6
+	files := make([]string, shards)
+	for i := 0; i < shards; i++ {
+		if i == 2 {
+			files[i] = shardTempFile(e.config.Output, testRunTag, i) // never created
+			continue
+		}
+		files[i] = filledShardFile(t, e.config.Output, i, strings.Repeat("row\n", 200000))
+	}
+	if err := e.mergeShardsToSum(files, []string{"id"}, testRunTag); err == nil {
+		t.Fatal("merge with a missing shard file must fail")
+	}
+	if _, err := os.Stat(e.config.Output); !os.IsNotExist(err) {
+		t.Errorf("failed merge left a final output behind: %v", err)
+	}
+	scratch := append([]string{mergeSumFile(e.config.Output, testRunTag)}, files...)
+	for _, f := range scratch {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("failed merge left scratch file %q behind: %v", f, err)
+		}
+	}
+}
+
 func min(a, b int) int {
 	if a < b {
 		return a
