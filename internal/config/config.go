@@ -372,6 +372,11 @@ type ExportConfig struct {
 	ShardKey       string // column name for sharding (auto-detect primary key if empty; only exportParallel reads it — a single-threaded run warns that it is ignored)
 	ShardRows      int64  // target rows per shard (the probe step); 0 = use DefaultShardRows
 	MaxShardRanges int    // hard cap on range count; 0 = use DefaultMaxShardRanges
+	// NoMerge keeps every parallel shard in its own complete output file instead
+	// of assembling them into --output. Each part carries its own header and, when
+	// --compress is a file-level codec, its own compression frame, so it can be
+	// imported on its own; <output>.manifest records the ordered part list.
+	NoMerge bool
 
 	// SnapshotConsistency is --snapshot-consistency: whether each read connection
 	// first opens a repeatable-read consistent snapshot with the engine's own

@@ -766,6 +766,7 @@
 # Re-baselined note 70 (2026-12-25): added outline catalog support for OceanBase and GaussDB(DWS): `imex list outlines` (alias `otl`), `imex show outline` (alias `otl`), and `imex compare outline` (alias `otl`, generated from the shared show kind registry). OceanBase is detected with one `SELECT VERSION()` probe on -E mysql and reads oceanbase.DBA_OB_OUTLINES / OUTLINE_SQL; GaussDB(DWS) reads dbms_om.sql_outline with $n placeholders; PG/DM/MSSQL and plain MySQL refuse with exit 2 and name their native plan-binding alternative. Help text CHANGED: the `## list`, `## show`, `## compare` and the seven `## compare <kind>` bodies were regenerated verbatim under LC_ALL=C (Available Commands gains outlines/outline; compare definition Long drops the inaccurate `SHOW CREATE` wording), and the three new leaf sections were appended; help_zh_text.go covers every new English string. Existing object SQL, exit codes, IMEX_* env and report/compare artifacts unchanged. Y-档 minor, pending release.
 
 # Re-baselined note 71 (2026-12-27): removed `sqlfuzz baseline` (alias `bl`) per user decision ("2 bl 移除"). The stage-0 connected preflight duplicated `compare data`'s canonical order-independent row digest and did not participate in performance comparison; baseline data consistency checks remain available through `compare data`, while latency/result comparison stays in `sqlfuzz run` -> `cmp`/`rpt`. Help text CHANGED: the `## sqlfuzz` body was regenerated verbatim under LC_ALL=C (stage list, Long prose, example and parent error wording drop baseline/bl) and the `## sqlfuzz baseline` leaf section was deleted; help_zh_text.go mapping synced. No remaining command, option, exit code, IMEX_* env, artifact byte or server statement changed. Y-档 minor, pending release.
+# Re-baselined note 72 (2026-12-25): export gained --no-merge for DEL/SQL parallel runs. Each shard is written directly to <stem>.partNNNN<ext> with its own DEL header and its own complete snappy/zstd frame, and <output>.manifest records ordered parts plus row/byte totals; no second-pass merge is performed. --threads 1 and --format parquet are usage errors (exit 2); a runtime fallback to single-threaded writes the ordinary --output file with a warning. Default merge output stays byte-identical: uncompressed shards use a 1 MiB read/write loop (avoiding slow overlayfs copy_file_range), while compressed shards use a 256 KiB bufio plus writerOnly to preserve codec write boundaries. Help text CHANGED: the `## export` body was regenerated verbatim under LC_ALL=C (new example and flag); help_zh_text.go maps the new flag. Existing default artifacts, exit codes, IMEX_* env and server statements are unchanged. Y-档 minor, pending release.
 # Re-baselined note 69 (2026-12-23): sqlfuzz stratified sampling gained --stratify-order asc|random (default asc, byte-identical to prior releases) and --sample-seed (default 42, 0 = current time) on both `sqlfuzz sample` and `sqlfuzz gen`. In random mode the engine-specific discovery of distinct --stratify-by values is: OceanBase (detected via one `SELECT VERSION()` probe on -E mysql only) uses `SELECT DISTINCT col FROM t SAMPLE(10) SEED(seed) LIMIT k` (plan: LIMIT -> HASH DISTINCT -> TABLE ROW SAMPLE SCAN, bounded result set); MySQL 8.0 rejects SAMPLE syntax (ERROR 1064) and uses `ORDER BY RAND(seed) LIMIT k`; PG/Gauss, DM and MSSQL use RANDOM()/RAND()/NEWID() with LIMIT k. Only the stratum-value discovery SQL changes; the per-stratum `SELECT * WHERE col = ? LIMIT n` extraction and all other sampling semantics stay unchanged. Help text CHANGED: the `## sqlfuzz sample` and `## sqlfuzz gen` bodies were regenerated verbatim under LC_ALL=C (flag list gains --stratify-order and --sample-seed); help_zh_text.go maps both. Exit codes, IMEX_* env, report/compare artifacts and default asc server statements unchanged. Y-档 minor, pending release. See requirements.md 332 and CONTEXT.md.
 
 ## compare
@@ -1401,6 +1402,7 @@ Global Flags:
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 ## export
+
 Export data from a MySQL, PostgreSQL, Dameng or GaussDB database to a DEL
 (delimited ASCII), SQL, or Parquet format file.
 
@@ -1428,6 +1430,10 @@ Examples:
   imex export --host 127.0.0.1 -u root -p pass -D mydb \
     -o /backup/users.del --threads 4 -q "SELECT * FROM users"
 
+  # Keep one independently importable file per parallel shard
+  imex export --host 127.0.0.1 -u root -p pass -D mydb \
+    -o /backup/users.del --threads 4 --no-merge -q "SELECT * FROM users"
+
   # Custom delimiters
   imex export --host 127.0.0.1 -u root -p pass -D mydb \
     -o /backup/users.del --char-del '!' --col-del '@' \
@@ -1444,6 +1450,7 @@ Flags:
       --blob-encoding string            Binary encoding (auto/hex/raw) (not with --format parquet) (default "auto")
       --char-del string                 String delimiter; empty disables it (only with --format del) (default "\"")
       --col-del string                  Column delimiter (only with --format del) (default ",")
+      --compress string                 Compression (none/snappy/zstd, default none): a file-level frame for DEL/SQL, a page codec for Parquet
       --connect-timeout duration        TCP connect timeout (default 5s)
   -D, --database string                 Database name (also IMEX_DATABASE)
       --date-fmt string                 Date format (only with --format del) (default "yyyy-MM-dd")
@@ -1457,10 +1464,11 @@ Flags:
   -h, --host string                     Database host(s), comma-separated (also IMEX_HOST) (default "127.0.0.1")
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
+      --max-shard-ranges int            Hard cap on the number of parallel export ranges; when hit, the step is recomputed from the cap to keep shards balanced (only used with --threads>1) (default 64)
   -m, --messages string                 Redirect the command log to this file; with it, nothing is printed to stderr
+      --no-merge                        With --threads>1, keep one complete file per shard (<output>.partNNNN) plus an <output>.manifest instead of merging into --output (not with --format parquet)
       --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
   -o, --output string                   Output file path (required)
-      --parquet-compression string      Compression: none, snappy, zstd (only with --format parquet) (default "none")
   -p, --password string                 Database password (also IMEX_PASSWORD)
       --pipeline-buffer int             Hand-off queue depth in batches; --threads>1 is a usage error (default 10)
   -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)
@@ -1469,17 +1477,18 @@ Flags:
       --row-del string                  Row delimiter (only with --format del) (default "\n")
       --session-var stringArray         Set a session variable (repeatable), e.g. sql_mode=STRICT_TRANS_TABLES
       --shard-key string                Column used to shard a parallel export; defaults to the primary key
+      --shard-rows int                  Target rows per shard of a parallel export (the probe step); range count = ceil(EXPLAIN estimate / this value), capped by --max-shard-ranges (0 = use default; only used with --threads>1) (default 1000000)
       --snapshot-consistency            Open a consistent snapshot on each read connection before the query
       --socket-read-timeout duration    Per-read socket timeout (default 5m0s)
       --socket-write-timeout duration   Per-write socket timeout (default 5m0s)
       --sql-dialect string              SQL dump grammar (auto/mysql/pg/dm) (only with --format sql) (default "auto")
       --statement-size int              Max bytes per merged INSERT (only with --format sql) (default 8388608)
-      --threads int                     Number of parallel export tasks (1 = no parallelism) (default 1)
+      --threads int                     Number of parallel export workers (1 = no parallelism); range count is decided by data volume and --shard-rows, not by this value (default 1)
       --timestamp-fmt string            Timestamp format (only with --format del) (default "yyyy-MM-dd HH:mm:ss")
   -u, --user string                     Database username (also IMEX_USER) (default "root")
 
 Global Flags:
-      --echo-sql-values   Echo real row values in failed SQL, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
+      --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 

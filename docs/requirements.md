@@ -111,6 +111,7 @@ imex export [连接选项] [导出选项] [修饰选项] --query "<SELECT SQL>"
 | `--blob-encoding` | | 二进制列编码三态：`auto`（默认，由引擎与字符集判定）、`hex`（强制 `0x` 十六进制字面量）、`raw`（强制原始透传，非 utf8mb4 下可能损坏并打印 WARN）；作用于 DEL/SQL 文本格式，`--format parquet` 下显式传入报退出码 2，非法值报 `invalid --blob-encoding ...` 退出码 2；`raw` 在 pg/dm 引擎下连库前被拒绝（NUL 字节安全）。合并自原 `--hex-blob`／`--no-hex-blob` 两个互斥布尔，三态取值与旧产物逐字等价，见变更记录 175 | `auto` | 否 |
 | `--compress` | | 统一压缩选项（`none` / `snappy` / `zstd`，见 5.3），含义随 `--format` 分派：DEL/SQL 为**文件级压缩帧**（整个流 header＋分片＋footer 共用一帧，并行与单线程产物逐字节相同；支持 zstd 与 snappy），Parquet 为**页压缩 codec**（写进 footer，读端按 footer 自解码）。导入侧 DEL/SQL 按显式值或 `.zst`/`.snz` 后缀解压，Parquet 接受但忽略（codec 从 footer 自读）。默认 `none` 保持既有产物逐字节不变。旧 `--parquet-compression` 已移除 | `none`（导出）/ 自动按后缀（导入） | 否 |
 | `--threads` | | 并行导出线程数（1=不并行，范围 1–256） | `1` | 否 |
+| `--no-merge` | | 并行导出时不为每个分片生成临时文件后再合并，而是把每片直接写成可独立导入的 `<stem>.partNNNN<ext>`，并写 `<output>.manifest` 记录有序分片、行数与字节数；仅 DEL/SQL 可用，要求 `--threads>1`，Parquet 或单线程组合为用法错误退出 2；运行时若回退单线程则写普通 `-o` 文件并记 warn | `false` | 否 |
 | `--shard-key` | | 分片键列名（空=自动检测主键/唯一键；**只有并行导出读取并校验它**：显式给出的列在表里不存在时为用法错误、退出码 2，自动检测失败仍回落单线程；`--threads 1` 或回落到单线程时该值不起作用，运行记 `warn` 并在配置记录标 `shard_key_ignored=true`） | 空 | 否 |
 | `--snapshot-consistency` | | 读连接在取数前是否先开启一致性快照；默认关闭＝一条隔离级别语句都不发（MySQL 两步、pg／gauss 与 dm 各一步，逐引擎语句见 2.1.11／2.1.12 与本条末尾的取证），给出后恢复旧行为，语句数 `2×(1+分片数)`（`--threads 4` 实测 18 条） | 关 | 否 |
 | `--log-level` | | 日志级别（debug/info/warn/error） | `info` | 否 |
@@ -1380,35 +1381,40 @@ message schema {
 
 **并行导出流程（`--threads>1`）：**
 ```
-1. 检测查询复杂度（JOIN 查询自动降级为单线程）
+1. 检测查询复杂度（JOIN/派生表/集合运算等复杂特性自动降级为单线程）
 2. 检测分片键（主键 > 唯一键 > 用户指定 --shard-key）
-3. 生成分片范围（先采样键分布，采样不可用才按值域等宽切；段数为 `min(2×threads, 64)`，见 7.2.1）
-4. 恰好 `--threads` 个 worker 从共享游标**按段序**领取分片，每段独立连接、独立查询，把序列化结果写入自己的字节队列（`shardPipe`）
-   - 分片片段不写 CREATE TABLE（writeCreate=false）；锁语句整体不再生成（变更记录 72），随它一起删掉的还有 `SetSkipTableLocks`
-   - 分片读完自己的全部行之后**立刻**关闭 `rows` 与该分片连接（`--snapshot-consistency` 打开时即结束该快照），再写页脚、关队列
-5. writeShardStream 流式写出到最终文件：
-   - 先由 SQLWriter/DelWriter 写出 header（SQL 侧 header 为空、不写前导；DEL 侧写列名行）
-   - 再按分片序号依次消费各自的队列（分片仍在并行产出，只是文件位置由这一个 goroutine 独占）
-   - 最后由 SQLWriter 写出 footer（刷出最后一批 INSERT 并 flush）
-6. 不产生任何临时文件
-7. 停止进度计时器（间隔由 --progress-interval 决定），再写出 `parallel export completed` 汇总（汇总恒为最后一条记录）
+3. 生成分片范围（默认段数为 min(2×threads, --max-shard-ranges)，上限 64；优先 EXPLAIN 估行 + keyset 探针，不可用才回落值域等宽，见 7.2.1）
+4. 恰好 workers 个 worker 从共享游标按段序领取分片，每段独立连接、独立查询，直接把序列化结果写入自己的文件
+   - 默认模式写 `<output>.<pid>.<unix-second>.<idx>` 临时分片文件
+   - --no-merge 写 `<stem>.partNNNN<ext>` 最终分片文件；每片写自己的 DEL 表头，压缩时各用一个完整文件级压缩帧
+   - 分片读完自己的全部行之后立刻关闭 rows 与该分片连接（--snapshot-consistency 打开时即结束该快照），再写页脚并关闭本片文件
+5. 全部分片完成后按 result 中的段序号整理结果，而不是按 worker 完成时间排序
+6. 默认模式合并：header → 各分片正文 → footer 写到 `<output>.<run>.sum`，成功后 rename 到 --output，再删除分片临时文件
+   - 未压缩：1 MiB 缓冲区显式 read/write，避免 overlayfs 上慢约 30 倍的 copy_file_range
+   - snappy/zstd：256 KiB bufio.ReadFrom + writerOnly 隐藏编码器 ReaderFrom，保持单线程产物逐字节相同
+7. --no-merge 收尾：写 `<output>.manifest`（临时文件 + rename），清理上次运行的残留高编号 part，最后输出 parallel export completed（带 parts/manifest/no_merge=true）
+8. 停止进度计时器，再输出汇总（汇总恒为最后一条记录）
 ```
 
-**并行导出不再写临时文件（`shard_stream.go`）：** 旧实现是每个分片写一份 `<output>.shard_<i>.tmp`，全部分片结束后再 `io.Copy` 拼接、删除临时文件。代价是**每个字节落盘两次**：实测 50 万行表（DEL 输出 124,903,023 B）单次并行导出的写入量为 487,920 × 512 B ≈ 238 MB，约输出体积的 2 倍，SQL 格式为 515,152 块 ≈ 251 MB 对 131,872,590 B（两轮重复测得同一组数字）；容量上意味着并行导出需要两倍的空闲空间，且中途被信号打断会在输出目录留下一堆 `<output>.shard_N.tmp`（实测 4 个共 33 MB）。现在分片直接把 `[]byte` 块交给按分片序号消费的那个 goroutine，写入量降到 243,952 / 257,568 块（等于输出体积按 512 B 向上取整，写放大归零），输出目录里只有最终文件本身。字节序列与旧实现**逐字节一致**（DEL/SQL 两种格式、同一库同一时刻分别与旧二进制比对），导出内容与单线程导出、以及导入回读的行集（count + 顺序无关 CRC 和）也都一致。
+**默认模式为什么仍写临时文件（`exporter.go`）：** 并行分片完成顺序不确定，而最终 DEL/SQL 必须按分片序号拼接；压缩格式还要求整个文件共用一个压缩帧。当前实现让每个 worker 直接写自己的临时文件，消除旧 `shardPipe` 的有界队列与跨分片头部阻塞，代价是每个字节落盘两次、峰值需要约两倍输出空间。`--no-merge` 正是为避免这次二次 I/O：每片直接成为最终文件，跳过合并阶段。两种模式都保持「要么完整、要么没有」：默认合并先写 `.sum` 再 rename；`--no-merge` 用 manifest 作为完整集合的最终标记。
 
-队列深度不是细节：单个输出 goroutine 一旦偶尔落后，分片就会填满队列并停下，而它停下的时候其他分片的数据库读取仍在推进，整体变成"读一批、写一批"的停顿。同一台 4 核机器上以 SQL 格式实测（每组 7 次交替、取中位数，消除温漂）：旧实现 1.09 s；每分片 2.5 MiB 前瞻为 1.31 s、8 MiB 为 1.24 s（慢 14~20%）；16 MiB 为 1.09 s，与旧实现持平——写入量减半不再牺牲时间。因此 `shardStreamQueueBlocks` 用一个固定的 64 MiB 总预算按分片数均分，上界 64 块（16 MiB）、下界 2 块，与 `--pipeline-buffer`（按行数计）无关。代价是这部分在途字节从磁盘移到堆上：4 分片并行导出的进程峰值 RSS 由约 33 MB 升到约 111 MB（DEL）、114 MB 升到 215 MB（SQL），8 分片 DEL 为 36→118 MB；`--threads 8` 的产物同样与旧实现逐字节一致、写入量同样是恰好一半。也正因为每段前瞻由这个预算决定，`--batch-size`/`--pipeline-buffer` 在并行路径上没有任何作用（这两个字段只有 `exportSingle` 读取）。2026-10-27 起这条"出声"升级为**拒绝**：`cmd/validate.go:validateParallelExportOptions` 用 `cmd.Flags().Changed()` 判定，`export --threads>1` 时显式给出任一个即 `common.Usagef` 退出码 2，文案点名该选项、说明它在并行路径上不改变任何输出、并给出两条出路（去掉它，或改 `--threads 1`）；判据是"有没有显式传"而不是"值是否等于默认"，所以 `--threads 8 --batch-size 1000`（值恰好是默认值）同样被拒——看起来被采纳却无效正是问题本身。`--threads 1`、完全不给 `--threads`、以及 `import` 侧都不受影响；直接构造 `ExportConfig` 的库调用方不走 CLI 校验，仍收 `parallel export ignores pipeline options` 这条 info。同一笔预算的均分对象也由"分片数"改为"段数"，而段数不再等于线程数（见 7.2.1）。
+**`--no-merge` 产物契约：**
+- 命名：`orders.del` → `orders.part0000.del`、`orders.part0001.del`……；扩展名保持在末尾，序号至少四位。清单固定为 `orders.del.manifest`。
+- 每个 part 都是完整文件：DEL 在 `--header on` 时各自带表头；SQL 各自形成可独立导入的完整 INSERT 集合（`--extended-insert` 的攒批在本片内闭合）；snappy/zstd 各自生成完整压缩帧，不能用“把所有 part 的压缩字节直接拼接”的方式合并。
+- manifest 为 JSON，字段包括 `version`、`format`、`compress`、`threads`、`shards`、`rows`、`bytes`、`parts`；每个 part 记录 `index`、`file`、`rows`、`bytes`。边界值等用户数据不写入清单。
+- `--no-overwrite` 同时检查已存在 part、manifest 和 `-o` 本身；后者用于防止运行时回退单线程后覆盖已有单文件。
+- 失败时删除本前缀的全部 part、manifest 与本轮临时 manifest；成功时清理上次运行遗留的高编号 part。清理只匹配数字编号的 `.partNNNN` 文件，不碰 `orders.part-notes.del` 等兄弟文件。
+- 仅支持 DEL/SQL；`--format parquet` 与 `--threads 1` 均在连接前拒绝（exit 2）。`--threads>1` 的请求若因复杂查询、无可用键或只有一段而回退单线程，则写普通 `-o` 单文件并记 `--no-merge ignored: single-threaded export writes one file` 警告。
 
-**分片读完即放连接，不等队列排空：** 上面那种"停下"发生在两种地方，代价完全不同。读到一半停下是背压，是设计要的；而**行已经全部读进内存、只剩把尾部字节交给流式写出 goroutine**时停下，是什么都换不到的空等——这段时间里那条分片连接连同它的 `START TRANSACTION WITH CONSISTENT SNAPSHOT` 一直被持有。旧实现正是这个顺序：`exportShard` 里 `defer rows.Close()` / `defer db.Close()` 排在函数返回之后，而返回之前要先写页脚（SQL 格式还要刷出最多 `--statement-size`，默认 8 MiB 的攒批 INSERT）、再 `pipe.Close()`，这两步都可能阻塞到写出 goroutine 轮到本分片。云环境下这个空等窗口是要命的：连接经过 LB/NAT 时空闲 socket 会被回收，实测本地以 400 万行倾斜表（分片 0 占 360 万行、分片 4 只有 40 万行）`--threads 5` 导出，`SHOW PROCESSLIST` 里一个已完成读取的分片停在 `Writing to net` 约 5 秒、`INNODB_TRX` 快照年龄一路涨到 9 秒——那 5 秒它一行数据都不再产生，只是被前面的分片堵着，而连接和快照都还占着。现在 `exportShard` 在行迭代结束（`rows.Err()` 判过）之后显式调用 `releaseDB()` 关掉 `rows` 与 `db`，页脚与 `pipe.Close()` 挪到释放之后；`releaseDB` 幂等，`defer` 只做兜底，注册顺序保证查询失败、页脚失败等路径下数据库仍是最先被放弃的资源。实测这条**是不变量而不是吞吐**：同一份倾斜数据新旧二进制的产物逐字节一致（DEL 587,806,929 B、md5 `2c9834af64e6` 相同，SQL `--extended-insert` 642,102,879 B、md5 `503ae9219565` 相同），耗时也一致（DEL 8.334/8.167 s 对 8.140/8.050 s，SQL 12.284/12.674 s 对 12.321/13.384 s）——本地写普通文件时"尾部"只有 1~2 个 256 KiB 块（写入器用的就是 `bufio.NewWriterSize(w, 256*1024)`），几乎堵不住；差别在观察到的连接状态上：旧二进制那次跑到中途抓到 `[3 2:270=Sleep:0 268=Query:6 267=Sleep:6]`，即一个读完的分片仍计在打开连接里，新二进制的所有采样里再也没有"已完成但仍打开"的连接，空分片更是毫秒级就释放。回归由 `internal/export/exporter_shard_test.go` 钉住：它用进程内的假 `driver.Connector` 起一个**故意没有消费者**的 `shardPipe`，断言分片的连接已关闭而 `exportShard` 尚未返回（把改动前的 `defer` 顺序还原回去，该用例必然在 5 s 后失败并报 `exportShard still held its connection while waiting on the shard pipe`），另一用例断言空分片既不挂住也不留连接。
-
-**导出的失败与中断语义（两条路径一致）：** 并行导出的流式写法意味着失败时输出文件已经存在并写了部分内容。任一分片报错或写文件报错（如 `ENOSPC`）时，导出整体报错、把已写出的输出文件删除并记一条 `incomplete output file removed` 警告，其余仍在队列上等待的分片由 `shard output consumer stopped` 立即解除阻塞（不会挂死），实测 32 MB tmpfs 目标下 4 分片导出在第 1 个分片写满后整体失败且不留任何文件。旧实现在分片失败时是"不产生输出文件"，在合并阶段失败时同样会留下半截输出，因此新语义在两种情况下都只留一种结果：**要么完整、要么没有**。单线程路径过去并不遵守这一条：`os.Create` 之后的任何失败只报错、不清理，交叉测试实测 20 万行表在末行被空 `--char-del` 拒绝后留下 21,233,664 字节的半截 DEL 文件（文件名为导出名，看起来像成功产物）。现在 `exportSingle` 在创建输出文件之后注册同一份 `removeIncompleteOutput`，任何后续失败都删除该文件，并行路径改为复用同一个方法；删除只在文件确已创建之后注册，因此创建前的失败（查询报错、`--no-overwrite` 命中已有文件）不会误删用户原有文件，实测 `--threads 1/4` 两种失败都只留日志不留文件。注意：程序未安装信号处理器，`SIGINT`/`SIGTERM` 仍是直接终止进程，此时会留下一个不完整的输出文件（旧实现留下的是等量的分片临时文件），需要用户自行删除。
+**导出的失败与中断语义（两条路径一致）：** 默认模式任一分片或合并失败时，删除本轮分片临时文件与未提交的 `.sum`，不会让半截文件占用最终 `--output`；`--no-merge` 失败时删除本前缀的 part 与 manifest。单线程路径在 `os.Create` 之后注册 `removeIncompleteOutput`，创建前失败（查询报错、`--no-overwrite` 命中已有文件）不会误删用户原有文件。注意：程序未安装信号处理器，`SIGINT`/`SIGTERM` 仍会直接终止进程，默认模式可能留下分片临时文件或 `.sum`，`--no-merge` 可能留下未完成 part 集合；此时尚未写出的 manifest 不存在，消费者不应把该集合视为完整产物。
 
 **并行导出的结果语义：**
 
 - **完整性**：分片边界由精确十进制/整数运算生成（`BIGINT`/`DECIMAL` 超出 float64 精度时不丢行），相邻分片共享同一个边界字符串（前一分为 `<=`、后一分为 `>`），因此每行恰好落入一个分片，不重不漏。
-- **行序**：最终文件按分片序号顺序拼接，**不保证**与 `--query` 的全局结果顺序一致；需要稳定全局顺序时请使用单线程导出。
-- **一致性**：每个分片使用独立连接；`--snapshot-consistency` 打开时各分片各自执行 `START TRANSACTION WITH CONSISTENT SNAPSHOT`，分片内部是一致的，但分片之间的快照建立时刻略有差异（实测 `--threads 4` 的 9 个连接相差约 6.7 ms），默认不发这些语句时一致性只由每条 SELECT 自身的语句级快照提供；两种模式下，导出期间源表仍有写入时跨分片都不构成同一个时间点快照。
+- **行序**：默认合并文件与 no-merge manifest 均按分片序号排列，**不保证**与 `--query` 的全局结果顺序一致；需要稳定全局顺序时请使用单线程导出。
+- **一致性**：每个分片使用独立连接；`--snapshot-consistency` 打开时各分片各自执行 `START TRANSACTION WITH CONSISTENT SNAPSHOT`，分片内部是一致的，但分片之间的快照建立时刻略有差异，默认不发这些语句时一致性只由每条 SELECT 自身的语句级快照提供；两种模式下，导出期间源表仍有写入时跨分片都不构成同一个时间点快照。
 
-**注意：** `--batch-size` / `--pipeline-buffer` 仅作用于单线程导出与导入。并行导出为分片内同步 scan→write，不受管道参数影响，`export --threads>1` 时显式传入任一个即为用法错误（退出码 2）；分片到输出文件之间的字节队列深度是内部常量（64 MiB 进程总预算按**段数**均分，段数为 `min(2×threads, 64)`，见 7.2 与 7.2.1），不通过命令行暴露。
+**注意：** `--batch-size` / `--pipeline-buffer` 仅作用于单线程导出与导入。并行导出为分片内同步 scan→write，不受管道参数影响，`export --threads>1` 时显式传入任一个即为用法错误（退出码 2）；判据是「有没有显式传」而不是「值是否等于默认」。
 
 **并行导出的降级触发点：** 以下任一条件命中即回落单线程，并记一条 `warn` 级日志（消息文本即下表右列）：
 
@@ -1419,11 +1425,9 @@ message schema {
 | 检测不到可用分片键（**仅限自动检测**：无主键、无唯一键）| `failed to detect shard key, falling back to single-threaded export`（带 `error=`）；用户显式给出 `--shard-key` 而该列不存在时**不再走这条回落**，直接用法错误退出 2：`invalid --shard-key "列名" for table "表名": <检测到的原因>`。显式键在**并行路径**上校验，因此 `--threads 1` 与"并行请求回落到单线程"两条路由仍会带着一个从未被读取（也从未被校验）的键跑完——它们现在各记一条 `single-threaded export ignores --shard-key`，见日志记录表 |
 | 分片范围为空或只能切出一段（`MIN()==MAX()`、区间无法精确运算、采样与等宽两种切法都只得到一段）| `only 1 shard range, falling back to single-threaded export` |
 
-前三项与第四项都在 `exportParallel` 的分片计划段里，级别 `warn`。**首列非数值（UUID/字符串主键）不再是降级触发点**——2026-10-27 起该情形走边界采样（7.2.1），实测同一张 `CHAR(32)` 主键表由 1 段变 8 段。`--format parquet` 走的是更早的独立分支，级别是 **`info`** 而非 warn，消息为 `parallel export is not supported for parquet format, using single-threaded export`（`exporter.go:456`，详见 5.3）。
+`--format parquet` 走的是更早的独立分支，级别是 **`info`** 而非 warn，消息为 `parallel export is not supported for parquet format, using single-threaded export`。`--no-merge` 与 Parquet 的组合更早被用法错误拒绝，不会走到这条 info 分支。选中键时会先写一条 `debug`：`using primary key for sharding` 或 `using unique key for sharding`，附 `columns=`。
 
-选中键时会先写一条 `debug`：`using primary key for sharding` 或 `using unique key for sharding`，附 `columns=`，便于确认复合键实际用了哪几列。
-
-**复合键与非数值键：** 主键/唯一键可以是复合的（`shard.go` 的 `ShardInfo.Columns` 为切片）。切分只作用于**首列**，其余列保持其全范围，因此每个元组仍被恰好覆盖一次；首列非数值（字符串、UUID、日期之外的类型）时无法计算数值边界，按上表第 4 行降级为单分片。数值边界一律用 `math/big.Rat` 精确运算，整数键保持整数文本形态以命中索引，`DECIMAL` 按 30 位精度输出。
+**复合键与非数值键：** 主键/唯一键可以是复合的（`shard.go` 的 `ShardInfo.Columns` 为切片）。切分只作用于**首列**，其余列保持其全范围，因此每个元组仍被恰好覆盖一次。首列为字符串、UUID、日期、`DECIMAL`/浮点键或稀疏整数键时走边界采样，不再一律降级；复合键含可空列时仍拒绝采样、回落等宽。数值边界一律用 `math/big.Rat` 精确运算，整数边界保持精确文本形态以命中索引。
 
 #### 7.2.1 分片边界采样与段数计划（2026-10-27）
 
@@ -1728,7 +1732,7 @@ imex/
 │   │   ├── shard.go           # 分片逻辑（主键/唯一键检测、按值域等宽切分）
 │   │   ├── shard_sample.go    # 分片边界采样（整表统计 + 定位探针 + 回落，支持非数值键）
 │   │   ├── diag.go            # 导出侧诊断常量（扫描停顿阈值 10 秒、分片速率换算）
-│   │   ├── shard_stream.go    # 分片到输出文件的字节队列（并行导出流式写出，免临时文件）
+│   │   ├── nomerge.go         # --no-merge 分片命名、manifest 与失败/残留清理
 │   │   └── sql_parser.go      # SQL 解析器（JOIN 检测、hint 保留）
 │   ├── import/
 │   │   ├── importer.go        # 导入调度器（Pipeline 模式、列映射、并行导入）
@@ -2418,3 +2422,7 @@ imex import -h 127.0.0.1 -u root -p pass -D mydb \
 
 | 338 | 发版轮 `v0.100.0`（用户「bl 是什么」→「两库数据不一样时，怎么快速定位是哪张表」→「bl 有什么必要？我只是想比较下左库和右库得差异，性能差异」→「2 bl 移除」→「可以，按 Y 档发版」）：单笔 `release:` 提交收口 `sqlfuzz baseline` / `bl` 移除 + oracle note 71 + 三处记账（纪律 8）。**动机**：阶段 0 数据门禁与 `compare data` 共用规范化、顺序无关的全表行摘要核心，且不参与性能差异比较；两库数据一致性由 `compare data` 承担，性能差异由 `sqlfuzz run` → `cmp`/`rpt` 承担，故移除重复命令，sqlfuzz 链收敛为 `samp→gen→run→cmp→rpt`。**代码/文档/测试**：删 `cmd/sqlfuzz_baseline.go`；`cmd/sqlfuzz.go` 子命令表收敛为 `sample/generate/run/compare/report` 五个并更新 RunE 报错文案；`cmd/help_zh_text.go`、README 阶段与 P0 表述、`docs/cli-oracle.txt` note 71 + `## sqlfuzz` 逐字节重取并删 `## sqlfuzz baseline`；`cmd/sqlfuzz_test.go` 断言恰好 5 个子命令且 `baseline`/`bl` exit 2；测试套件删 2 条 baseline 专属用例、4 条数据门禁用例迁至 `compare data`，167→165 条（81+45+28+11）。**五面契约（相对 v0.99.0）**：面①帮助面变、面③ `baseline`/`bl` 作为命令消失而落入未知子命令 exit 2；面②其余产物字节、面④ `IMEX_*`、面⑤其余服务端语句不变 ⇒ Y 档 minor `0.99.0 → 0.100.0`。**验证**：`go test ./...` 17 包全绿、`gofmt`/`go vet`/`git diff --check` 净、oracle 48 段中 44 段逐字节一致（4 段历史快照段 `export`/`import`/`exec`/`version`）；真机 MySQL 8.0.46 + OB CE 4.4.2.1 全量 E2E 165/165 PASS（0 PANIC、0 预期不符）。**记账**：README 目录锚点 37→38 版；CHANGELOG 归档标题 v0.99.0→v0.100.0（共 38 版）并新增 v0.100.0 横幅、回填 v0.99.0 真值；CONTEXT 回填 v0.99.0 快照并新增 v0.100.0 快照；requirements 337–338。上版 v0.99.0 收口真值 `85cedb8`（全 `85cedb8fa7d375e0801bc8970ce4b293675f4a5d`）＋轻量 tag `v0.99.0` 已随本轮回填；本版收口真值 `7612ab0`（全 `7612ab05df917725f7382f3fc9904ac685804219`）＋轻量 tag `v0.100.0` 已随 v0.101.0 轮回填。 |
 | 339 | 发版轮 `v0.101.0`（用户「将现在默认工具执行的系统sql调整到debug日志级别」→「发版 继续执行任务」）：单笔 `release:` 提交收口系统 SQL 交互日志降级 + 三处记账（纪律 8）。**代码**：`internal/common/logsql.go` 将 `LogInteractionSQL` 的级别守卫与写入从 info 改为 debug，`InfoEnabled()` 收敛为 `DebugEnabled()`；`internal/export/exporter.go` 的并行分片 SELECT 与快照语句两处带 `worker`/`shard` 的交互日志同步降为 debug。**测试**：`internal/common/logsql_test.go` 断言默认 info 静默、debug 输出、warn 静默且 `DebugEnabled` 与实际写出一致；`test/integration/option_matrix_test.go` 断言 export/list/show 在 info 静默、debug 输出、参数仍脱敏、批量 INSERT 不进交互日志、分片记录仍带 `worker=`/`shard=`；`test/integration/show_test.go` 改显式 debug 验证回显。**文档**：README「SQL 交互回显」当前口径、示例、历史体量实测说明与日志体积建议同步；requirements 3.3.2 记录表、3.4 截断说明、3.4.1 章节与测试清单同步；测试套件 `testcases.md` 实跑基线标注更新为 v0.101.0。**五面契约（相对 v0.100.0）**：帮助面、产物字节、退出码、`IMEX_*`、服务端实际下发 SQL（含文本与顺序）均不变；仅默认日志可见性变化——info 不再输出 `db interaction`，debug 才输出 ⇒ Y 档 minor `0.100.0 → 0.101.0`。**验证**：`go test ./...` 17 包全绿、`gofmt`/`go vet`/`git diff --check` 净；真机 MySQL 8.0.46 + OceanBase CE 4.4.2.1 全量 E2E 165/165 PASS（0 PANIC、0 预期不符）；真机实测 `list tables`、`show tab t1`、`export` 在默认 info 下 `db interaction` 均为 0 条，`--log-level debug` 下输出 `DEBUG db interaction ...` 且参数仍以 `str(N)` 脱敏。**已知边界**：`test/integration` 的 `runListCLI`/`runShowCLI` 在 list/show 段仍受既有 harness 将连接参数放在父命令与对象子命令之间影响而退出 2，该问题在 HEAD 上即存在，与本版无关，未扩大范围修改。**记账**：README 目录锚点 38→39 版；CHANGELOG 归档标题 v0.100.0→v0.101.0（共 39 版）并新增 v0.101.0 横幅、回填 v0.100.0 真值；CONTEXT 回填 v0.100.0 快照并新增 v0.101.0 快照；requirements 338–339。上版 v0.100.0 收口真值 `7612ab0`（全 `7612ab05df917725f7382f3fc9904ac685804219`）＋轻量 tag `v0.100.0` 已随本轮回填；本版收口真值待 push 后随下一轮回填。 |
+
+| 340 | 代码轮（未发版，用户「exp 多进程并发导出是否支持不合并单个文件？」→「添加选项支持不合并。同时优化合并性能，目前合并的速度实在太慢」）：新增 `export --no-merge`，并优化默认合并路径。**功能**：`--threads>1` 的 DEL/SQL 并行导出可直接把每片写成 `<stem>.partNNNN<ext>`，每片自带 DEL 表头（受 `--header` 控制）、SQL 攒批在片内闭合，snappy/zstd 各用一个完整压缩帧；写 `<output>.manifest` JSON（version/format/compress/threads/shards/rows/bytes/parts）记录有序分片及每片 index/file/rows/bytes。跳过二次合并 I/O，成功清理上次遗留高编号 part，失败清理本前缀 part、manifest 与临时 manifest；`--no-overwrite` 同时检查 part、manifest 与 `-o`。`--threads 1` 与 Parquet 组合在连接前 exit 2；运行时回退单线程则写普通 `-o` 并 warn。**性能**：默认合并未压缩分片由 4 KiB 循环改为 1 MiB 显式 read/write，避开 overlayfs 上约慢 30 倍的 `copy_file_range`；压缩分片用 256 KiB `bufio.ReadFrom`，以 `writerOnly` 隐藏编码器 `ReaderFrom`，保持单线程产物逐字节一致。**契约**：新增帮助选项与示例、`no_merge` 配置日志字段；默认产物字节、退出码、`IMEX_*`、服务端 SQL 不变。**测试**：新增命名/过滤/清理/manifest/standalone header 单测、CLI 用法矩阵、MySQL 真机 DEL-none 与 SQL-zstd 逐片独立导入及 `--no-overwrite` 验证；60 行数据回读与源表逐行一致。**验证**：gofmt、`go vet ./...`、`git diff --check` 净；`CGO_ENABLED=1 go test -race ./...` 17 包全绿；oracle 48 段中 45 段逐字节一致，仅 `import`/`exec`/`version` 为既有历史快照漂移；MySQL 8.0.46 + OceanBase CE 4.4.2.1 全量 E2E 165/165 PASS（0 PANIC、0 预期不符）。**性能实测边界**：100 万行约 120 MB 真表首轮默认合并 1.79 s → 0.78 s，no-merge 0.75 s；后续轮次受脏页回写与并行门禁负载影响，no-merge 出现 1.41–1.52 s，32 MiB 微基准也有波动，故不宣称稳定加速比，以系统调用减少、字节一致与真机往返作为主要证据。**文档订正**：README 与本节把早期已过时的「shardPipe 内存队列、不产生临时文件」描述改回当前「分片临时文件 → .sum → 原子 rename」实现，并补 no-merge 契约；oracle note 72 + `## export` 重取。版本号仍 v0.101.0，未提交、未打 tag、未打包。 |
+
+| 341 | 发版轮 `v0.102.0`（用户「发版」）：单笔 `release:` 提交收口 340 轮 `export --no-merge` 与默认合并性能优化，并同步 README、CHANGELOG、CONTEXT 与 requirements 记账（纪律 8）。**版本**：新增公开 `--no-merge` 选项、part/manifest 产物与配置日志字段，属于向后兼容功能增量；默认合并产物字节、退出码枚举、`IMEX_*` 与服务端 SQL 不变 ⇒ Y 档 minor `0.101.0 → 0.102.0`。**记账**：README 目录锚点 39→40 版、项目树补 `nomerge.go`；CHANGELOG 归档标题 v0.101.0→v0.102.0（共 40 版）并新增 v0.102.0 横幅、回填 v0.101.0 真值；CONTEXT 回填 v0.101.0 快照并新增 v0.102.0 快照；requirements 340–341。上版 v0.101.0 收口真值 `13589bc`（全 `13589bc0ea88c7aa807d4c72bf0e62ee079d4252`）＋轻量 tag `v0.101.0` 已随本轮回填；本版收口真值待 push 后随下一轮回填。 |

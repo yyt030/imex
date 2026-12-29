@@ -136,6 +136,7 @@ func exportConfigFields(cfg *config.ExportConfig) []interface{} {
 		{"shard-key", "shard_key", cfg.ShardKey},
 		{"shard-rows", "shard_rows", cfg.ShardRows},
 		{"max-shard-ranges", "max_shard_ranges", cfg.MaxShardRanges},
+		{"no-merge", "no_merge", cfg.NoMerge},
 		{"batch-size", "batch_size", cfg.BatchSize},
 		{"pipeline-buffer", "pipeline_buffer", cfg.PipelineBuffer},
 

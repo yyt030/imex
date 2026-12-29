@@ -78,11 +78,13 @@ func TestExportConfigRecordIsFilteredByFormat(t *testing.T) {
 				t.Errorf("--format %s record carries SQL field %q: present=%v", format, field, present)
 			}
 		}
-		// Binary encoding is a layout question the parquet writer cannot answer,
-		// so the record drops it there as well.
-		_, hex := keys["hex_blob"]
-		if want := format != config.FormatParquet; hex != want {
-			t.Errorf("--format %s record carries hex_blob: %v", format, hex)
+		// Binary encoding and --no-merge are layout questions the parquet writer
+		// cannot answer, so the record drops them there as well.
+		for _, field := range []string{"hex_blob", "no_merge"} {
+			_, present := keys[field]
+			if want := format != config.FormatParquet; present != want {
+				t.Errorf("--format %s record carries %s: %v", format, field, present)
+			}
 		}
 	}
 }

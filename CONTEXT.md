@@ -1965,5 +1965,14 @@ done
 - **内容**：`internal/common/logsql.go` 将 `LogInteractionSQL` 的级别守卫与写入从 info 改为 debug，`InfoEnabled()` 收敛为 `DebugEnabled()`；`internal/export/exporter.go` 的并行分片 SELECT 与快照语句两处带 `worker`/`shard` 的交互日志同步降为 debug；`internal/common/logsql_test.go`、`test/integration/option_matrix_test.go`、`test/integration/show_test.go` 同步断言默认 info 静默、debug 输出、warn 静默、参数仍脱敏且批量 INSERT 不进交互日志；README 与 requirements 3.3.2/3.4/3.4.1 的当前口径、示例和测试清单同步；测试套件实跑基线标注更新为 v0.101.0。
 - **契约**：五面中帮助面、产物字节、退出码、`IMEX_*`、服务端实际下发 SQL（含文本与顺序）均不变；仅默认日志可见性变化——info 不再输出 `db interaction`，debug 才输出 ⇒ Y 档 minor `0.100.0 → 0.101.0`。
 - **验证**：`go test ./...` 17 包全绿、`gofmt`/`go vet`/`git diff --check` 净；真机 MySQL 8.0.46 + OceanBase CE 4.4.2.1 全量 E2E 165/165 PASS（0 PANIC、0 预期不符）；真机实测 `list tables`、`show tab t1`、`export` 在默认 info 下 `db interaction` 均为 0 条，`--log-level debug` 下输出 `DEBUG db interaction ...` 且参数仍以 `str(N)` 脱敏。已知边界：`test/integration` 的 `runListCLI`/`runShowCLI` 在 list/show 段仍受既有 harness 将连接参数放在父命令与对象子命令之间影响而退出 2，该问题在 HEAD 上即存在，与本版无关。
-- **记账回填**：上版 v0.100.0 收口真值 `7612ab0`（全 `7612ab05df917725f7382f3fc9904ac685804219`）＋轻量 tag `v0.100.0` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.101.0`）待 push 后随下一轮回填。
+- **记账回填**：上版 v0.100.0 收口真值 `7612ab0`（全 `7612ab05df917725f7382f3fc9904ac685804219`）＋轻量 tag `v0.100.0` 已随本轮回填；本版收口真值 `13589bc`（全 `13589bc0ea88c7aa807d4c72bf0e62ee079d4252`）＋轻量 tag `v0.101.0` 已随 v0.102.0 轮回填。
+- **状态**：v0.101.0 已发版（release commit `13589bc` + 轻量 tag `v0.101.0` + push origin/main）；真值已回填。
+
+## 发版快照 — v0.102.0（2026-12-29，并行导出 `--no-merge` 与默认合并优化，Y 档 minor）
+
+- **触发**：用户「exp 多进程并发导出是否支持不合并单个文件？」→「添加选项支持不合并。同时优化合并性能，目前合并的速度实在太慢」→ 代码轮完成并通过全量门禁 →「发版」。
+- **内容**：新增 `export --no-merge`，`--threads>1` 的 DEL/SQL 并行分片直接写 `<stem>.partNNNN<ext>` 完整文件，DEL 各自带表头、SQL 攒批在片内闭合、snappy/zstd 各用完整压缩帧；`<output>.manifest` 记录 version/format/compress/threads/shards/rows/bytes 与每片 index/file/rows/bytes。`--no-overwrite` 同时检查 part、manifest 与 `-o`；失败清理本前缀产物，成功清理上次残留高编号 part；单线程与 Parquet 组合连接前 exit 2，运行时回退单线程写普通 `-o` 并 warn。默认合并未压缩分片用 1 MiB 显式 read/write 避开 overlayfs 慢 `copy_file_range`，压缩分片用 256 KiB `bufio.ReadFrom` + `writerOnly` 保持压缩帧字节一致。新增 `internal/export/nomerge.go`、单测、合并基准、CLI 矩阵与 MySQL 真机 no-merge 往返测试；同步中英帮助、配置日志 `no_merge`、README、requirements、oracle note 72 与 `## export`。
+- **契约**：面①帮助面变、面②新增 part/manifest 且 config 日志新增 `no_merge` 字段、面③新增单线程/Parquet 组合用法错误 exit 2；面④ `IMEX_*` 与面⑤服务端实际 SQL 不变，默认合并产物字节不变 ⇒ Y 档 minor `0.101.0 → 0.102.0`。
+- **验证**：`gofmt`/`go vet`/`git diff --check` 净，`CGO_ENABLED=1 go test -race ./...` 17 包全绿；MySQL 8.0.46 真机 DEL-none 与 SQL-zstd 每片独立压缩帧/独立导入通过，60 行逐片回读与源表一致，`--no-overwrite` 拒绝覆盖且 manifest 不变；MySQL 8.0.46 + OceanBase CE 4.4.2.1 全量 E2E 165/165 PASS（0 PANIC、0 预期不符）；oracle 48 段中 45 段逐字节一致，剩余 `import`/`exec`/`version` 为既有历史快照漂移。性能实测首轮默认合并 1.79 s → 0.78 s、no-merge 0.75 s，后续轮次受脏页回写影响有波动，不宣称稳定加速比。
+- **记账回填**：上版 v0.101.0 收口真值 `13589bc`（全 `13589bc0ea88c7aa807d4c72bf0e62ee079d4252`）＋轻量 tag `v0.101.0` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.102.0`）待 push 后随下一轮回填。
 - **状态**：本轮发版收口后更新。

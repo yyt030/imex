@@ -123,7 +123,13 @@ func (e *liveEnv) exec(t *testing.T, query string, args ...interface{}) {
 
 func (e *liveEnv) export(t *testing.T, opts exportOptions) {
 	t.Helper()
+	if err := e.exportErr(t, opts); err != nil {
+		t.Fatalf("export %s as %s: %v", opts.table, opts.format, err)
+	}
+}
 
+func (e *liveEnv) exportErr(t *testing.T, opts exportOptions) error {
+	t.Helper()
 	cfg := config.NewExportConfig()
 	cfg.Config = e.base
 	cfg.Output = opts.output
@@ -139,6 +145,12 @@ func (e *liveEnv) export(t *testing.T, opts exportOptions) {
 	if opts.batchSize > 0 {
 		cfg.BatchSize = opts.batchSize
 	}
+	cfg.Compress = config.CompressionNone
+	if opts.compress != "" {
+		cfg.Compress = opts.compress
+	}
+	cfg.NoMerge = opts.noMerge
+	cfg.NoOverwrite = opts.noOverwrite
 
 	if opts.messages != "" {
 		defer teeLogToFile(t, opts.messages)()
@@ -146,12 +158,10 @@ func (e *liveEnv) export(t *testing.T, opts exportOptions) {
 
 	exp, err := export.NewExporter(cfg)
 	if err != nil {
-		t.Fatalf("new exporter: %v", err)
+		return err
 	}
 	defer exp.Close()
-	if err := exp.Export(context.Background()); err != nil {
-		t.Fatalf("export %s as %s: %v", opts.table, opts.format, err)
-	}
+	return exp.Export(context.Background())
 }
 
 type exportOptions struct {
@@ -168,7 +178,10 @@ type exportOptions struct {
 	progressInterval time.Duration
 	// batchSize moves the hand-off option the parallel path does not read; zero
 	// keeps the shipped default, which is the case that must stay quiet.
-	batchSize int
+	batchSize   int
+	noMerge     bool
+	noOverwrite bool
+	compress    string
 }
 
 // dumpWithDDL writes a SQL file of the mysqldump shape: the definition `imex
@@ -238,6 +251,9 @@ func (e *liveEnv) importFileStats(t *testing.T, opts importOptions) common.Stats
 	if opts.progressInterval > 0 {
 		cfg.ProgressInterval = opts.progressInterval
 	}
+	if opts.compress != "" {
+		cfg.Compress = opts.compress
+	}
 
 	imp, err := _import.NewImporter(cfg)
 	if err != nil {
@@ -265,6 +281,7 @@ type importOptions struct {
 	statementSize int
 	// progressInterval compresses the progress ticker; zero keeps the default.
 	progressInterval time.Duration
+	compress         string
 }
 
 // snapshotTable renders every row in a type-stable, NULL-aware text form. HEX

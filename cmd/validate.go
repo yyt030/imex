@@ -26,6 +26,22 @@ func validateThreads(threads int) error {
 	return nil
 }
 
+// validateNoMerge keeps --no-merge inside the one shape it describes: several
+// parallel shards, each written to its own DEL/SQL file. One thread already
+// writes a single file at --output, and Parquet shards are not concatenable.
+func validateNoMerge(cfg *config.ExportConfig) error {
+	if !cfg.NoMerge {
+		return nil
+	}
+	if cfg.Format == config.FormatParquet {
+		return common.Usagef("--no-merge cannot be used with --format parquet: %s", config.NoMergeReason)
+	}
+	if cfg.Threads <= 1 {
+		return common.Usagef("--no-merge requires --threads > 1; one thread already writes a single file to --output")
+	}
+	return nil
+}
+
 // validateBatchSize checks that the batch size is in the valid range 1–100000.
 func validateBatchSize(size int) error {
 	if size < 1 || size > 100000 {
@@ -402,6 +418,9 @@ func validateExportConfig(cmd *cobra.Command, cfg *config.ExportConfig) error {
 		return err
 	}
 	if err := validateThreads(cfg.Threads); err != nil {
+		return err
+	}
+	if err := validateNoMerge(cfg); err != nil {
 		return err
 	}
 	if err := validateBatchSize(cfg.BatchSize); err != nil {

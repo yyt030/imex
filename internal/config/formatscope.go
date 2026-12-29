@@ -101,8 +101,15 @@ func ExportOptionScopes() OptionScopes {
 		delOnly("date-fmt"),
 		delOnly("header"),
 		notWith("blob-encoding", delAndSQL, FormatParquet, binaryEncodingReason),
+		notWith("no-merge", delAndSQL, FormatParquet, NoMergeReason),
 	}
 }
+
+// NoMergeReason is the parquet refusal for --no-merge: shard bodies are raw
+// rows of a concatenable text format, while a Parquet file is a self-contained
+// container whose footer describes every row group, so concatenating parts is
+// not a valid file.
+const NoMergeReason = "parallel shards cannot be concatenated into one Parquet file"
 
 // ImportOptionScopes lists the import flags that are not format-independent.
 // Only the DEL modifier group qualifies: --statement-size on this side bounds the

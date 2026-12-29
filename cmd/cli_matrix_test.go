@@ -911,6 +911,49 @@ func TestCLIParallelExportRejectsPipelineOptions(t *testing.T) {
 	}
 }
 
+// TestCLINoMergeValidation pins the combinations --no-merge accepts: it is a
+// parallel DEL/SQL mode, so one thread has nothing to split and Parquet shards
+// cannot be concatenated into one container.
+func TestCLINoMergeValidation(t *testing.T) {
+	base := []string{"-h", "127.0.0.1", "-u", "root", "-p", "pass", "-D", "mydb",
+		"-o", "/tmp/out.del", "-q", "SELECT 1"}
+	with := func(extra ...string) []string {
+		return append(append([]string{}, base...), extra...)
+	}
+
+	cases := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"threads>1 DEL accepted", with("--threads", "4", "--no-merge"), ""},
+		{"threads>1 SQL accepted", with("--threads", "4", "--no-merge", "-f", "sql"), ""},
+		{"threads 1 refused", with("--no-merge"), "--no-merge requires --threads > 1"},
+		{"parquet refused", with("--threads", "4", "--no-merge", "-f", "parquet"), "--no-merge cannot be used with --format parquet"},
+		{"parquet refused before threads check", with("--no-merge", "-f", "parquet"), "--no-merge cannot be used with --format parquet"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateOnly(t, "export", tc.args)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validateOnly: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected an error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error = %q, want it to contain %q", err, tc.wantErr)
+			}
+			if !common.IsUsageError(err) {
+				t.Errorf("a refused option combination must be a usage error (exit 2), got %v", err)
+			}
+		})
+	}
+}
+
 // TestCLIImportKeepsPipelineOptionsWithThreads is the other half of the same
 // rule: the parallel importer really does read both options — its reader hands
 // batches to N writers through a queue of --pipeline-buffer depth — so nothing

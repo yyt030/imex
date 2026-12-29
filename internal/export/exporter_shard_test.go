@@ -129,7 +129,7 @@ func TestExportShard_WritesIndependentOfConsumerAndReleasesConnection(t *testing
 				IsNumeric: []bool{true},
 			},
 			ShardRange{Mins: []interface{}{int64(1)}, Maxs: []interface{}{int64(2)}},
-			[]string{"note"}, &out)
+			[]string{"note"}, &out, false)
 		done <- outcome{rows: n, err: err}
 	}()
 
@@ -174,7 +174,7 @@ func TestExportShard_EmptyShardReleasesConnectionAndWritesNothing(t *testing.T) 
 				IsNumeric: []bool{true},
 			},
 			ShardRange{Mins: []interface{}{int64(1)}, Maxs: []interface{}{int64(2)}},
-			[]string{"note"}, &out)
+			[]string{"note"}, &out, false)
 		done <- err
 	}()
 
@@ -230,7 +230,7 @@ func TestExportShard_SetupFailuresReturnError(t *testing.T) {
 						IsNumeric: []bool{true},
 					},
 					ShardRange{Mins: []interface{}{int64(1)}, Maxs: []interface{}{int64(4)}},
-					[]string{"note"}, &out)
+					[]string{"note"}, &out, false)
 				done <- err
 			}()
 

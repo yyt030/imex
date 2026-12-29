@@ -46,6 +46,10 @@ Examples:
   imex export --host 127.0.0.1 -u root -p pass -D mydb \
     -o /backup/users.del --threads 4 -q "SELECT * FROM users"
 
+  # Keep one independently importable file per parallel shard
+  imex export --host 127.0.0.1 -u root -p pass -D mydb \
+    -o /backup/users.del --threads 4 --no-merge -q "SELECT * FROM users"
+
   # Custom delimiters
   imex export --host 127.0.0.1 -u root -p pass -D mydb \
     -o /backup/users.del --char-del '!' --col-del '@' \
