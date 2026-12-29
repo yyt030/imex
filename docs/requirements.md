@@ -111,7 +111,7 @@ imex export [连接选项] [导出选项] [修饰选项] --query "<SELECT SQL>"
 | `--blob-encoding` | | 二进制列编码三态：`auto`（默认，由引擎与字符集判定）、`hex`（强制 `0x` 十六进制字面量）、`raw`（强制原始透传，非 utf8mb4 下可能损坏并打印 WARN）；作用于 DEL/SQL 文本格式，`--format parquet` 下显式传入报退出码 2，非法值报 `invalid --blob-encoding ...` 退出码 2；`raw` 在 pg/dm 引擎下连库前被拒绝（NUL 字节安全）。合并自原 `--hex-blob`／`--no-hex-blob` 两个互斥布尔，三态取值与旧产物逐字等价，见变更记录 175 | `auto` | 否 |
 | `--compress` | | 统一压缩选项（`none` / `snappy` / `zstd`，见 5.3），含义随 `--format` 分派：DEL/SQL 为**文件级压缩帧**（整个流 header＋分片＋footer 共用一帧，并行与单线程产物逐字节相同；支持 zstd 与 snappy），Parquet 为**页压缩 codec**（写进 footer，读端按 footer 自解码）。导入侧 DEL/SQL 按显式值或 `.zst`/`.snz` 后缀解压，Parquet 接受但忽略（codec 从 footer 自读）。默认 `none` 保持既有产物逐字节不变。旧 `--parquet-compression` 已移除 | `none`（导出）/ 自动按后缀（导入） | 否 |
 | `--threads` | | 并行导出线程数（1=不并行，范围 1–256） | `1` | 否 |
-| `--no-merge` | | 并行导出时不为每个分片生成临时文件后再合并，而是把每片直接写成可独立导入的 `<stem>.partNNNN<ext>`，并写 `<output>.manifest` 记录有序分片、行数与字节数；仅 DEL/SQL 可用，要求 `--threads>1`，Parquet 或单线程组合为用法错误退出 2；运行时若回退单线程则写普通 `-o` 文件并记 warn | `false` | 否 |
+| `--no-merge` | | 并行导出时不为每个分片生成临时文件后再合并，而是把每片直接写成可独立导入的 `<stem>.partNNNN<ext>`；仅 DEL/SQL 可用，要求 `--threads>1`，Parquet 或单线程组合为用法错误退出 2；运行时若回退单线程则写普通 `-o` 文件并记 warn | `false` | 否 |
 | `--shard-key` | | 分片键列名（空=自动检测主键/唯一键；**只有并行导出读取并校验它**：显式给出的列在表里不存在时为用法错误、退出码 2，自动检测失败仍回落单线程；`--threads 1` 或回落到单线程时该值不起作用，运行记 `warn` 并在配置记录标 `shard_key_ignored=true`） | 空 | 否 |
 | `--snapshot-consistency` | | 读连接在取数前是否先开启一致性快照；默认关闭＝一条隔离级别语句都不发（MySQL 两步、pg／gauss 与 dm 各一步，逐引擎语句见 2.1.11／2.1.12 与本条末尾的取证），给出后恢复旧行为，语句数 `2×(1+分片数)`（`--threads 4` 实测 18 条） | 关 | 否 |
 | `--log-level` | | 日志级别（debug/info/warn/error） | `info` | 否 |
@@ -1392,26 +1392,25 @@ message schema {
 6. 默认模式合并：header → 各分片正文 → footer 写到 `<output>.<run>.sum`，成功后 rename 到 --output，再删除分片临时文件
    - 未压缩：1 MiB 缓冲区显式 read/write，避免 overlayfs 上慢约 30 倍的 copy_file_range
    - snappy/zstd：256 KiB bufio.ReadFrom + writerOnly 隐藏编码器 ReaderFrom，保持单线程产物逐字节相同
-7. --no-merge 收尾：写 `<output>.manifest`（临时文件 + rename），清理上次运行的残留高编号 part，最后输出 parallel export completed（带 parts/manifest/no_merge=true）
+7. --no-merge 收尾：清理上次运行的残留高编号 part，最后输出 parallel export completed（带 parts/no_merge=true）
 8. 停止进度计时器，再输出汇总（汇总恒为最后一条记录）
 ```
 
-**默认模式为什么仍写临时文件（`exporter.go`）：** 并行分片完成顺序不确定，而最终 DEL/SQL 必须按分片序号拼接；压缩格式还要求整个文件共用一个压缩帧。当前实现让每个 worker 直接写自己的临时文件，消除旧 `shardPipe` 的有界队列与跨分片头部阻塞，代价是每个字节落盘两次、峰值需要约两倍输出空间。`--no-merge` 正是为避免这次二次 I/O：每片直接成为最终文件，跳过合并阶段。两种模式都保持「要么完整、要么没有」：默认合并先写 `.sum` 再 rename；`--no-merge` 用 manifest 作为完整集合的最终标记。
+**默认模式为什么仍写临时文件（`exporter.go`）：** 并行分片完成顺序不确定，而最终 DEL/SQL 必须按分片序号拼接；压缩格式还要求整个文件共用一个压缩帧。当前实现让每个 worker 直接写自己的临时文件，消除旧 `shardPipe` 的有界队列与跨分片头部阻塞，代价是每个字节落盘两次、峰值需要约两倍输出空间。`--no-merge` 正是为避免这次二次 I/O：每片直接成为最终文件，跳过合并阶段。两种模式都保持「要么完整、要么没有」：默认合并先写 `.sum` 再 rename；`--no-merge` 在全部分片成功后清理残留 part。
 
 **`--no-merge` 产物契约：**
-- 命名：`orders.del` → `orders.part0000.del`、`orders.part0001.del`……；扩展名保持在末尾，序号至少四位。清单固定为 `orders.del.manifest`。
+- 命名：`orders.del` → `orders.part0000.del`、`orders.part0001.del`……；扩展名保持在末尾，序号至少四位。
 - 每个 part 都是完整文件：DEL 在 `--header on` 时各自带表头；SQL 各自形成可独立导入的完整 INSERT 集合（`--extended-insert` 的攒批在本片内闭合）；snappy/zstd 各自生成完整压缩帧，不能用“把所有 part 的压缩字节直接拼接”的方式合并。
-- manifest 为 JSON，字段包括 `version`、`format`、`compress`、`threads`、`shards`、`rows`、`bytes`、`parts`；每个 part 记录 `index`、`file`、`rows`、`bytes`。边界值等用户数据不写入清单。
-- `--no-overwrite` 同时检查已存在 part、manifest 和 `-o` 本身；后者用于防止运行时回退单线程后覆盖已有单文件。
-- 失败时删除本前缀的全部 part、manifest 与本轮临时 manifest；成功时清理上次运行遗留的高编号 part。清理只匹配数字编号的 `.partNNNN` 文件，不碰 `orders.part-notes.del` 等兄弟文件。
+- `--no-overwrite` 同时检查已存在 part 和 `-o` 本身；后者用于防止运行时回退单线程后覆盖已有单文件。
+- 失败时删除本前缀的全部 part；成功时清理上次运行遗留的高编号 part。清理只匹配数字编号的 `.partNNNN` 文件，不碰 `orders.part-notes.del` 等兄弟文件。
 - 仅支持 DEL/SQL；`--format parquet` 与 `--threads 1` 均在连接前拒绝（exit 2）。`--threads>1` 的请求若因复杂查询、无可用键或只有一段而回退单线程，则写普通 `-o` 单文件并记 `--no-merge ignored: single-threaded export writes one file` 警告。
 
-**导出的失败与中断语义（两条路径一致）：** 默认模式任一分片或合并失败时，删除本轮分片临时文件与未提交的 `.sum`，不会让半截文件占用最终 `--output`；`--no-merge` 失败时删除本前缀的 part 与 manifest。单线程路径在 `os.Create` 之后注册 `removeIncompleteOutput`，创建前失败（查询报错、`--no-overwrite` 命中已有文件）不会误删用户原有文件。注意：程序未安装信号处理器，`SIGINT`/`SIGTERM` 仍会直接终止进程，默认模式可能留下分片临时文件或 `.sum`，`--no-merge` 可能留下未完成 part 集合；此时尚未写出的 manifest 不存在，消费者不应把该集合视为完整产物。
+**导出的失败与中断语义（两条路径一致）：** 默认模式任一分片或合并失败时，删除本轮分片临时文件与未提交的 `.sum`，不会让半截文件占用最终 `--output`；`--no-merge` 失败时删除本前缀的 part。单线程路径在 `os.Create` 之后注册 `removeIncompleteOutput`，创建前失败（查询报错、`--no-overwrite` 命中已有文件）不会误删用户原有文件。注意：程序未安装信号处理器，`SIGINT`/`SIGTERM` 仍会直接终止进程，默认模式可能留下分片临时文件或 `.sum`，`--no-merge` 可能留下未完成 part 集合，消费者不应把该集合视为完整产物。
 
 **并行导出的结果语义：**
 
 - **完整性**：分片边界由精确十进制/整数运算生成（`BIGINT`/`DECIMAL` 超出 float64 精度时不丢行），相邻分片共享同一个边界字符串（前一分为 `<=`、后一分为 `>`），因此每行恰好落入一个分片，不重不漏。
-- **行序**：默认合并文件与 no-merge manifest 均按分片序号排列，**不保证**与 `--query` 的全局结果顺序一致；需要稳定全局顺序时请使用单线程导出。
+- **行序**：默认合并文件与 no-merge 分片文件均按分片序号排列，**不保证**与 `--query` 的全局结果顺序一致；需要稳定全局顺序时请使用单线程导出。
 - **一致性**：每个分片使用独立连接；`--snapshot-consistency` 打开时各分片各自执行 `START TRANSACTION WITH CONSISTENT SNAPSHOT`，分片内部是一致的，但分片之间的快照建立时刻略有差异，默认不发这些语句时一致性只由每条 SELECT 自身的语句级快照提供；两种模式下，导出期间源表仍有写入时跨分片都不构成同一个时间点快照。
 
 **注意：** `--batch-size` / `--pipeline-buffer` 仅作用于单线程导出与导入。并行导出为分片内同步 scan→write，不受管道参数影响，`export --threads>1` 时显式传入任一个即为用法错误（退出码 2）；判据是「有没有显式传」而不是「值是否等于默认」。
@@ -1732,7 +1731,7 @@ imex/
 │   │   ├── shard.go           # 分片逻辑（主键/唯一键检测、按值域等宽切分）
 │   │   ├── shard_sample.go    # 分片边界采样（整表统计 + 定位探针 + 回落，支持非数值键）
 │   │   ├── diag.go            # 导出侧诊断常量（扫描停顿阈值 10 秒、分片速率换算）
-│   │   ├── nomerge.go         # --no-merge 分片命名、manifest 与失败/残留清理
+│   │   ├── nomerge.go         # --no-merge 分片命名与失败/残留清理
 │   │   └── sql_parser.go      # SQL 解析器（JOIN 检测、hint 保留）
 │   ├── import/
 │   │   ├── importer.go        # 导入调度器（Pipeline 模式、列映射、并行导入）
@@ -2426,3 +2425,4 @@ imex import -h 127.0.0.1 -u root -p pass -D mydb \
 | 340 | 代码轮（未发版，用户「exp 多进程并发导出是否支持不合并单个文件？」→「添加选项支持不合并。同时优化合并性能，目前合并的速度实在太慢」）：新增 `export --no-merge`，并优化默认合并路径。**功能**：`--threads>1` 的 DEL/SQL 并行导出可直接把每片写成 `<stem>.partNNNN<ext>`，每片自带 DEL 表头（受 `--header` 控制）、SQL 攒批在片内闭合，snappy/zstd 各用一个完整压缩帧；写 `<output>.manifest` JSON（version/format/compress/threads/shards/rows/bytes/parts）记录有序分片及每片 index/file/rows/bytes。跳过二次合并 I/O，成功清理上次遗留高编号 part，失败清理本前缀 part、manifest 与临时 manifest；`--no-overwrite` 同时检查 part、manifest 与 `-o`。`--threads 1` 与 Parquet 组合在连接前 exit 2；运行时回退单线程则写普通 `-o` 并 warn。**性能**：默认合并未压缩分片由 4 KiB 循环改为 1 MiB 显式 read/write，避开 overlayfs 上约慢 30 倍的 `copy_file_range`；压缩分片用 256 KiB `bufio.ReadFrom`，以 `writerOnly` 隐藏编码器 `ReaderFrom`，保持单线程产物逐字节一致。**契约**：新增帮助选项与示例、`no_merge` 配置日志字段；默认产物字节、退出码、`IMEX_*`、服务端 SQL 不变。**测试**：新增命名/过滤/清理/manifest/standalone header 单测、CLI 用法矩阵、MySQL 真机 DEL-none 与 SQL-zstd 逐片独立导入及 `--no-overwrite` 验证；60 行数据回读与源表逐行一致。**验证**：gofmt、`go vet ./...`、`git diff --check` 净；`CGO_ENABLED=1 go test -race ./...` 17 包全绿；oracle 48 段中 45 段逐字节一致，仅 `import`/`exec`/`version` 为既有历史快照漂移；MySQL 8.0.46 + OceanBase CE 4.4.2.1 全量 E2E 165/165 PASS（0 PANIC、0 预期不符）。**性能实测边界**：100 万行约 120 MB 真表首轮默认合并 1.79 s → 0.78 s，no-merge 0.75 s；后续轮次受脏页回写与并行门禁负载影响，no-merge 出现 1.41–1.52 s，32 MiB 微基准也有波动，故不宣称稳定加速比，以系统调用减少、字节一致与真机往返作为主要证据。**文档订正**：README 与本节把早期已过时的「shardPipe 内存队列、不产生临时文件」描述改回当前「分片临时文件 → .sum → 原子 rename」实现，并补 no-merge 契约；oracle note 72 + `## export` 重取。版本号仍 v0.101.0，未提交、未打 tag、未打包。 |
 
 | 341 | 发版轮 `v0.102.0`（用户「发版」）：单笔 `release:` 提交收口 340 轮 `export --no-merge` 与默认合并性能优化，并同步 README、CHANGELOG、CONTEXT 与 requirements 记账（纪律 8）。**版本**：新增公开 `--no-merge` 选项、part/manifest 产物与配置日志字段，属于向后兼容功能增量；默认合并产物字节、退出码枚举、`IMEX_*` 与服务端 SQL 不变 ⇒ Y 档 minor `0.101.0 → 0.102.0`。**记账**：README 目录锚点 39→40 版、项目树补 `nomerge.go`；CHANGELOG 归档标题 v0.101.0→v0.102.0（共 40 版）并新增 v0.102.0 横幅、回填 v0.101.0 真值；CONTEXT 回填 v0.101.0 快照并新增 v0.102.0 快照；requirements 340–341。上版 v0.101.0 收口真值 `13589bc`（全 `13589bc0ea88c7aa807d4c72bf0e62ee079d4252`）＋轻量 tag `v0.101.0` 已随本轮回填；本版收口真值待 push 后随下一轮回填。 |
+| 342 | 发版轮 `v0.103.0`（用户「删除掉分片记录状态文件」→「发版=commit +tag+ push」）：单笔 `release:` 提交移除 `export --no-merge` 的 `<output>.manifest` 分片清单产物，仅保留 `<stem>.partNNNN<ext>` 独立分片。**代码**：`internal/export/nomerge.go` 删除 `shardManifestFile`、`noMergeManifest`、`noMergePart`、`writeNoMergeManifest` 与 manifest 暂存清理；`existingNoMergeOutput` 与 `removeNoMergeOutputs` 只处理 part；`internal/export/exporter.go` 的 `finishNoMerge` 改为只做残留 part 清理与汇总日志。**测试**：`internal/export/nomerge_test.go` 验证不生成 manifest、失败清理整组 part 与清理残留；`test/integration/nomerge_live_test.go` 去掉 manifest 断言，校验 part 集合、`--no-overwrite` 与逐片导入。**文档**：README、`docs/requirements.md` 当前行为、`cmd/export_flags.go`、`cmd/help_zh_text.go`、`docs/cli-oracle.txt`（note 73）。**验证**：`gofmt`/`git diff --check`/`go vet ./...` 净，`go test -count=1 ./...` 17 包全绿。 |

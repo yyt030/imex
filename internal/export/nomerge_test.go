@@ -3,7 +3,6 @@ package export
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,9 +29,6 @@ func TestShardPartFileNames(t *testing.T) {
 			t.Errorf("shardPartFile(%q, %d) = %q, want %q", tc.output, tc.idx, got, tc.want)
 		}
 	}
-	if got, want := shardManifestFile("/data/orders.del"), "/data/orders.del.manifest"; got != want {
-		t.Errorf("shardManifestFile = %q, want %q", got, want)
-	}
 }
 
 func TestNoMergePartFilesFiltersAndSorts(t *testing.T) {
@@ -46,7 +42,6 @@ func TestNoMergePartFilesFiltersAndSorts(t *testing.T) {
 		"orders.partx.del",      // no index: not ours
 		"orders.del",            // the default single-file target
 		"other.part0000.del",
-		"orders.del.manifest",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
@@ -69,7 +64,7 @@ func TestNoMergePartFilesFiltersAndSorts(t *testing.T) {
 	}
 }
 
-func TestExistingNoMergeOutputChecksPartsAndManifest(t *testing.T) {
+func TestExistingNoMergeOutputChecksParts(t *testing.T) {
 	dir := t.TempDir()
 	output := filepath.Join(dir, "orders.del")
 	if existing, ok := existingNoMergeOutput(output); ok {
@@ -83,28 +78,14 @@ func TestExistingNoMergeOutputChecksPartsAndManifest(t *testing.T) {
 	if existing, ok := existingNoMergeOutput(output); !ok || existing != part {
 		t.Fatalf("existingNoMergeOutput = %q, %v; want %q, true", existing, ok, part)
 	}
-	if err := os.Remove(part); err != nil {
-		t.Fatal(err)
-	}
-
-	manifest := shardManifestFile(output)
-	if err := os.WriteFile(manifest, []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if existing, ok := existingNoMergeOutput(output); !ok || existing != manifest {
-		t.Fatalf("existingNoMergeOutput = %q, %v; want manifest %q, true", existing, ok, manifest)
-	}
 }
 
-func TestRemoveNoMergeOutputsRemovesPartsManifestAndStaging(t *testing.T) {
+func TestRemoveNoMergeOutputsRemovesAllParts(t *testing.T) {
 	dir := t.TempDir()
 	output := filepath.Join(dir, "orders.del")
-	runTag := "4242.1700000000"
 	targets := []string{
 		shardPartFile(output, 0),
 		shardPartFile(output, 1),
-		shardManifestFile(output),
-		shardManifestFile(output) + "." + runTag + ".tmp",
 	}
 	for _, f := range targets {
 		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
@@ -116,7 +97,7 @@ func TestRemoveNoMergeOutputsRemovesPartsManifestAndStaging(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	removeNoMergeOutputs(output, runTag)
+	removeNoMergeOutputs(output)
 	for _, f := range targets {
 		if _, err := os.Stat(f); !os.IsNotExist(err) {
 			t.Errorf("cleanup left %q behind: %v", f, err)
@@ -127,7 +108,7 @@ func TestRemoveNoMergeOutputsRemovesPartsManifestAndStaging(t *testing.T) {
 	}
 }
 
-func TestFinishNoMergeWritesManifestAndRemovesStaleParts(t *testing.T) {
+func TestFinishNoMergeRemovesStalePartsAndWritesNoManifest(t *testing.T) {
 	dir := t.TempDir()
 	output := filepath.Join(dir, "orders.del")
 	cfg := config.NewExportConfig()
@@ -154,33 +135,53 @@ func TestFinishNoMergeWritesManifestAndRemovesStaleParts(t *testing.T) {
 		stats:       common.NewStats(),
 		stopMonitor: func() {},
 	}
-	parts := []noMergePart{
-		{Index: 0, File: filepath.Base(shardPartFile(output, 0)), Rows: 10, Bytes: int64(len(body0))},
-		{Index: 1, File: filepath.Base(shardPartFile(output, 1)), Rows: 7, Bytes: int64(len(body1))},
+	files := []string{
+		filepath.Base(shardPartFile(output, 0)),
+		filepath.Base(shardPartFile(output, 1)),
 	}
-	if err := e.finishNoMerge(parts, "4242.1700000000", 2, 0, time.Now()); err != nil {
+	if err := e.finishNoMerge(files, int64(len(body0)+len(body1)), 2, 0, time.Now()); err != nil {
 		t.Fatalf("finishNoMerge: %v", err)
 	}
 
 	if _, err := os.Stat(shardPartFile(output, 2)); !os.IsNotExist(err) {
 		t.Errorf("stale part 2 was not removed: %v", err)
 	}
-	data, err := os.ReadFile(shardManifestFile(output))
-	if err != nil {
-		t.Fatalf("read manifest: %v", err)
+	for _, name := range files {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("current part %q was removed: %v", name, err)
+		}
 	}
-	var manifest noMergeManifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		t.Fatalf("manifest is not valid JSON: %v\n%s", err, data)
+	if _, err := os.Stat(output + ".manifest"); !os.IsNotExist(err) {
+		t.Errorf("--no-merge must not write a manifest: %v", err)
 	}
-	if manifest.Version != 1 || manifest.Format != config.FormatDel || manifest.Compress != config.CompressionZstd {
-		t.Errorf("manifest header = %+v", manifest)
+}
+
+func TestFinishNoMergeDiscardsSetOnMissingShard(t *testing.T) {
+	dir := t.TempDir()
+	output := filepath.Join(dir, "orders.del")
+	cfg := config.NewExportConfig()
+	cfg.Output = output
+
+	orig := common.Logger
+	t.Cleanup(func() { common.Logger = orig })
+
+	e := &Exporter{
+		config:      cfg,
+		sqlParser:   NewSQLParser(),
+		stats:       common.NewStats(),
+		stopMonitor: func() {},
 	}
-	if manifest.Shards != 2 || manifest.Rows != 17 || manifest.Bytes != int64(len(body0)+len(body1)) {
-		t.Errorf("manifest totals = shards:%d rows:%d bytes:%d", manifest.Shards, manifest.Rows, manifest.Bytes)
+	for idx := range []int{0, 1} {
+		if err := os.WriteFile(shardPartFile(output, idx), []byte("p"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if len(manifest.Parts) != 2 || manifest.Parts[0].File != "orders.part0000.del" || manifest.Parts[1].Rows != 7 {
-		t.Errorf("manifest parts = %+v", manifest.Parts)
+	files := []string{filepath.Base(shardPartFile(output, 0)), ""}
+	if err := e.finishNoMerge(files, 2, 2, 0, time.Now()); err == nil {
+		t.Fatal("finishNoMerge with a missing shard result must fail")
+	}
+	if parts := noMergePartFiles(output); len(parts) != 0 {
+		t.Errorf("discarded run left parts behind: %v", parts)
 	}
 }
 

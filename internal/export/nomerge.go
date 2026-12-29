@@ -1,14 +1,11 @@
 package export
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/pkg/errors"
 
 	"github.com/imex/internal/common"
 )
@@ -19,7 +16,6 @@ import (
 // logical dump, but the dump is written as one complete file per shard:
 //
 //   - <stem>.part0000<ext>, <stem>.part0001<ext>, ...
-//   - <output>.manifest (JSON: ordered part list with row and byte counts)
 //
 // The extension stays at the end (orders.part0000.del, not orders.del.part0000)
 // so file-type tools still recognise each part. Part numbers are zero-padded to
@@ -44,11 +40,6 @@ func splitOutputName(output string) (stem, ext string) {
 func shardPartFile(output string, idx int) string {
 	stem, ext := splitOutputName(output)
 	return fmt.Sprintf("%s.part%04d%s", stem, idx, ext)
-}
-
-// shardManifestFile returns the manifest path that records the ordered parts.
-func shardManifestFile(output string) string {
-	return output + ".manifest"
 }
 
 // noMergePartFiles lists the part files that belong to output, sorted by index.
@@ -96,75 +87,20 @@ func allDigits(s string) bool {
 	return true
 }
 
-// existingNoMergeOutput returns the first output from a --no-merge run that
-// already exists — a part or the manifest — so --no-overwrite can refuse before
-// anything is written. Parts sort before the manifest by name, but either one
-// means a previous complete run is present.
+// existingNoMergeOutput returns the first part from a --no-merge run that
+// already exists, so --no-overwrite can refuse before anything is written.
 func existingNoMergeOutput(output string) (string, bool) {
 	if parts := noMergePartFiles(output); len(parts) > 0 {
 		return parts[0], true
 	}
-	manifest := shardManifestFile(output)
-	if _, err := os.Stat(manifest); err == nil {
-		return manifest, true
-	}
 	return "", false
 }
 
-// noMergePart is one entry in the manifest.
-type noMergePart struct {
-	Index int    `json:"index"`
-	File  string `json:"file"`
-	Rows  int64  `json:"rows"`
-	Bytes int64  `json:"bytes"`
-}
-
-// noMergeManifest is the machine-readable description of a --no-merge result.
-// It deliberately carries no shard-boundary values, which can be user data; the
-// ordered part list and counts are everything a consumer needs to merge or
-// import the set.
-type noMergeManifest struct {
-	Version  int           `json:"version"`
-	Format   string        `json:"format"`
-	Compress string        `json:"compress"`
-	Threads  int           `json:"threads"`
-	Shards   int           `json:"shards"`
-	Rows     int64         `json:"rows"`
-	Bytes    int64         `json:"bytes"`
-	Parts    []noMergePart `json:"parts"`
-}
-
-// writeNoMergeManifest writes the manifest through a run-private staging file
-// and renames it into place, so a reader never sees a half-written JSON file.
-func writeNoMergeManifest(output, runTag string, manifest noMergeManifest) error {
-	data, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return errors.Wrap(err, "failed to encode no-merge manifest")
-	}
-	data = append(data, '\n')
-
-	final := shardManifestFile(output)
-	staging := fmt.Sprintf("%s.%s.tmp", final, runTag)
-	if err := os.WriteFile(staging, data, 0o644); err != nil {
-		return errors.Wrap(err, "failed to write no-merge manifest")
-	}
-	if err := os.Rename(staging, final); err != nil {
-		_ = os.Remove(staging)
-		return errors.Wrap(err, "failed to rename no-merge manifest into place")
-	}
-	return nil
-}
-
-// removeNoMergeOutputs removes the manifest and every part that belongs to
-// output, plus this run's staging manifest. It is the failure path of a
-// --no-merge run: a partial set of parts is never left looking like a complete
-// dump. Missing files are ignored.
-func removeNoMergeOutputs(output, runTag string) {
-	candidates := append(noMergePartFiles(output), shardManifestFile(output))
-	if runTag != "" {
-		candidates = append(candidates, fmt.Sprintf("%s.%s.tmp", shardManifestFile(output), runTag))
-	}
-	for _, path := range candidates {
+// removeNoMergeOutputs removes every part that belongs to output. It is the
+// failure path of a --no-merge run: a partial set of parts is never left
+// looking like a complete dump. Missing files are ignored.
+func removeNoMergeOutputs(output string) {
+	for _, path := range noMergePartFiles(output) {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			common.Logger.Warn("failed to remove no-merge output", "file", path, "error", err)
 		}

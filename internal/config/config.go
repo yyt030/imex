@@ -375,7 +375,7 @@ type ExportConfig struct {
 	// NoMerge keeps every parallel shard in its own complete output file instead
 	// of assembling them into --output. Each part carries its own header and, when
 	// --compress is a file-level codec, its own compression frame, so it can be
-	// imported on its own; <output>.manifest records the ordered part list.
+	// imported on its own.
 	NoMerge bool
 
 	// SnapshotConsistency is --snapshot-consistency: whether each read connection

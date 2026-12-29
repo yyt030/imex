@@ -15,7 +15,7 @@
 
 **历史版本记录**（已全部外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)，**不代表当前行为**）
 
-- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v01020--v0680共-40-版) — v0.102.0 → v0.68.0 共 40 版，最新在前
+- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v01030--v0680共-41-版) — v0.103.0 → v0.68.0 共 41 版，最新在前
 - [逐版修复／功能记录](docs/CHANGELOG.md) — v0.6.0 → v0.38.0 共 22 节
 - 每轮完整理由见 `docs/requirements.md` 十四节「变更记录」
 
@@ -24,7 +24,7 @@
 ## 特性
 
 - **多种导出格式**：支持 DEL（定界 ASCII）、SQL 和 Parquet 格式
-- **并行分片导出**：基于主键/唯一索引的多线程并行导出，大幅提升大表导出性能；每个分片写独立文件、全部结束后按序合并并原子重命名，消除单一 writer 的队头阻塞；`--no-merge` 可保留每个分片的完整独立文件与 manifest，跳过合并
+- **并行分片导出**：基于主键/唯一索引的多线程并行导出，大幅提升大表导出性能；每个分片写独立文件、全部结束后按序合并并原子重命名，消除单一 writer 的队头阻塞；`--no-merge` 可保留每个分片的完整独立文件，跳过合并
 - **并行导入**：支持多线程并行导入数据
 - **Pipeline 模式**：导入导出采用 goroutine → channel → goroutine 流水线架构，提升吞吐量
 - **联合主键支持**：完整支持复合主键的并行分片导出
@@ -319,7 +319,7 @@ SQL 格式还会在文件头写出**自描述字符集**语句 `/*!40101 SET NAM
 | `--shard-key` | | 分片键列名（空=自动检测主键/唯一键）；**只有并行导出读取并校验它**——显式给出的列在表里不存在时为用法错误、退出码 2，自动检测失败仍回落单线程；`--threads 1` 或并行请求回落到单线程时该值不起作用，运行记一条 `warn` 并在配置记录标 `shard_key_ignored=true`（不改变退出码与产物） | 空 |
 | `--shard-rows` | | 并行导出的**每片目标行数（步长）**（行数，≥0；`0`=用默认值 100 万），仅 `--threads>1` 读取。分片规划先用 `EXPLAIN` 估过滤后结果行数（MySQL `rows×filtered/100`、OceanBase `EST. ROWS`、PG JSON `Plan Rows`），`range 数 = ceil(估行/步长)`（受 `--max-shard-ranges` 上限约束，截断时同步放大步长），首片纯 `ORDER BY 分片键 LIMIT 步长-1,1`、后续 `key > 上次边界` 逐片 seek；估行不足一片、可空分片键、读不到 EXPLAIN 的引擎（达梦/SQL Server）降级单线程。**旧名 `--min-parallel-rows` 为已废弃别名**（帮助中隐藏、使用时打印 deprecated 警告），二者同时给出即用法错误退出码 2 | `1000000` |
 | `--max-shard-ranges` | | 并行导出的**分片数硬上限**（1~256），仅 `--threads>1` 读取。命中上限时步长重算为 `ceil(估行/上限)`，避免尾片严重偏斜；探测次数 = 实际分片数 - 1，调小本值可减少探测往返但降低并发度 | `64` |
-| `--no-merge` | | 仅 `--threads>1` 的 DEL/SQL 导出可用：不合并为 `-o` 单文件，而是每个分片直接写成一个完整独立文件 `<stem>.partNNNN<ext>`（自带表头，`--compress` 下各自一个完整压缩帧），并生成 `<output>.manifest` 记录顺序与行数/字节数；原 `-o` 单文件不创建。与单线程回退同时发生时写单文件并记 warn；Parquet 与 `--threads 1` 为用法错误（退出码 2） | `false` |
+| `--no-merge` | | 仅 `--threads>1` 的 DEL/SQL 导出可用：不合并为 `-o` 单文件，而是每个分片直接写成一个完整独立文件 `<stem>.partNNNN<ext>`（自带表头，`--compress` 下各自一个完整压缩帧）；原 `-o` 单文件不创建。与单线程回退同时发生时写单文件并记 warn；Parquet 与 `--threads 1` 为用法错误（退出码 2） | `false` |
 | `--snapshot-consistency` | | 读取前是否先在每条读连接上开启一致性快照。**默认关闭＝一条隔离级别语句都不发**（v0.45.0 起）：MySQL 不发 `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` 与 `START TRANSACTION WITH CONSISTENT SNAPSHOT`，pg／gauss 不发 `BEGIN ISOLATION LEVEL REPEATABLE READ`，dm 不发 `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`。理由见「导出的一致性快照」段；给出该选项即回到旧行为，服务端可见语句数为 `2×(1+分片数)`（`--threads 4` 实测 18 条） | 关 |
 | `--batch-size` | | 读→写交接每批的行数（仅单线程导出流水线；与 `--threads>1` 同时显式给出即用法错误，退出码 2） | `1000` |
 | `--pipeline-buffer` | | 读→写交接队列深度（批数；0=同步交接；仅单线程导出，与 `--threads>1` 同时显式给出即用法错误，退出码 2） | `10` |
@@ -985,7 +985,7 @@ imex export -h 127.0.0.1 -u root -p password -D mydb \
   --shard-key order_id \
   -q "SELECT * FROM orders"
 
-# 不合并：每个分片一个完整文件（orders.part0000.del ...）+ orders.del.manifest
+# 不合并：每个分片一个完整文件（orders.part0000.del ...）
 imex export -h 127.0.0.1 -u root -p password -D mydb \
   -o /backup/orders.del --threads 8 --no-merge \
   -q "SELECT * FROM orders"
@@ -1012,9 +1012,9 @@ imex export -h 127.0.0.1 -u root -p password -D mydb \
 >
 > 分片数与线程数解耦：默认切 `min(2×threads, 64)` 段，由恰好 `threads` 个 worker 从共享游标**按序号领取**（段数多于线程数才有人一直有活干，收尾段不再拖尾）。因此 `--threads 4` 通常是 8 段 4 个 worker。**每个分片写自己的临时文件** `<output>.<pid>.<unix秒>.<段号>`（进程号＋秒级时间戳让同时指向同一目标的多个导出互不覆盖），全部 worker 写完后进入合并：按段号顺序把各分片拼进 `<output>.<pid>.<unix秒>.sum` 暂存文件——列头、各分片数据、footer 全部经过**同一个文件级压缩帧**，最后 `os.Rename` 原子改名成最终输出。这样选择文件而非单一 writer 的字节队列，是为了消除队头阻塞：流式方案下最终 writer 一旦落后（慢盘、前面的分片大），有界队列填满会让生产 worker 卡在下一次 emit、`rows.Next()` 停止、socket 空闲，从而误报 `no row arrived for this long`（scan stalled），并让 LB/NAT 掐断空闲连接报 MySQL `invalid connection`（packets.go）。每分片独立文件后，worker 只按磁盘速度写自己的文件，任何分片的快慢都不再牵连别的分片。代价是每个字节落盘两次（分片文件→sum 文件）、需要约两倍输出体积的空闲空间，且要等所有分片写完才能开始合并；中途失败会删掉所有临时文件与未完成输出。临时文件方案的磁盘开销是这次可靠性取舍的明确代价。段边界对产物内容的影响也有边界：DEL 与默认单行 SQL 布局下**任意边界组合都产出逐字节相同的文件**（实测 3 张表 × DEL/单行 SQL × `--threads 1/4/8` 共 18 组、外加 `--extended-insert` 的 `--threads 1` 3 组，与改动前的二进制 md5 全同），只有 `--extended-insert` 每个边界多一条 INSERT 头（实测 `bench_lay` `--threads 4` 多 192 B、`--threads 8` 多 384 B，即每边界一条 48 B 的头）。压缩仍是对完整字节流的**文件级单帧**（合并时统一压一次），故 DEL/SQL 在 `zstd`/`snappy` 下并行与单线程产物**逐字节一致**（合并时压缩分片经 256 KiB bufio 读入，底层 writer 隐藏编码器的 `ReaderFrom`，避免其自行分帧；未压缩分片用 1 MiB 读写直拷，避开 overlayfs 上实测很慢的 `copy_file_range`）。每条 `shard export begin/completed` 与 `shard merge begin/done` 记录都带 `worker`（`0` 到 `threads-1`）与 `shard`（段序号），分片查询失败的错误信息以 `(worker N, SQL: ...)` 开头，汇总行带 `workers`——并行时出了问题可以直接定位到具体 worker；并行导入同样在错误记录上带 `thread` 编号。
 >
-> **不合并输出（`--no-merge`）**：`--threads>1` 且格式为 DEL/SQL 时跳过合并，直接以最终路径 `<stem>.part0000<ext>`、`<stem>.part0001<ext>`… 写出每个分片（如 `orders.del` → `orders.part0000.del`），并写 `<output>.manifest`（JSON，含 format/compress/threads/shards/rows/bytes 与按序的 parts 列表）。每个 part 是**完整独立文件**：DEL 自带 `--header` 决定的表头，SQL 每条 INSERT 在该片内闭合，`--compress zstd/snappy` 时每片各有独立压缩帧，因此每个 part 可单独导入，也可按 manifest 顺序合并后导入。原 `-o` 指定的合并文件不会创建；已有输出目录下更早运行的同前缀更大编号 part 会在成功后清理。`--no-overwrite` 同时检查已有 part/manifest 与 `-o` 目标；任一分片失败会删除本次全部 part 与 manifest（完整或没有）。`--threads 1`、`--format parquet` 与 `--no-merge` 组合为用法错误（退出码 2）；若并行请求在运行时回退单线程，则按普通单线程导出写 `-o` 单文件并记一条 warn。
+> **不合并输出（`--no-merge`）**：`--threads>1` 且格式为 DEL/SQL 时跳过合并，直接以最终路径 `<stem>.part0000<ext>`、`<stem>.part0001<ext>`… 写出每个分片（如 `orders.del` → `orders.part0000.del`）。每个 part 是**完整独立文件**：DEL 自带 `--header` 决定的表头，SQL 每条 INSERT 在该片内闭合，`--compress zstd/snappy` 时每片各有独立压缩帧，因此每个 part 可单独导入，也可按分片编号顺序合并后导入。原 `-o` 指定的合并文件不会创建；已有输出目录下更早运行的同前缀更大编号 part 会在成功后清理。`--no-overwrite` 同时检查已有 part 与 `-o` 目标；任一分片失败会删除本次全部 part（完整或没有）。`--threads 1`、`--format parquet` 与 `--no-merge` 组合为用法错误（退出码 2）；若并行请求在运行时回退单线程，则按普通单线程导出写 `-o` 单文件并记一条 warn。
 >
-> 失败时（分片报错、磁盘写满等）不保留半截产物：默认模式等待 worker 结束后删除本轮分片临时文件与未提交的 `.sum`，`--no-merge` 删除本前缀的 part 与 manifest。单线程导出同样如此——此前它只在报错信息里承认失败，磁盘上仍留着已经写出的部分（实测 20 万行表在第 20 万零一行被拒时留下 21 MB），现在两条路径统一为**要么完整、要么没有**。未安装信号处理器，`Ctrl-C` 仍会直接终止进程；默认模式可能留下分片临时文件或 `.sum`，`--no-merge` 可能留下尚未被 manifest 标记为完整的 part 集合，需要自行清理。
+> 失败时（分片报错、磁盘写满等）不保留半截产物：默认模式等待 worker 结束后删除本轮分片临时文件与未提交的 `.sum`，`--no-merge` 删除本前缀的 part。单线程导出同样如此——此前它只在报错信息里承认失败，磁盘上仍留着已经写出的部分（实测 20 万行表在第 20 万零一行被拒时留下 21 MB），现在两条路径统一为**要么完整、要么没有**。未安装信号处理器，`Ctrl-C` 仍会直接终止进程；默认模式可能留下分片临时文件或 `.sum`，`--no-merge` 可能留下未完成的 part 集合，需要自行清理。
 
 ### 导出的一致性快照（`--snapshot-consistency`）
 
@@ -1427,9 +1427,9 @@ SQL 文件的默认布局是**每行一条 INSERT**（mysqldump `--skip-extended
 
 ## 历史版本记录
 
-> **全部版本历史已外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**：① 版本发布横幅归档（v0.102.0 → v0.68.0，共 40 版，最新在前）；② 逐版修复／功能记录（v0.6.0 → v0.38.0，共 22 节）。两批原文均一字未改、仅换载体，按「历史只追加」纪律保留，描述各版本**当时**的改动，**不代表当前行为**。旧版本里与当前实现不一致的口径属正常历史存档，不是待修错误；当前口径一律以本文上半部分的使用文档为准，每轮完整理由见 `docs/requirements.md` 十四节编号变更记录。
+> **全部版本历史已外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**：① 版本发布横幅归档（v0.103.0 → v0.68.0，共 41 版，最新在前）；② 逐版修复／功能记录（v0.6.0 → v0.38.0，共 22 节）。两批原文均一字未改、仅换载体，按「历史只追加」纪律保留，描述各版本**当时**的改动，**不代表当前行为**。旧版本里与当前实现不一致的口径属正常历史存档，不是待修错误；当前口径一律以本文上半部分的使用文档为准，每轮完整理由见 `docs/requirements.md` 十四节编号变更记录。
 
-下方保留旧记录（v0.6.0 → v0.38.0）的最近三版摘要作为导航样例；最近 40 版（v0.102.0 → v0.68.0）见 [`docs/CHANGELOG.md` 版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v01020--v0680共-40-版)：
+下方保留旧记录（v0.6.0 → v0.38.0）的最近三版摘要作为导航样例；最近 41 版（v0.103.0 → v0.68.0）见 [`docs/CHANGELOG.md` 版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v01020--v0680共-40-版)：
 
 | 版本 | 档位 | 一句话摘要 | 变更记录 |
 |---|---|---|---|
@@ -1520,7 +1520,7 @@ imex/
 │   │   ├── sql_writer.go        # SQL 格式写入器（默认每行一条 INSERT、`--extended-insert` 才按字节攒批、快速路径优化）
 │   │   ├── parquet_writer.go    # Parquet 格式写入器（列式存储）
 │   │   ├── shard.go             # 分片逻辑（主键/唯一键检测）
-│   │   ├── nomerge.go           # --no-merge 分片命名、manifest 与失败/残留清理
+│   │   ├── nomerge.go           # --no-merge 分片命名与失败/残留清理
 │   │   ├── diag.go              # 导出侧诊断常量（扫描停顿 10 秒、分片速率换算）
 │   │   └── sql_parser.go        # SQL 解析器（JOIN 检测）
 │   ├── import/

@@ -2,10 +2,10 @@ package integration
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -14,8 +14,8 @@ import (
 
 // TestLive_NoMergeExportsStandaloneParts drives --no-merge against a live
 // server. Each shard must land as its own complete file (header included and,
-// with --compress, its own frame), the manifest must account for every part,
-// and every part must import back into an empty table without a merge step.
+// with --compress, its own frame), no manifest may be written, and every part
+// must import back into an empty table without a merge step.
 func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 	env := newLiveEnv(t)
 	dir := t.TempDir()
@@ -32,23 +32,6 @@ func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 	// splits the fixture into several ranges.
 	env.exec(t, "ANALYZE TABLE `"+src+"`")
 	wantRows := env.snapshotTable(t, src)
-
-	type manifestPart struct {
-		Index int    `json:"index"`
-		File  string `json:"file"`
-		Rows  int64  `json:"rows"`
-		Bytes int64  `json:"bytes"`
-	}
-	type manifest struct {
-		Version  int            `json:"version"`
-		Format   string         `json:"format"`
-		Compress string         `json:"compress"`
-		Threads  int            `json:"threads"`
-		Shards   int            `json:"shards"`
-		Rows     int64          `json:"rows"`
-		Bytes    int64          `json:"bytes"`
-		Parts    []manifestPart `json:"parts"`
-	}
 
 	cases := []struct {
 		name     string
@@ -75,18 +58,46 @@ func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 				t.Fatalf("--no-merge must not create the merged target %q: %v", output, err)
 			}
 			manifestPath := output + ".manifest"
-			raw, err := os.ReadFile(manifestPath)
-			if err != nil {
-				t.Fatalf("read manifest: %v", err)
+			if _, err := os.Stat(manifestPath); !os.IsNotExist(err) {
+				t.Fatalf("--no-merge must not write a manifest %q: %v", manifestPath, err)
 			}
-			var m manifest
-			if err := json.Unmarshal(raw, &m); err != nil {
-				t.Fatalf("parse manifest: %v\n%s", err, raw)
+
+			ext := "." + tc.format
+			stem := strings.TrimSuffix(output, ext)
+			prefix := filepath.Base(stem) + ".part"
+			parts := listNoMergeParts(t, dir, prefix, ext)
+			if len(parts) < 2 {
+				t.Fatalf("expected the fixture to split into >=2 parts, got %v", parts)
+			}
+
+			before := make(map[string][]byte, len(parts))
+			for i, name := range parts {
+				if wantName := fmt.Sprintf("%s%04d%s", prefix, i, ext); name != wantName {
+					t.Errorf("part[%d] = %q, want %q", i, name, wantName)
+				}
+				body, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil {
+					t.Fatalf("read part %q: %v", name, err)
+				}
+				before[name] = body
+				if tc.compress != config.CompressionNone {
+					// Every part gets its own complete zstd frame, so each starts
+					// with the zstd magic rather than sharing one merged frame.
+					if !bytes.HasPrefix(body, []byte{0x28, 0xb5, 0x2f, 0xfd}) {
+						t.Errorf("compressed part %q lacks a standalone zstd frame: % x", name, body[:min(len(body), 8)])
+					}
+				} else if tc.format == config.FormatDel {
+					if !strings.HasPrefix(string(body), `"id","name"`) {
+						t.Errorf("DEL part %q lacks its own header: %q", name, firstBytes(body, 40))
+					}
+				} else if !strings.HasPrefix(string(body), "INSERT INTO ") {
+					t.Errorf("SQL part %q does not start with an INSERT: %q", name, firstBytes(body, 40))
+				}
 			}
 
 			// A second run with --no-overwrite must refuse before truncating any
-			// part or replacing the manifest, even though --output itself is absent.
-			err = env.exportErr(t, exportOptions{
+			// part, even though --output itself is absent.
+			err := env.exportErr(t, exportOptions{
 				table:       src,
 				format:      tc.format,
 				output:      output,
@@ -99,91 +110,27 @@ func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "already exists") {
 				t.Fatalf("--no-overwrite error = %v, want an already-exists refusal", err)
 			}
-			afterRaw, err := os.ReadFile(manifestPath)
-			if err != nil {
-				t.Fatal(err)
+			after := listNoMergeParts(t, dir, prefix, ext)
+			if strings.Join(after, ",") != strings.Join(parts, ",") {
+				t.Fatalf("--no-overwrite refusal changed the part set: %v -> %v", parts, after)
 			}
-			if !bytes.Equal(afterRaw, raw) {
-				t.Fatal("--no-overwrite refusal changed the existing manifest")
-			}
-
-			if m.Version != 1 || m.Format != tc.format || m.Compress != tc.compress || m.Threads != 4 {
-				t.Errorf("manifest header = %+v", m)
-			}
-			if m.Shards < 2 || len(m.Parts) != m.Shards {
-				t.Fatalf("manifest reports shards=%d parts=%d; fixture should split into >=2 parts", m.Shards, len(m.Parts))
-			}
-			if m.Rows != total {
-				t.Errorf("manifest rows = %d, want %d", m.Rows, total)
-			}
-
-			ext := "." + tc.format
-			stem := strings.TrimSuffix(output, ext)
-			expectedNames := map[string]bool{filepath.Base(manifestPath): true}
-			var bytesSum int64
-			var rowsSum int64
-			for i, part := range m.Parts {
-				wantName := fmt.Sprintf("%s.part%04d%s", filepath.Base(stem), i, ext)
-				if part.Index != i || part.File != wantName {
-					t.Errorf("part[%d] = index %d file %q, want index %d file %q", i, part.Index, part.File, i, wantName)
-				}
-				partPath := filepath.Join(dir, part.File)
-				body, err := os.ReadFile(partPath)
+			for _, name := range after {
+				body, err := os.ReadFile(filepath.Join(dir, name))
 				if err != nil {
-					t.Fatalf("read part %q: %v", part.File, err)
+					t.Fatal(err)
 				}
-				if int64(len(body)) != part.Bytes {
-					t.Errorf("part %q bytes = %d, manifest says %d", part.File, len(body), part.Bytes)
+				if !bytes.Equal(body, before[name]) {
+					t.Fatalf("--no-overwrite refusal changed existing part %q", name)
 				}
-				if tc.compress != config.CompressionNone {
-					// Every part gets its own complete zstd frame, so each starts
-					// with the zstd magic rather than sharing one merged frame.
-					if !bytes.HasPrefix(body, []byte{0x28, 0xb5, 0x2f, 0xfd}) {
-						t.Errorf("compressed part %q lacks a standalone zstd frame: % x", part.File, body[:min(len(body), 8)])
-					}
-				} else if tc.format == config.FormatDel {
-					if !strings.HasPrefix(string(body), `"id","name"`) {
-						t.Errorf("DEL part %q lacks its own header: %q", part.File, firstBytes(body, 40))
-					}
-				} else if !strings.HasPrefix(string(body), "INSERT INTO ") {
-					t.Errorf("SQL part %q does not start with an INSERT: %q", part.File, firstBytes(body, 40))
-				}
-				expectedNames[part.File] = true
-				bytesSum += part.Bytes
-				rowsSum += part.Rows
-			}
-			if bytesSum != m.Bytes {
-				t.Errorf("manifest bytes = %d, parts sum to %d", m.Bytes, bytesSum)
-			}
-			if rowsSum != total {
-				t.Errorf("manifest parts rows sum to %d, want %d", rowsSum, total)
-			}
-
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var actualNames []string
-			for _, ent := range entries {
-				name := ent.Name()
-				if strings.HasPrefix(name, "parts."+tc.name+".") {
-					actualNames = append(actualNames, name)
-					if !expectedNames[name] {
-						t.Errorf("unexpected file beside the no-merge set: %s", name)
-					}
-				}
-			}
-			if len(actualNames) != len(expectedNames) {
-				t.Errorf("directory holds %d no-merge files (%v), manifest accounts for %d", len(actualNames), actualNames, len(expectedNames))
 			}
 
 			// Each part must be independently importable. Import them one by one
 			// into a fresh table; together they must reproduce the source exactly.
 			dst := env.liveTable(t, "nmdst_"+tc.name)
 			env.exec(t, fmt.Sprintf("CREATE TABLE `%s` LIKE `%s`", dst, src))
-			for _, part := range m.Parts {
+			for _, name := range parts {
 				env.importFile(t, importOptions{
-					input:    filepath.Join(dir, part.File),
+					input:    filepath.Join(dir, name),
 					format:   tc.format,
 					mode:     config.ImportModeInsert,
 					table:    dst,
@@ -202,6 +149,38 @@ func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// listNoMergeParts returns the sorted <prefix><digits><ext> file names in dir.
+func listNoMergeParts(t *testing.T, dir, prefix, ext string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, ent := range entries {
+		name := ent.Name()
+		if ent.IsDir() || !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ext) {
+			continue
+		}
+		middle := name[len(prefix) : len(name)-len(ext)]
+		if middle == "" {
+			continue
+		}
+		digits := true
+		for i := 0; i < len(middle); i++ {
+			if middle[i] < '0' || middle[i] > '9' {
+				digits = false
+				break
+			}
+		}
+		if digits {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 func firstBytes(b []byte, n int) string {

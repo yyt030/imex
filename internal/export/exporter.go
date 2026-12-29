@@ -758,7 +758,7 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	runTag := fmt.Sprintf("%d.%d", os.Getpid(), startTime.Unix())
 	if e.config.NoMerge {
 		common.Logger.Info("parallel export writes one standalone file per shard",
-			"shards", plan.numRanges, "run_tag", runTag, "manifest", shardManifestFile(e.config.Output))
+			"shards", plan.numRanges, "run_tag", runTag)
 	} else {
 		common.Logger.Info("parallel export uses one temporary file per shard",
 			"shards", plan.numRanges, "run_tag", runTag)
@@ -885,9 +885,9 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	close(resultCh)
 	nShards := int(atomic.LoadInt64(&emittedShards))
 	var tempFiles []string
-	var noMergeParts []noMergePart
+	var noMergeFiles []string
 	if e.config.NoMerge {
-		noMergeParts = make([]noMergePart, nShards)
+		noMergeFiles = make([]string, nShards)
 	} else {
 		tempFiles = make([]string, nShards)
 		for i := range tempFiles {
@@ -895,7 +895,7 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 		}
 	}
 
-	totalRows := int64(0)
+	var noMergeBytes int64
 	var exportErr error
 	for result := range resultCh {
 		if result.err != nil {
@@ -904,19 +904,14 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 				exportErr = result.err
 			}
 		} else {
-			totalRows += result.rowCount
 			if e.config.NoMerge {
 				if result.shardIdx < 0 || result.shardIdx >= nShards {
 					if exportErr == nil {
 						exportErr = errors.Errorf("shard result index %d outside 0..%d", result.shardIdx, nShards-1)
 					}
 				} else {
-					noMergeParts[result.shardIdx] = noMergePart{
-						Index: result.shardIdx,
-						File:  filepath.Base(result.file),
-						Rows:  result.rowCount,
-						Bytes: result.bytes,
-					}
+					noMergeFiles[result.shardIdx] = filepath.Base(result.file)
+					noMergeBytes += result.bytes
 				}
 			}
 			common.Logger.Info("shard export completed", "worker", result.workerID, "shard", result.shardIdx,
@@ -927,7 +922,7 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 
 	if exportErr != nil {
 		if e.config.NoMerge {
-			removeNoMergeOutputs(e.config.Output, runTag)
+			removeNoMergeOutputs(e.config.Output)
 		} else {
 			removeShardTemps(tempFiles)
 			e.removeIncompleteOutput()
@@ -936,7 +931,7 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	}
 
 	if e.config.NoMerge {
-		return e.finishNoMerge(noMergeParts, runTag, workers, setupDur, startTime)
+		return e.finishNoMerge(noMergeFiles, noMergeBytes, workers, setupDur, startTime)
 	}
 
 	// Assemble the shards in range order into ONE compression frame written to a
@@ -962,42 +957,22 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	return nil
 }
 
-// finishNoMerge writes the manifest that turns a directory of part files into
-// one ordered, complete result, removes stale parts left by an earlier run with
-// the same --output prefix, and logs the completion summary. Each part is
-// already a standalone file (header and compression frame included), so there
-// is no merge step here: the only remaining work is bookkeeping.
-func (e *Exporter) finishNoMerge(parts []noMergePart, runTag string, workers int, setupDur time.Duration, startTime time.Time) error {
-	keep := make(map[string]bool, len(parts))
-	var totalBytes int64
-	var totalRows int64
-	for i := range parts {
-		if parts[i].File == "" {
-			removeNoMergeOutputs(e.config.Output, runTag)
+// finishNoMerge removes stale parts left by an earlier run with the same
+// --output prefix and logs the completion summary. Each part is already a
+// standalone file (header and compression frame included), so there is no
+// merge step here: the only remaining work is bookkeeping.
+func (e *Exporter) finishNoMerge(files []string, totalBytes int64, workers int, setupDur time.Duration, startTime time.Time) error {
+	keep := make(map[string]bool, len(files))
+	for i := range files {
+		if files[i] == "" {
+			removeNoMergeOutputs(e.config.Output)
 			return errors.Errorf("missing result for shard %d; no-merge output was discarded", i)
 		}
-		keep[parts[i].File] = true
-		totalBytes += parts[i].Bytes
-		totalRows += parts[i].Rows
+		keep[files[i]] = true
 	}
 
-	manifest := noMergeManifest{
-		Version:  1,
-		Format:   e.config.Format,
-		Compress: e.config.Compress,
-		Threads:  e.config.Threads,
-		Shards:   len(parts),
-		Rows:     totalRows,
-		Bytes:    totalBytes,
-		Parts:    parts,
-	}
-	manifestPath := shardManifestFile(e.config.Output)
-	if err := writeNoMergeManifest(e.config.Output, runTag, manifest); err != nil {
-		removeNoMergeOutputs(e.config.Output, runTag)
-		return err
-	}
-	// Drop parts from an earlier, larger run so the directory contains exactly
-	// the set the manifest names.
+	// Drop parts from an earlier, larger run so the directory holds exactly the
+	// parts this run wrote.
 	removeStaleNoMergeParts(e.config.Output, keep)
 
 	duration := time.Since(startTime)
@@ -1005,8 +980,8 @@ func (e *Exporter) finishNoMerge(parts []noMergePart, runTag string, workers int
 	total := e.stats.Snapshot()
 	common.Logger.Info("parallel export completed",
 		"rows", total.Processed, "bytes", totalBytes, "output", e.config.Output,
-		"parts", len(parts), "manifest", manifestPath, "no_merge", true,
-		"shards", len(parts), "workers", workers,
+		"parts", len(files), "no_merge", true,
+		"shards", len(files), "workers", workers,
 		"duration", common.Seconds(duration), "rate", fmt.Sprintf("%.2f rows/sec", total.RatePerSec()),
 		"connect", common.Seconds(e.connectDur), "setup", common.Seconds(setupDur))
 	return nil
