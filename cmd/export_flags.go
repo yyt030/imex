@@ -82,12 +82,12 @@ func registerExportFlags(cmd *cobra.Command) {
 	f.IntVar(&exportCfg.Threads, "threads", 1, "Number of parallel export workers (1 = no parallelism); range count is decided by data volume and --shard-rows, not by this value")
 	f.StringVar(&exportCfg.ShardKey, "shard-key", "", "Column used to shard a parallel export; defaults to the primary key")
 	f.Int64Var(&exportCfg.ShardRows, "shard-rows", config.DefaultShardRows,
-		"Target rows per shard of a parallel export (the probe step); range count = ceil(EXPLAIN estimate / this value), capped by --max-shard-ranges (0 = use default; only used with --threads>1)")
+		"Target rows per shard (0 = default; --threads>1 only)")
 	f.IntVar(&exportCfg.MaxShardRanges, "max-shard-ranges", config.DefaultMaxShardRanges,
-		"Hard cap on the number of parallel export ranges; when hit, the step is recomputed from the cap to keep shards balanced (only used with --threads>1)")
+		"Hard cap on parallel export ranges (--threads>1 only)")
 
 	f.BoolVar(&exportCfg.NoMerge, "no-merge", false,
-		"With --threads>1, keep one complete file per shard (<output>.partNNNN) instead of merging into --output")
+		"With --threads>1, keep one file per shard (<output>.<pid>.<unix-second>.<idx>)")
 
 	// Deprecated alias: --min-parallel-rows was renamed to --shard-rows because
 	// the value is the per-shard step, not a minimum. Both write through to the

@@ -815,9 +815,6 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 			for job := range jobs {
 				shardStart := time.Now()
 				path := shardTempFile(e.config.Output, runTag, job.idx)
-				if e.config.NoMerge {
-					path = shardPartFile(e.config.Output, job.idx)
-				}
 				out, err := os.Create(path)
 				var rowCount, fileBytes int64
 				if err != nil {
@@ -924,7 +921,7 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 
 	if exportErr != nil {
 		if e.config.NoMerge {
-			removeNoMergeOutputs(e.config.Output)
+			removeNoMergeOutputs(e.config.Output, runTag)
 		} else {
 			removeShardTemps(tempFiles)
 			e.removeIncompleteOutput()
@@ -933,7 +930,7 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	}
 
 	if e.config.NoMerge {
-		return e.finishNoMerge(noMergeFiles, noMergeBytes, workers, setupDur, startTime)
+		return e.finishNoMerge(noMergeFiles, noMergeBytes, workers, setupDur, startTime, runTag)
 	}
 
 	// Assemble the shards in range order into ONE compression frame written to a
@@ -959,23 +956,17 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 	return nil
 }
 
-// finishNoMerge removes stale parts left by an earlier run with the same
-// --output prefix and logs the completion summary. Each part is already a
-// standalone file (header and compression frame included), so there is no
-// merge step here: the only remaining work is bookkeeping.
-func (e *Exporter) finishNoMerge(files []string, totalBytes int64, workers int, setupDur time.Duration, startTime time.Time) error {
-	keep := make(map[string]bool, len(files))
+// finishNoMerge logs the completion summary of a --no-merge run. Each shard
+// file is already standalone (header and compression frame included), so there
+// is no merge step or stale-part cleanup: the run tag keeps every run's files
+// distinct, and a missing shard discards only this run's set.
+func (e *Exporter) finishNoMerge(files []string, totalBytes int64, workers int, setupDur time.Duration, startTime time.Time, runTag string) error {
 	for i := range files {
 		if files[i] == "" {
-			removeNoMergeOutputs(e.config.Output)
+			removeNoMergeOutputs(e.config.Output, runTag)
 			return errors.Errorf("missing result for shard %d; no-merge output was discarded", i)
 		}
-		keep[files[i]] = true
 	}
-
-	// Drop parts from an earlier, larger run so the directory holds exactly the
-	// parts this run wrote.
-	removeStaleNoMergeParts(e.config.Output, keep)
 
 	duration := time.Since(startTime)
 	e.stopMonitor()

@@ -13,20 +13,23 @@ import (
 	"github.com/imex/internal/config"
 )
 
-func TestShardPartFileNames(t *testing.T) {
+const testNoMergeRunTag = "12345.1700000000"
+
+func TestNoMergeUsesSharedShardTempFileName(t *testing.T) {
 	cases := []struct {
 		output string
+		runTag string
 		idx    int
 		want   string
 	}{
-		{"/data/orders.del", 0, "/data/orders.part0000.del"},
-		{"/data/orders.del", 12, "/data/orders.part0012.del"},
-		{"/data/archive.tar.sql", 3, "/data/archive.tar.part0003.sql"},
-		{"/data/orders", 7, "/data/orders.part0007"},
+		{"/data/orders.del", testNoMergeRunTag, 0, "/data/orders.del.12345.1700000000.0"},
+		{"/data/orders.del", testNoMergeRunTag, 12, "/data/orders.del.12345.1700000000.12"},
+		{"/data/archive.tar.sql", "7.42", 3, "/data/archive.tar.sql.7.42.3"},
+		{"/data/orders", "7.42", 7, "/data/orders.7.42.7"},
 	}
 	for _, tc := range cases {
-		if got := shardPartFile(tc.output, tc.idx); got != tc.want {
-			t.Errorf("shardPartFile(%q, %d) = %q, want %q", tc.output, tc.idx, got, tc.want)
+		if got := shardTempFile(tc.output, tc.runTag, tc.idx); got != tc.want {
+			t.Errorf("shardTempFile(%q, %q, %d) = %q, want %q", tc.output, tc.runTag, tc.idx, got, tc.want)
 		}
 	}
 }
@@ -35,32 +38,36 @@ func TestNoMergePartFilesFiltersAndSorts(t *testing.T) {
 	dir := t.TempDir()
 	output := filepath.Join(dir, "orders.del")
 	for _, name := range []string{
-		"orders.part0002.del",
-		"orders.part0010.del",
-		"orders.part0000.del",
-		"orders.part-notes.del", // non-numeric suffix: not ours
-		"orders.partx.del",      // no index: not ours
-		"orders.del",            // the default single-file target
-		"other.part0000.del",
+		"orders.del.12345.1700000000.2",
+		"orders.del.12345.1700000000.10",
+		"orders.del.12345.1700000000.0",
+		"orders.del.99999.1700000001.0", // another run
+		"orders.del.part-notes",         // non-numeric suffix: not ours
+		"orders.del.12345.1700000000.x", // non-numeric index: not ours
+		"orders.del",                    // the default single-file target
+		"other.del.12345.1700000000.0",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	got := noMergePartFiles(output)
+	got := noMergePartFiles(output, testNoMergeRunTag)
 	want := []string{
-		filepath.Join(dir, "orders.part0000.del"),
-		filepath.Join(dir, "orders.part0002.del"),
-		filepath.Join(dir, "orders.part0010.del"),
+		filepath.Join(dir, "orders.del.12345.1700000000.0"),
+		filepath.Join(dir, "orders.del.12345.1700000000.10"),
+		filepath.Join(dir, "orders.del.12345.1700000000.2"),
 	}
 	if len(got) != len(want) {
-		t.Fatalf("noMergePartFiles = %v, want %v", got, want)
+		t.Fatalf("noMergePartFiles(runTag) = %v, want %v", got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Errorf("part[%d] = %q, want %q", i, got[i], want[i])
 		}
+	}
+	if all := noMergePartFiles(output, ""); len(all) != 4 {
+		t.Fatalf("noMergePartFiles(all) = %v, want 4 files", all)
 	}
 }
 
@@ -71,7 +78,7 @@ func TestExistingNoMergeOutputChecksParts(t *testing.T) {
 		t.Fatalf("empty dir reported existing output %q", existing)
 	}
 
-	part := shardPartFile(output, 1)
+	part := shardTempFile(output, testNoMergeRunTag, 1)
 	if err := os.WriteFile(part, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -80,35 +87,41 @@ func TestExistingNoMergeOutputChecksParts(t *testing.T) {
 	}
 }
 
-func TestRemoveNoMergeOutputsRemovesAllParts(t *testing.T) {
+func TestRemoveNoMergeOutputsRemovesOnlyOwnRun(t *testing.T) {
 	dir := t.TempDir()
 	output := filepath.Join(dir, "orders.del")
 	targets := []string{
-		shardPartFile(output, 0),
-		shardPartFile(output, 1),
+		shardTempFile(output, testNoMergeRunTag, 0),
+		shardTempFile(output, testNoMergeRunTag, 1),
 	}
 	for _, f := range targets {
 		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	unrelated := filepath.Join(dir, "orders.part-notes.del")
+	concurrent := shardTempFile(output, "99999.1700000001", 0)
+	if err := os.WriteFile(concurrent, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := filepath.Join(dir, "orders.del.part-notes")
 	if err := os.WriteFile(unrelated, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	removeNoMergeOutputs(output)
+	removeNoMergeOutputs(output, testNoMergeRunTag)
 	for _, f := range targets {
 		if _, err := os.Stat(f); !os.IsNotExist(err) {
 			t.Errorf("cleanup left %q behind: %v", f, err)
 		}
 	}
-	if _, err := os.Stat(unrelated); err != nil {
-		t.Errorf("cleanup removed an unrelated sibling: %v", err)
+	for _, f := range []string{concurrent, unrelated} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("cleanup removed an unrelated sibling %q: %v", f, err)
+		}
 	}
 }
 
-func TestFinishNoMergeRemovesStalePartsAndWritesNoManifest(t *testing.T) {
+func TestFinishNoMergeKeepsOtherRunsAndWritesNoManifest(t *testing.T) {
 	dir := t.TempDir()
 	output := filepath.Join(dir, "orders.del")
 	cfg := config.NewExportConfig()
@@ -117,13 +130,20 @@ func TestFinishNoMergeRemovesStalePartsAndWritesNoManifest(t *testing.T) {
 	cfg.Compress = config.CompressionZstd
 	cfg.Threads = 3
 
-	// Two current parts and one stale part from a previous, larger run.
 	body0 := []byte("p0")
 	body1 := []byte("p1-longer")
-	for idx, body := range [][]byte{body0, body1, []byte("stale")} {
-		if err := os.WriteFile(shardPartFile(output, idx), body, 0o644); err != nil {
+	files := []string{
+		filepath.Base(shardTempFile(output, testNoMergeRunTag, 0)),
+		filepath.Base(shardTempFile(output, testNoMergeRunTag, 1)),
+	}
+	for idx, body := range [][]byte{body0, body1} {
+		if err := os.WriteFile(filepath.Join(dir, files[idx]), body, 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	other := shardTempFile(output, "99999.1700000001", 0)
+	if err := os.WriteFile(other, []byte("other"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	orig := common.Logger
@@ -135,21 +155,17 @@ func TestFinishNoMergeRemovesStalePartsAndWritesNoManifest(t *testing.T) {
 		stats:       common.NewStats(),
 		stopMonitor: func() {},
 	}
-	files := []string{
-		filepath.Base(shardPartFile(output, 0)),
-		filepath.Base(shardPartFile(output, 1)),
-	}
-	if err := e.finishNoMerge(files, int64(len(body0)+len(body1)), 2, 0, time.Now()); err != nil {
+	if err := e.finishNoMerge(files, int64(len(body0)+len(body1)), 2, 0, time.Now(), testNoMergeRunTag); err != nil {
 		t.Fatalf("finishNoMerge: %v", err)
 	}
 
-	if _, err := os.Stat(shardPartFile(output, 2)); !os.IsNotExist(err) {
-		t.Errorf("stale part 2 was not removed: %v", err)
-	}
 	for _, name := range files {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("current part %q was removed: %v", name, err)
 		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("concurrent run's file was removed: %v", err)
 	}
 	if _, err := os.Stat(output + ".manifest"); !os.IsNotExist(err) {
 		t.Errorf("--no-merge must not write a manifest: %v", err)
@@ -172,16 +188,23 @@ func TestFinishNoMergeDiscardsSetOnMissingShard(t *testing.T) {
 		stopMonitor: func() {},
 	}
 	for idx := range []int{0, 1} {
-		if err := os.WriteFile(shardPartFile(output, idx), []byte("p"), 0o644); err != nil {
+		if err := os.WriteFile(shardTempFile(output, testNoMergeRunTag, idx), []byte("p"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	files := []string{filepath.Base(shardPartFile(output, 0)), ""}
-	if err := e.finishNoMerge(files, 2, 2, 0, time.Now()); err == nil {
+	other := shardTempFile(output, "99999.1700000001", 0)
+	if err := os.WriteFile(other, []byte("other"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{filepath.Base(shardTempFile(output, testNoMergeRunTag, 0)), ""}
+	if err := e.finishNoMerge(files, 2, 2, 0, time.Now(), testNoMergeRunTag); err == nil {
 		t.Fatal("finishNoMerge with a missing shard result must fail")
 	}
-	if parts := noMergePartFiles(output); len(parts) != 0 {
+	if parts := noMergePartFiles(output, testNoMergeRunTag); len(parts) != 0 {
 		t.Errorf("discarded run left parts behind: %v", parts)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("concurrent run's file was removed: %v", err)
 	}
 }
 

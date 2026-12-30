@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -62,18 +63,27 @@ func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 				t.Fatalf("--no-merge must not write a manifest %q: %v", manifestPath, err)
 			}
 
-			ext := "." + tc.format
-			stem := strings.TrimSuffix(output, ext)
-			prefix := filepath.Base(stem) + ".part"
-			parts := listNoMergeParts(t, dir, prefix, ext)
+			parts := listNoMergeParts(t, dir, output)
 			if len(parts) < 2 {
 				t.Fatalf("expected the fixture to split into >=2 parts, got %v", parts)
 			}
 
+			// Every part shares the same run tag "<pid>.<unix-second>" and uses
+			// the same format as the default merge mode's temporary shards.
+			prefix := filepath.Base(output) + "."
+			runTag := ""
 			before := make(map[string][]byte, len(parts))
 			for i, name := range parts {
-				if wantName := fmt.Sprintf("%s%04d%s", prefix, i, ext); name != wantName {
-					t.Errorf("part[%d] = %q, want %q", i, name, wantName)
+				rest := strings.TrimPrefix(name, prefix)
+				fields := strings.Split(rest, ".")
+				if len(fields) != 3 || fields[2] != strconv.Itoa(i) {
+					t.Fatalf("part[%d] = %q, want %s<pid>.<unix-second>.%d", i, name, prefix, i)
+				}
+				tag := fields[0] + "." + fields[1]
+				if runTag == "" {
+					runTag = tag
+				} else if tag != runTag {
+					t.Fatalf("part[%d] = %q has run tag %q, want %q", i, name, tag, runTag)
 				}
 				body, err := os.ReadFile(filepath.Join(dir, name))
 				if err != nil {
@@ -110,7 +120,7 @@ func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "already exists") {
 				t.Fatalf("--no-overwrite error = %v, want an already-exists refusal", err)
 			}
-			after := listNoMergeParts(t, dir, prefix, ext)
+			after := listNoMergeParts(t, dir, output)
 			if strings.Join(after, ",") != strings.Join(parts, ",") {
 				t.Fatalf("--no-overwrite refusal changed the part set: %v -> %v", parts, after)
 			}
@@ -151,35 +161,56 @@ func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 	}
 }
 
-// listNoMergeParts returns the sorted <prefix><digits><ext> file names in dir.
-func listNoMergeParts(t *testing.T, dir, prefix, ext string) []string {
+// listNoMergeParts returns the <output>.<pid>.<unix-second>.<idx> shard files
+// in dir, ordered by numeric shard index (not lexicographic file name).
+func listNoMergeParts(t *testing.T, dir, output string) []string {
 	t.Helper()
+	prefix := filepath.Base(output) + "."
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	type part struct {
+		name string
+		idx  int
+	}
+	var parts []part
 	for _, ent := range entries {
 		name := ent.Name()
-		if ent.IsDir() || !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ext) {
+		if ent.IsDir() || !strings.HasPrefix(name, prefix) {
 			continue
 		}
-		middle := name[len(prefix) : len(name)-len(ext)]
-		if middle == "" {
+		fields := strings.Split(name[len(prefix):], ".")
+		if len(fields) != 3 {
 			continue
 		}
-		digits := true
-		for i := 0; i < len(middle); i++ {
-			if middle[i] < '0' || middle[i] > '9' {
-				digits = false
+		allDigits := true
+		for _, f := range fields {
+			if f == "" {
+				allDigits = false
 				break
 			}
+			for i := 0; i < len(f); i++ {
+				if f[i] < '0' || f[i] > '9' {
+					allDigits = false
+					break
+				}
+			}
 		}
-		if digits {
-			names = append(names, name)
+		if !allDigits {
+			continue
 		}
+		idx, err := strconv.Atoi(fields[2])
+		if err != nil {
+			continue
+		}
+		parts = append(parts, part{name: name, idx: idx})
 	}
-	sort.Strings(names)
+	sort.Slice(parts, func(i, j int) bool { return parts[i].idx < parts[j].idx })
+	names := make([]string, len(parts))
+	for i, p := range parts {
+		names[i] = p.name
+	}
 	return names
 }
 
