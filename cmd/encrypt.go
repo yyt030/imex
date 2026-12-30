@@ -49,5 +49,6 @@ Examples:
 }
 
 func init() {
+	registerLongOnlyHelp(encryptCmd)
 	rootCmd.AddCommand(encryptCmd)
 }

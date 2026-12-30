@@ -50,6 +50,7 @@ in the completion log rather than failing the whole capture.`,
 		},
 	}
 	cmd.AddCommand(newCatalogSnapshotCmd())
+	registerLongOnlyHelp(cmd)
 	return cmd
 }
 

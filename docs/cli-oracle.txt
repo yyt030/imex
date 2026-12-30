@@ -769,6 +769,17 @@
 # Re-baselined note 72 (2026-12-25): export gained --no-merge for DEL/SQL parallel runs. Each shard is written directly to <stem>.partNNNN<ext> with its own DEL header and its own complete snappy/zstd frame, and <output>.manifest records ordered parts plus row/byte totals; no second-pass merge is performed. --threads 1 and --format parquet are usage errors (exit 2); a runtime fallback to single-threaded writes the ordinary --output file with a warning. Default merge output stays byte-identical: uncompressed shards use a 1 MiB read/write loop (avoiding slow overlayfs copy_file_range), while compressed shards use a 256 KiB bufio plus writerOnly to preserve codec write boundaries. Help text CHANGED: the `## export` body was regenerated verbatim under LC_ALL=C (new example and flag); help_zh_text.go maps the new flag. Existing default artifacts, exit codes, IMEX_* env and server statements are unchanged. Y-档 minor, pending release.
 # Re-baselined note 73: export --no-merge no longer writes an <output>.manifest part list; each shard still lands directly as a standalone <stem>.partNNNN<ext> file with its own header and compression frame, --no-overwrite checks existing parts, and failure cleanup removes the whole part set. The `## export` help line for --no-merge was regenerated verbatim under LC_ALL=C; help_zh_text.go map updated. Default artifacts, exit codes, IMEX_* env and server statements are unchanged.
 # Re-baselined note 69 (2026-12-23): sqlfuzz stratified sampling gained --stratify-order asc|random (default asc, byte-identical to prior releases) and --sample-seed (default 42, 0 = current time) on both `sqlfuzz sample` and `sqlfuzz gen`. In random mode the engine-specific discovery of distinct --stratify-by values is: OceanBase (detected via one `SELECT VERSION()` probe on -E mysql only) uses `SELECT DISTINCT col FROM t SAMPLE(10) SEED(seed) LIMIT k` (plan: LIMIT -> HASH DISTINCT -> TABLE ROW SAMPLE SCAN, bounded result set); MySQL 8.0 rejects SAMPLE syntax (ERROR 1064) and uses `ORDER BY RAND(seed) LIMIT k`; PG/Gauss, DM and MSSQL use RANDOM()/RAND()/NEWID() with LIMIT k. Only the stratum-value discovery SQL changes; the per-stratum `SELECT * WHERE col = ? LIMIT n` extraction and all other sampling semantics stay unchanged. Help text CHANGED: the `## sqlfuzz sample` and `## sqlfuzz gen` bodies were regenerated verbatim under LC_ALL=C (flag list gains --stratify-order and --sample-seed); help_zh_text.go maps both. Exit codes, IMEX_* env, report/compare artifacts and default asc server statements unchanged. Y-档 minor, pending release. See requirements.md 332 and CONTEXT.md.
+# Re-baselined note 74 (2026-12-30): -h no longer means help anywhere (it was
+# easily mistaken for --host). Commands that own --host keep -h for it and -?
+# for help (unchanged); every command without --host now accepts only the long
+# --help, so the help flag has no shorthand. `-h` on those commands is rejected
+# with "-h is not defined on <command> (use --help for help)" (root also carries
+# the missing-subcommand hint) and exit 2. Ten sections changed by exactly that
+# one help-flag line (the prefix keeps the column width): compare, list, show,
+# root, sqlfuzz, sqlfuzz cmp, sqlfuzz report, catalog, compare catalog and
+# compare profile; help_zh_text.go needs no change because the "help for <name>"
+# description text is unchanged. No option, artifact, exit code, IMEX_* env or
+# server statement changed. Y-档 minor, pending release. See requirements.md 345.
 
 ## compare
 
@@ -821,7 +832,7 @@ Available Commands:
   view            Compare two view definitions (normalised text)
 
 Flags:
-  -h, --help   help for compare
+      --help   help for compare
 
 Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
@@ -1600,7 +1611,7 @@ Available Commands:
   views            List views
 
 Flags:
-  -h, --help   help for list
+      --help   help for list
 
 Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
@@ -2004,7 +2015,7 @@ Available Commands:
   view            Show the definition of one view
 
 Flags:
-  -h, --help   help for show
+      --help   help for show
 
 Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
@@ -2342,7 +2353,7 @@ Available Commands:
 Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
       --error-stack       Print full error call stack on failure (also enabled via IMEX_ERROR_STACK=1)
-  -h, --help              help for imex
+      --help              help for imex
       --no-sql-tag        Do not prepend the /* imex:<commit> */ comment to statements (also IMEX_NO_SQL_TAG=1)
 
 Use "imex [command] --help" for more information about a command.
@@ -2388,7 +2399,7 @@ Available Commands:
   sample, samp  Sample values/columns from a database into a reusable JSON snapshot
 
 Flags:
-  -h, --help   help for sqlfuzz
+      --help   help for sqlfuzz
 
 Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
@@ -2664,7 +2675,7 @@ Aliases:
 
 Flags:
       --fail-on-diff          Exit 3 when any difference is found (CI gate)
-  -?, --help                  help for compare
+      --help                  help for compare
       --latency-ratio float   Flag statements where right took >= N times left as a perf note (0 = off)
       --left-report string    Left side's JSONL report from sqlfuzz run (required)
       --log-format string     Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
@@ -2731,7 +2742,7 @@ Aliases:
 Flags:
       --env-note string       Optional one-line environment note under the title
       --fail-on-diff          Exit 3 when any difference is found (CI gate)
-  -?, --help                  help for report
+      --help                  help for report
   -i, --input-dir string      Root directory with one subdirectory per XML case (required)
       --json-dump string      Also dump collected data as JSON to this file (default: off)
       --latency-ratio float   Flag statements where right took >= N times left as a perf note (0 = off)
@@ -2784,7 +2795,7 @@ Available Commands:
   snapshot, snap Capture a database object snapshot to JSONL
 
 Flags:
-  -h, --help   help for catalog
+      --help   help for catalog
 
 Global Flags:
       --echo-sql-values   Echo real row values in failed SQL and db interaction logs, not redacted tags (also IMEX_ECHO_SQL_VALUES=1)
@@ -2857,7 +2868,7 @@ Aliases:
 
 Flags:
       --fail-on-diff        Exit with code 3 when any object changed
-  -h, --help                help for catalog
+      --help                help for catalog
       --log-format string   Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
   -m, --messages string     Log/error file; the report still goes to stdout or --output
       --no-overwrite        Refuse to overwrite an existing --output file
@@ -2940,7 +2951,7 @@ Aliases:
 
 Flags:
       --fail-on-diff        Exit with code 3 when any difference is found
-  -h, --help                help for profile
+      --help                help for profile
       --log-format string   Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
   -m, --messages string     Log/error file; the report still goes to stdout or --output
       --no-overwrite        Refuse to overwrite an existing --output file

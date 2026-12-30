@@ -46,6 +46,7 @@ exits 3 when any difference is found.`,
 	f.BoolVar(&cfg.ShowSame, "show-same", false, "Also list unchanged tables")
 	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false, "Exit with code 3 when any difference is found")
 	registerOfflineLogFlags(f, "report")
+	registerLongOnlyHelp(cmd)
 	return cmd
 }
 

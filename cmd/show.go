@@ -65,6 +65,7 @@ falls back to OUTLINE_CONTENT (outlines created by SQL_ID).`,
 	for _, kind := range show.Kinds() {
 		showCmd.AddCommand(newShowKindCmd(kind))
 	}
+	registerLongOnlyHelp(showCmd)
 	return showCmd
 }
 

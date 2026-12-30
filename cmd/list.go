@@ -81,6 +81,7 @@ OceanBase 3.x reads oceanbase.gv$outline, 4.x reads oceanbase.DBA_OB_OUTLINES.`,
 		}),
 		newListObjectCmd(list.ObjectOutlines, "List execution plan outlines", nil),
 	)
+	registerLongOnlyHelp(listCmd)
 	return listCmd
 }
 

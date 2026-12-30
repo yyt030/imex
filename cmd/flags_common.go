@@ -66,7 +66,8 @@ func engineUsage() string {
 // passes no output targets and therefore gets no --output/--no-overwrite.
 func registerConnFlags(f *pflag.FlagSet, cfg *config.Config, o connFlagOpts) {
 	// Every command that owns a connection uses -h for --host, so help is
-	// re-registered under -?. The parent list/show commands keep cobra's -h.
+	// registered under -?. Commands without a host flag use long-only --help
+	// (registerLongOnlyHelp), so -h never means help anywhere in the CLI.
 	f.BoolP("help", "?", false, o.HelpLabel)
 
 	f.StringVarP(&cfg.Engine, "engine", "E", "", engineUsage())

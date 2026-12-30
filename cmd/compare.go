@@ -66,6 +66,7 @@ connect to either database. Pick one of the subcommands to run a comparison.`,
 	for _, kind := range definitionKinds {
 		cmd.AddCommand(newCompareDefinitionCmd(kind))
 	}
+	registerLongOnlyHelp(cmd)
 	return cmd
 }
 

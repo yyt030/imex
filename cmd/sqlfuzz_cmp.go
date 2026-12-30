@@ -55,12 +55,12 @@ gate); otherwise it exits 0 and only writes the analysis.`,
 		},
 	}
 	registerSqlfuzzCmpFlags(cmd, cfg)
+	registerLongOnlyHelp(cmd)
 	return cmd
 }
 
 func registerSqlfuzzCmpFlags(cmd *cobra.Command, cfg *config.SqlfuzzCmpConfig) {
 	f := cmd.Flags()
-	f.BoolP("help", "?", false, "help for compare")
 	f.StringVar(&cfg.LeftReport, "left-report", "", "Left side's JSONL report from sqlfuzz run (required)")
 	f.StringVar(&cfg.RightReport, "right-report", "", "Right side's JSONL report from sqlfuzz run (required)")
 	f.StringVarP(&cfg.Output, "output", "o", "", "Write the analysis to this file (default: stdout)")

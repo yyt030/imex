@@ -976,13 +976,14 @@ func TestCLIImportKeepsPipelineOptionsWithThreads(t *testing.T) {
 // attached to "unknown shorthand flag" on the list/show parents. Those commands
 // own no connection flags, so -h/-u/-p/-P given without an object subcommand
 // used to fail with a bare pflag message that blamed the wrong letter ("-hxx"
-// reported 'x', because on the parent -h is Cobra's bool help flag). Leaves,
-// root and non-dispatch commands must keep the original message untouched. The
-// hint must enumerate the parent's valid objects, in registry order.
+// reported 'x', because on the parent -h is Cobra's bool help flag). Now the
+// parents accept only --help, so -h is rejected by name instead. Leaves and
+// non-dispatch commands must keep their own messages untouched. The hint must
+// enumerate the parent's valid objects, in registry order.
 func TestDispatchParentExplainsConnectionShorthands(t *testing.T) {
 	const hint = "needs an object subcommand"
-	// The command tree is package-level and flag values survive Execute(). A
-	// "-h" parsed as the parent's bool help flag leaves help=true behind, and
+	// The command tree is package-level and flag values survive Execute(). The
+	// long --help flag is a bool whose value stays true after one case, and
 	// resetChangedFlags only clears Changed, so later tests would print help
 	// instead of running the command. Restore every flag to its default value
 	// between cases and on the way out.
@@ -1036,8 +1037,13 @@ func TestDispatchParentExplainsConnectionShorthands(t *testing.T) {
 			if got := strings.Contains(err.Error(), hint); got != tc.wantHint {
 				t.Errorf("hint present = %v, want %v; error = %q", got, tc.wantHint, err.Error())
 			}
-			if tc.wantHint && !strings.Contains(err.Error(), "unknown shorthand flag") {
-				t.Errorf("original pflag message must be preserved, got %q", err.Error())
+			if tc.wantHint {
+				// -h is now rejected by name; other unknown shorthands keep
+				// pflag's original wording before the hint.
+				if !strings.Contains(err.Error(), "unknown shorthand flag") &&
+					!strings.Contains(err.Error(), "-h is not defined") {
+					t.Errorf("original pflag message must be preserved, got %q", err.Error())
+				}
 			}
 		})
 	}
@@ -1049,7 +1055,7 @@ func TestDispatchParentExplainsConnectionShorthands(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"list", "-hxx"}, `unknown shorthand flag: 'x' in -xx; imex list needs an object subcommand: databases, schemas, tables, views, columns, indexes, triggers, procedures, functions, events, outlines`},
+		{[]string{"list", "-hxx"}, `-h is not defined on imex list (use --help for help); imex list needs an object subcommand: databases, schemas, tables, views, columns, indexes, triggers, procedures, functions, events, outlines`},
 		{[]string{"show", "-uxx"}, `unknown shorthand flag: 'u' in -uxx; imex show needs an object subcommand: schema, table, view, trigger, event, procedure, function, outline`},
 	}
 	for _, ck := range checks {

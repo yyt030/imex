@@ -52,6 +52,7 @@ objects too. With --fail-on-diff any change exits 3 for CI gating.`,
 	f.BoolVar(&cfg.ShowSame, "show-same", false, "Also list unchanged objects")
 	f.BoolVar(&cfg.FailOnDiff, "fail-on-diff", false, "Exit with code 3 when any object changed")
 	registerOfflineLogFlags(f, "report")
+	registerLongOnlyHelp(cmd)
 	return cmd
 }
 

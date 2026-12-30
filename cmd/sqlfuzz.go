@@ -65,6 +65,7 @@ connect to either database. Pick sample, generate, run, compare or report to run
 	cmd.AddCommand(newSqlfuzzRunCmd())
 	cmd.AddCommand(newSqlfuzzCmpCmd())
 	cmd.AddCommand(newSqlfuzzReportCmd())
+	registerLongOnlyHelp(cmd)
 	return cmd
 }
 

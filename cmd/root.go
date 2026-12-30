@@ -1,14 +1,17 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/imex/internal/common"
 	"github.com/imex/internal/list"
 	"github.com/imex/internal/show"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var (
@@ -73,6 +76,14 @@ var versionCmd = &cobra.Command{
 		fmt.Printf("Build time: %s\n", common.BuildTime)
 		fmt.Printf("Go version: %s\n", common.GoVersion)
 	},
+}
+
+// registerLongOnlyHelp gives cmd a --help flag with no -h shorthand. Commands
+// that own a connection already assign -h to --host and register -? for help
+// (see registerConnFlags); every other command accepts only --help, so -h never
+// means help anywhere in the CLI where it could be mistaken for a host option.
+func registerLongOnlyHelp(c *cobra.Command) {
+	c.Flags().Bool("help", false, "help for "+c.Name())
 }
 
 func init() {
@@ -159,7 +170,15 @@ func init() {
 	rootCmd.AddCommand(versionCmd)
 	rootCmd.AddCommand(newCompareCmd())
 	// newSqlfuzzCmd is added by sqlfuzz.go's init(), like encryptCmd.
-	// encryptCmd is added by encrypt.go's init()
+	// encryptCmd is added by encrypt.go's init(), like sqlfuzzCmd.
+	rootCmd.InitDefaultHelpCmd()
+	registerLongOnlyHelp(rootCmd)
+	registerLongOnlyHelp(versionCmd)
+	for _, sub := range rootCmd.Commands() {
+		if sub.Name() == "help" {
+			registerLongOnlyHelp(sub)
+		}
+	}
 }
 
 // flagErrorUsage turns a pflag parsing failure into a usage error (exit 2).
@@ -168,10 +187,85 @@ func init() {
 // owns no connection flags, they live on the object subcommands. So the
 // concrete thing missing is that object subcommand, not a flag value.
 func flagErrorUsage(c *cobra.Command, err error) error {
-	if isDispatchParent(c) && strings.Contains(err.Error(), "unknown shorthand flag") {
+	// pflag falls back to help when -h is not a registered shorthand, even when
+	// --help itself is long-only. Replace that bare "pflag: help requested"
+	// with a message naming the command and the long help option.
+	if errors.Is(err, pflag.ErrHelp) {
+		return shortHelpRejected(c)
+	}
+	msg := err.Error()
+	if isDispatchParent(c) && strings.Contains(msg, "unknown shorthand flag") {
 		return common.Usagef("%v; %s", err, dispatchParentHint(c))
 	}
+	if c == rootCmd && isUnknownFlagMessage(msg) {
+		return common.Usagef("%v; %s", err, rootSubcommandHint())
+	}
 	return common.Usagef("%v", err)
+}
+
+// shortHelpRejected explains that -h is not defined on c. Only commands that
+// own --host give -h a meaning; every other command accepts --help alone, so
+// after this message -h never silently means help and never looks like a host.
+// Dispatch parents still append their missing-object hint.
+func shortHelpRejected(c *cobra.Command) error {
+	if c == rootCmd {
+		return common.Usagef("-h is not defined on %s; %s", c.CommandPath(), rootSubcommandHint())
+	}
+	msg := fmt.Sprintf("-h is not defined on %s (use --help for help)", c.CommandPath())
+	if isDispatchParent(c) {
+		return common.Usagef("%s; %s", msg, dispatchParentHint(c))
+	}
+	return common.Usagef("%s", msg)
+}
+
+// isUnknownFlagMessage matches pflag's two unknown-option messages: "unknown
+// flag" for long flags and "unknown shorthand flag" for single-letter ones.
+func isUnknownFlagMessage(msg string) bool {
+	return strings.Contains(msg, "unknown flag") || strings.Contains(msg, "unknown shorthand flag")
+}
+
+// rootSubcommandHint explains the root command's commonest misuse: putting
+// connection or query flags before any subcommand. On the imex root, -h is not
+// defined at all (only --help is), so "-h18.1.1.1" reports 'h' as an unknown
+// shorthand rather than the old confusing '1'. Kept to one clause and one
+// runnable example, like dispatchParentHint.
+func rootSubcommandHint() string {
+	return fmt.Sprintf("imex needs a subcommand first (available: %s); -h/--host and -q/--query belong after it (use --help for help), for example: imex export -h <host> -u <user> -p <password> -D <db> -o <file> -q 'SELECT ...'",
+		strings.Join(rootSubcommandNames(), ", "))
+}
+
+// rootSubcommandNames lists the visible operational subcommands in the same
+// alphabetical order the root help prints. "help" is left out: cobra adds it
+// lazily during Execute, and a user who needs it is already looking at --help.
+func rootSubcommandNames() []string {
+	names := make([]string, 0, len(rootCmd.Commands()))
+	for _, sub := range rootCmd.Commands() {
+		if sub.Hidden || sub.Name() == "help" {
+			continue
+		}
+		names = append(names, sub.Name())
+	}
+	sort.Strings(names)
+	return names
+}
+
+// isRootUnknownCommand matches cobra's legacyArgs error for an unmatched first
+// positional on the root search. Errors carrying "Did you mean this?" are left
+// alone: cobra already suggests the right subcommand and appending a hint after
+// the suggestion list would land on a separate line.
+func isRootUnknownCommand(err error) bool {
+	msg := err.Error()
+	return strings.HasPrefix(msg, "unknown command ") && strings.HasSuffix(msg, `for "imex"`)
+}
+
+// decorateRootError appends rootSubcommandHint to a root-level unknown-command
+// failure. Such errors come from cobra's Find phase, before flags are parsed,
+// so they never reach flagErrorUsage.
+func decorateRootError(err error) error {
+	if err != nil && isRootUnknownCommand(err) {
+		return common.Usagef("%v; %s", err, rootSubcommandHint())
+	}
+	return err
 }
 
 // isDispatchParent matches commands that only dispatch to object subcommands:
@@ -227,7 +321,7 @@ func Execute() error {
 	// second Execute in the same process (tests) starts clean.
 	restore := localizeHelp(rootCmd)
 	defer restore()
-	err := rootCmd.Execute()
+	err := decorateRootError(rootCmd.Execute())
 	// A compare --fail-on-diff result is a successful run whose report simply
 	// found real differences; it is not a command failure. main.go turns it
 	// into exit code 3, but logging it as "command failed" would mislead the

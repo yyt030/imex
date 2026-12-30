@@ -73,12 +73,12 @@ database.
 		},
 	}
 	registerSqlfuzzReportFlags(cmd, cfg)
+	registerLongOnlyHelp(cmd)
 	return cmd
 }
 
 func registerSqlfuzzReportFlags(cmd *cobra.Command, cfg *config.SqlfuzzReportConfig) {
 	f := cmd.Flags()
-	f.BoolP("help", "?", false, "help for report")
 	f.StringVarP(&cfg.InputDir, "input-dir", "i", "", "Root directory with one subdirectory per XML case (required)")
 	f.StringVarP(&cfg.Output, "output", "o", "sqlfuzz_report.xlsx", "Write the Excel report to this file")
 	f.StringVar(&cfg.Markdown, "markdown", "", "Also write a Markdown summary to this file (default: off)")
