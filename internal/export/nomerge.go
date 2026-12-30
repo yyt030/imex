@@ -13,23 +13,26 @@ import (
 //
 // Both parallel modes name every shard file with the same run tag:
 //
-//	<output>.<pid>.<unix-second>.<idx>
+//	<output>.<pid>.<sec36>.<idx>
 //
-// shardTempFile owns the format. The pid+second tag makes the names unique to
-// one process/run, so two concurrent exports aimed at the same --output never
-// clobber each other's shard files. With --no-merge those files are the final
-// standalone outputs instead of merge scratch: each carries its own DEL header
-// and, under --compress, its own complete compression frame, so it can be
-// handed to import on its own.
+// makeRunTag and shardTempFile own the format: the decimal pid and Base36 start
+// second keep names short while staying unique to one process/run, so two
+// concurrent exports aimed at the same --output never clobber each other's
+// shard files. With --no-merge those files are the final standalone outputs
+// instead of merge scratch: each carries its own DEL header and, under
+// --compress, its own complete compression frame, so it can be handed to import
+// on its own.
 
 // noMergePartFiles lists shard files under output's directory whose names match
-// "<output>.<pid>.<unix-second>.<idx>". When runTag is non-empty (e.g.
-// "12345.1700000000"), only that run's files are returned; otherwise files from
-// every run are included, which is what --no-overwrite checks.
+// "<output>.<pid>.<sec36>.<idx>". When runTag is non-empty (e.g.
+// "12345.tqusak"), only that run's files are returned; otherwise files from
+// every run are included, which is what --no-overwrite checks. Purely decimal
+// run tags from earlier releases are a subset of Base36 and still match.
 //
 // It reads the directory rather than globbing so a path containing glob
-// metacharacters is handled literally, and it only accepts numeric segments —
-// a sibling such as "orders.del.part-notes" is not one of ours.
+// metacharacters is handled literally, and it only accepts digits for the pid
+// and index and Base36 for the time segment — a sibling such as
+// "orders.del.part-notes" is not one of ours.
 func noMergePartFiles(output, runTag string) []string {
 	dir := filepath.Dir(output)
 	prefix := filepath.Base(output) + "."
@@ -53,7 +56,7 @@ func noMergePartFiles(output, runTag string) []string {
 			}
 		} else {
 			fields := strings.Split(rest, ".")
-			if len(fields) != 3 || !allDigits(fields[0]) || !allDigits(fields[1]) || !allDigits(fields[2]) {
+			if len(fields) != 3 || !allDigits(fields[0]) || !allBase36(fields[1]) || !allDigits(fields[2]) {
 				continue
 			}
 		}
@@ -69,6 +72,19 @@ func allDigits(s string) bool {
 	}
 	for i := 0; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func allBase36(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')) {
 			return false
 		}
 	}

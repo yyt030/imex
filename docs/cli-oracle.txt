@@ -781,6 +781,7 @@
 # description text is unchanged. No option, artifact, exit code, IMEX_* env or
 # server statement changed. Y-档 minor, pending release. See requirements.md 345.
 
+# Re-baselined note 77 (2026-12-30): shortened the parallel shard run tag — only the unix second is Base36-encoded, while the process id stays decimal (<output>.<pid>.<sec36>.<idx>, e.g. orders.del.12345.tqusel.0), cutting the time segment from 10 to 6 characters with the same uniqueness guarantee. noMergePartFiles accepts Base36 time segments and still recognises legacy decimal run tags. The `## export` help line for --no-merge was regenerated verbatim under LC_ALL=C; help_zh_text.go map updated. Exit codes, IMEX_* env and server statements are unchanged.
 # Re-baselined note 76 (2026-12-30): unified parallel shard naming — --no-merge now writes the same <output>.<pid>.<unix-second>.<idx> files as the default merge mode's temporary shards (via shardTempFile), replacing <stem>.partNNNN<ext>; --no-overwrite still checks any earlier run for the same --output, while failure cleanup removes only the current run's run tag so concurrent exports do not clobber each other. The `## export` help line for --no-merge was shortened and regenerated verbatim under LC_ALL=C; help_zh_text.go map updated. Exit codes, IMEX_* env and server statements are unchanged.
 # Re-baselined note 75 (2026-12-30): shortened the --shard-rows and --max-shard-ranges help descriptions (they were 249 and 206 bytes per help line, well past the 118-byte oracle norm). --shard-rows is now "Target rows per shard (0 = default; --threads>1 only)" and --max-shard-ranges is "Hard cap on parallel export ranges (--threads>1 only)"; both lines stay under 118 bytes. The `## export` section was regenerated verbatim under LC_ALL=C; help_zh_text.go maps updated. Detailed semantics remain documented in README and requirements.md. No option, artifact, exit code, IMEX_* env or server statement changed.
 
@@ -1481,7 +1482,7 @@ Flags:
       --log-level string                Log level (debug/info/warn/error) (default "info")
       --max-shard-ranges int            Hard cap on parallel export ranges (--threads>1 only) (default 64)
   -m, --messages string                 Redirect the command log to this file; with it, nothing is printed to stderr
-      --no-merge                        With --threads>1, keep one file per shard (<output>.<pid>.<unix-second>.<idx>) (not with --format parquet)
+      --no-merge                        With --threads>1, keep one file per shard (<output>.<pid>.<sec36>.<idx>) (not with --format parquet)
       --no-overwrite                    Refuse to overwrite an existing output file (default: overwrite)
   -o, --output string                   Output file path (required)
   -p, --password string                 Database password (also IMEX_PASSWORD)

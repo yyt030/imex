@@ -755,9 +755,9 @@ func (e *Exporter) exportParallel(ctx context.Context, startTime time.Time) erro
 			"pipeline_buffer", e.config.PipelineBuffer,
 			"applies_to", "single-threaded export only")
 	}
-	// Every run gets a unique tag from its PID and start second, so two
-	// processes exporting to the same destination never share scratch names.
-	runTag := fmt.Sprintf("%d.%d", os.Getpid(), startTime.Unix())
+	// Every run gets a unique tag from its decimal PID and Base36 start second,
+	// so two processes exporting to the same destination never share scratch names.
+	runTag := makeRunTag(os.Getpid(), startTime.Unix())
 	if e.config.NoMerge {
 		common.Logger.Info("parallel export writes one standalone file per shard",
 			"shards", plan.numRanges, "run_tag", runTag)
@@ -1215,11 +1215,36 @@ func (e *Exporter) createShardConnection(workerID, shardIdx int) (*sql.DB, error
 	return db, nil
 }
 
-// shardTempFile is the per-shard scratch file path, named
-// "<output>.<pid>.<unix-second>.<idx>". The pid+second tag makes the scratch
-// names unique to one process/run, so two concurrent exports aimed at the same
-// destination never clobber each other's shards. The trailing range index is
-// what lets the merge concatenate them in key order.
+// makeRunTag joins the decimal process id and the Base36 start second with a
+// dot (e.g. "12345.tqusak" for pid 12345 at epoch 1798625468). Base36 shrinks
+// the 10-digit second to 6 characters while keeping the exact same uniqueness
+// guarantee as the decimal "<pid>.<unix-second>" form.
+func makeRunTag(pid int, unixSec int64) string {
+	return fmt.Sprintf("%d.%s", pid, base36(uint64(unixSec)))
+}
+
+const base36Alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+func base36(n uint64) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [13]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = base36Alphabet[n%36]
+		n /= 36
+	}
+	return string(buf[i:])
+}
+
+// shardTempFile is the per-shard file path, named "<output>.<run-tag>.<idx>".
+// The pid+second tag makes the names unique to one process/run, so two
+// concurrent exports aimed at the same destination never clobber each other's
+// shards. With --no-merge these files are the final standalone outputs; in the
+// default mode they are merge scratch. The trailing range index is what lets
+// the merge concatenate them in key order.
 func shardTempFile(output, runTag string, idx int) string {
 	return fmt.Sprintf("%s.%s.%d", output, runTag, idx)
 }

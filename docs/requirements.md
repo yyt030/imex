@@ -111,7 +111,7 @@ imex export [连接选项] [导出选项] [修饰选项] --query "<SELECT SQL>"
 | `--blob-encoding` | | 二进制列编码三态：`auto`（默认，由引擎与字符集判定）、`hex`（强制 `0x` 十六进制字面量）、`raw`（强制原始透传，非 utf8mb4 下可能损坏并打印 WARN）；作用于 DEL/SQL 文本格式，`--format parquet` 下显式传入报退出码 2，非法值报 `invalid --blob-encoding ...` 退出码 2；`raw` 在 pg/dm 引擎下连库前被拒绝（NUL 字节安全）。合并自原 `--hex-blob`／`--no-hex-blob` 两个互斥布尔，三态取值与旧产物逐字等价，见变更记录 175 | `auto` | 否 |
 | `--compress` | | 统一压缩选项（`none` / `snappy` / `zstd`，见 5.3），含义随 `--format` 分派：DEL/SQL 为**文件级压缩帧**（整个流 header＋分片＋footer 共用一帧，并行与单线程产物逐字节相同；支持 zstd 与 snappy），Parquet 为**页压缩 codec**（写进 footer，读端按 footer 自解码）。导入侧 DEL/SQL 按显式值或 `.zst`/`.snz` 后缀解压，Parquet 接受但忽略（codec 从 footer 自读）。默认 `none` 保持既有产物逐字节不变。旧 `--parquet-compression` 已移除 | `none`（导出）/ 自动按后缀（导入） | 否 |
 | `--threads` | | 并行导出线程数（1=不并行，范围 1–256） | `1` | 否 |
-| `--no-merge` | | 并行导出时不为每个分片生成临时文件后再合并，而是把每片直接以 `<output>.<pid>.<unix-second>.<idx>`（与默认合并临时分片同名）写成可独立导入的最终文件；仅 DEL/SQL 可用，要求 `--threads>1`，Parquet 或单线程组合为用法错误退出 2；运行时若回退单线程则写普通 `-o` 文件并记 warn | `false` | 否 |
+| `--no-merge` | | 并行导出时不为每个分片生成临时文件后再合并，而是把每片直接以 `<output>.<pid>.<sec36>.<idx>`（仅 unix 秒 Base36 编码、pid 保持十进制，与默认合并临时分片同名）写成可独立导入的最终文件；仅 DEL/SQL 可用，要求 `--threads>1`，Parquet 或单线程组合为用法错误退出 2；运行时若回退单线程则写普通 `-o` 文件并记 warn | `false` | 否 |
 | `--shard-key` | | 分片键列名（空=自动检测主键/唯一键；**只有并行导出读取并校验它**：显式给出的列在表里不存在时为用法错误、退出码 2，自动检测失败仍回落单线程；`--threads 1` 或回落到单线程时该值不起作用，运行记 `warn` 并在配置记录标 `shard_key_ignored=true`） | 空 | 否 |
 | `--snapshot-consistency` | | 读连接在取数前是否先开启一致性快照；默认关闭＝一条隔离级别语句都不发（MySQL 两步、pg／gauss 与 dm 各一步，逐引擎语句见 2.1.11／2.1.12 与本条末尾的取证），给出后恢复旧行为，语句数 `2×(1+分片数)`（`--threads 4` 实测 18 条） | 关 | 否 |
 | `--log-level` | | 日志级别（debug/info/warn/error） | `info` | 否 |
@@ -1389,8 +1389,8 @@ message schema {
 2. 检测分片键（主键 > 唯一键 > 用户指定 --shard-key）
 3. 生成分片范围（默认段数为 min(2×threads, --max-shard-ranges)，上限 64；优先 EXPLAIN 估行 + keyset 探针，不可用才回落值域等宽，见 7.2.1）
 4. 恰好 workers 个 worker 从共享游标按段序领取分片，每段独立连接、独立查询，直接把序列化结果写入自己的文件
-   - 默认模式写 `<output>.<pid>.<unix-second>.<idx>` 临时分片文件
-   - --no-merge 写 `<output>.<pid>.<unix-second>.<idx>` 最终分片文件（与默认模式临时分片共用 shardTempFile）；每片写自己的 DEL 表头，压缩时各用一个完整文件级压缩帧
+   - 默认模式写 `<output>.<pid>.<sec36>.<idx>` 临时分片文件（仅 unix 秒 Base36 编码、pid 保持十进制，见下节）
+   - --no-merge 写 `<output>.<pid>.<sec36>.<idx>` 最终分片文件（仅 unix 秒 Base36 编码、pid 保持十进制，与默认模式临时分片共用 shardTempFile）；每片写自己的 DEL 表头，压缩时各用一个完整文件级压缩帧
    - 分片读完自己的全部行之后立刻关闭 rows 与该分片连接（--snapshot-consistency 打开时即结束该快照），再写页脚并关闭本片文件
 5. 全部分片完成后按 result 中的段序号整理结果，而不是按 worker 完成时间排序
 6. 默认模式合并：header → 各分片正文 → footer 写到 `<output>.<run>.sum`，成功后 rename 到 --output，再删除分片临时文件
@@ -1403,10 +1403,10 @@ message schema {
 **默认模式为什么仍写临时文件（`exporter.go`）：** 并行分片完成顺序不确定，而最终 DEL/SQL 必须按分片序号拼接；压缩格式还要求整个文件共用一个压缩帧。当前实现让每个 worker 直接写自己的临时文件，消除旧 `shardPipe` 的有界队列与跨分片头部阻塞，代价是每个字节落盘两次、峰值需要约两倍输出空间。`--no-merge` 正是为避免这次二次 I/O：每片直接成为最终文件，跳过合并阶段。两种模式都保持「要么完整、要么没有」：默认合并先写 `.sum` 再 rename；`--no-merge` 在全部分片成功后直接交付，任一分片失败只清理本轮 run tag 的分片。
 
 **`--no-merge` 产物契约：**
-- 命名：`orders.del` → `orders.del.<pid>.<unix-second>.0`、`orders.del.<pid>.<unix-second>.1`……；与默认合并模式的临时分片格式完全一致（`shardTempFile`），每轮 run tag 唯一，同时指向同一 `-o` 的并发导出互不覆盖。
+- 命名：`orders.del` → `orders.del.<pid>.<sec36>.0`、`orders.del.<pid>.<sec36>.1`……（如 `orders.del.12345.tqusel.0`）；`makeRunTag` 仅将 unix 秒以 Base36 编码，时间段由 10 位十进制缩到 6 位，pid 保持十进制，与默认合并模式的临时分片格式完全一致（`shardTempFile`），每轮 run tag 唯一，同时指向同一 `-o` 的并发导出互不覆盖。
 - 每个 part 都是完整文件：DEL 在 `--header on` 时各自带表头；SQL 各自形成可独立导入的完整 INSERT 集合（`--extended-insert` 的攒批在本片内闭合）；snappy/zstd 各自生成完整压缩帧，不能用“把所有 part 的压缩字节直接拼接”的方式合并。
-- `--no-overwrite` 同时检查同 `-o` 已有任意轮次的分片（匹配 `<output>.<digits>.<digits>.<digits>`）和 `-o` 本身；后者用于防止运行时回退单线程后覆盖已有单文件。
-- 失败时只删除本轮 run tag 的分片（`<output>.<runTag>.<idx>`），不触碰并发进程或此前轮次的文件；成功时无残留清理。扫描目录时只接受纯数字段，不碰 `orders.del.part-notes` 等兄弟文件。
+- `--no-overwrite` 同时检查同 `-o` 已有任意轮次的分片（匹配 `<output>.<digits>.<base36>.<digits>`；旧版十进制 run tag 是 Base36 子集，仍可识别）和 `-o` 本身；后者用于防止运行时回退单线程后覆盖已有单文件。
+- 失败时只删除本轮 run tag 的分片（`<output>.<runTag>.<idx>`），不触碰并发进程或此前轮次的文件；成功时无残留清理。扫描目录时 pid 段与段号只接受纯数字、时间秒段接受 `[0-9a-z]`，不碰 `orders.del.part-notes` 等兄弟文件。
 - 仅支持 DEL/SQL；`--format parquet` 与 `--threads 1` 均在连接前拒绝（exit 2）。`--threads>1` 的请求若因复杂查询、无可用键或只有一段而回退单线程，则写普通 `-o` 单文件并记 `--no-merge ignored: single-threaded export writes one file` 警告。
 
 **导出的失败与中断语义（两条路径一致）：** 默认模式任一分片或合并失败时，删除本轮分片临时文件与未提交的 `.sum`，不会让半截文件占用最终 `--output`；`--no-merge` 失败时删除本轮 run tag 的分片。单线程路径在 `os.Create` 之后注册 `removeIncompleteOutput`，创建前失败（查询报错、`--no-overwrite` 命中已有文件）不会误删用户原有文件。注意：程序未安装信号处理器，`SIGINT`/`SIGTERM` 仍会直接终止进程，默认模式可能留下分片临时文件或 `.sum`，`--no-merge` 可能留下未完成的本轮分片集合，消费者不应把该集合视为完整产物。
@@ -2437,3 +2437,5 @@ imex import -h 127.0.0.1 -u root -p pass -D mydb \
 | 347 | 帮助文案瘦身：用户指出 `--shard-rows` 与 `--max-shard-ranges` 的 `--help` 说明过长（单行 249／206 字节）。`cmd/export_flags.go` 将 `--shard-rows` 缩为 `Target rows per shard (0 = default; --threads>1 only)`、`--max-shard-ranges` 缩为 `Hard cap on parallel export ranges (--threads>1 only)`，两条帮助行分别为 111／106 字节（均在 oracle 118 字节行宽内）；`cmd/help_zh_text.go` 中文映射同步缩短，`docs/cli-oracle.txt` 的 `## export` 段重基线并加 note 75。详细语义仍保留在 README 与需求文档；选项、产物、退出码、`IMEX_*` 与服务端语句均不变。 |
 | 348 | 统一并行分片命名（用户「为啥不统一？no-merge也按照这个」→ 选择「完全按临时分片格式」）：`--no-merge` 与默认合并模式统一使用 `<output>.<pid>.<unix-second>.<idx>`（`shardTempFile`），取代 `<stem>.partNNNN<ext>`。**代码**：`internal/export/nomerge.go` 删除 `splitOutputName`/`shardPartFile`/`removeStaleNoMergeParts`，改为按 runTag 过滤的 `noMergePartFiles(output, runTag)`（空 runTag 匹配任意轮次供 `--no-overwrite` 检查，非空只匹配本轮）；`exporter.go` 两种模式共用 `shardTempFile`，失败与 `finishNoMerge` 缺片时只清理本轮 runTag 分片，使并发导出互不覆盖。`cmd/export_flags.go`、`cmd/help_zh_text.go` 同步帮助文案并顺带缩短 `--no-merge` 行至 146 B；`docs/cli-oracle.txt` `## export` 重基线并加 note 76；README 与本节能同步。测试：`internal/export/nomerge_test.go` 与 `test/integration/nomerge_live_test.go` 改为校验新命名、runTag 一致性与并发轮次隔离。契约面：面①帮助文本变（oracle 重基线），面②产物文件名变、服务端可见 SQL 与默认合并产物字节不变，面③退出码、面④ `IMEX_*` 不变 ⇒ Y 档 minor（待发版）。验证：`gofmt`/`git diff --check`/`go vet ./...` 净，`go test -count=1 ./internal/export ./cmd ./test/integration` 过。 |
 | 349 | 发版轮 `v0.105.0`（用户「发版」）：单笔 `release:` 提交收口 348 统一并行分片命名。**版本**：面①帮助文本变（`## export` oracle 重基线、note 76），面② `--no-merge` 产物文件名变（`<stem>.partNNNN<ext>` → `<output>.<pid>.<unix-second>.<idx>`，与默认合并共用 `shardTempFile`），面③退出码、面④ `IMEX_*`、面⑤服务端语句不变 ⇒ Y 档 minor `0.104.0 → 0.105.0`。**记账**：README 归档计数 43→44、横幅 v0.104.0→v0.105.0；CHANGELOG 归档标题/说明同步并新增 v0.105.0 横幅，原 v0.104.0 转为历史横幅；requirements 记录 349。`gofmt`/`git diff --check`/`go vet ./...` 净，`go test -race ./internal/export ./cmd` 与 `go test -count=1 ./...` 全包通过。 |
+| 350 | run tag 缩短（用户「unix秒太长了。怎么办？能缩减吗？」→「unix秒能从2007年开始计算？」→「那就unix秒数转为base36」→「进程号不要动」；2007 纪元仅使十进制 10→9 位、叠加 Base36 仍为 6 位无额外收益，故保留 1970 纪元）：`makeRunTag(pid, unixSec)` 保持 pid 十进制，仅将 unix 秒编为 Base36（如 `12345.1798625468` → `12345.tqusak`，时间段 10→6 位），`shardTempFile` 路径统一为 `<output>.<pid>.<sec36>.<idx>`；`noMergePartFiles` 的 pid 段与段号仍只接受数字、时间秒段放开到 `[0-9a-z]`，旧十进制 run tag 作为子集仍可识别。`cmd/export_flags.go`／`help_zh_text.go` 帮助行缩至 140 B，`docs/cli-oracle.txt` `## export` 重基线并加 note 77，README 与本节能同步；单测新增 `TestMakeRunTagBase36` 并改用 Base36 样例（含非数字 pid 拒绝用例），集成用例校验放开。面①帮助文本变、面②产物文件名变，面③退出码/面④ `IMEX_*`/面⑤服务端 SQL 不变 ⇒ Y 档 minor（待发版）。验证：`gofmt`/`git diff --check`/`go vet ./...` 净、全包测试通过。 |
+| 351 | 发版轮 `v0.106.0`（用户「发版」）：单笔 `release:` 提交收口 350 run tag 缩短（仅 unix 秒转 Base36，pid 保持十进制）。**版本**：面①帮助文本变（`## export` oracle 重基线、note 77），面②分片文件名变（`<output>.<pid>.<unix-second>.<idx>` → `<output>.<pid>.<sec36>.<idx>`，时间段 10→6 位），面③退出码、面④ `IMEX_*`、面⑤服务端语句不变 ⇒ Y 档 minor `0.105.0 → 0.106.0`。**记账**：README 归档计数 44→45、横幅 v0.105.0→v0.106.0；CHANGELOG 归档标题/说明同步并新增 v0.106.0 横幅，原 v0.105.0 转为历史横幅；requirements 记录 351。`gofmt`/`git diff --check`/`go vet ./...` 净，`go test -race ./internal/export ./cmd` 与 `go test -count=1 ./...` 全包通过。 |

@@ -16,17 +16,17 @@ import (
 	"github.com/imex/internal/config"
 )
 
-// testRunTag stands in for the pid+unix-second prefix a real export generates.
+// testRunTag stands in for the decimal pid + Base36 second prefix a real export generates.
 const testRunTag = "4242.1700000000"
 
 // TestShardTempFileNameFormat pins the scratch naming contract:
-// "<output>.<pid>.<unix-second>.<idx>" for shards and "<...>.sum" for the
-// single assembly staging file.
+// "<output>.<pid>.<sec36>.<idx>" for shards and "<...>.sum" for the
+// single assembly staging file. The tag itself is produced by makeRunTag.
 func TestShardTempFileNameFormat(t *testing.T) {
-	if got, want := shardTempFile("/data/orders.del", "12345.1700000000", 3), "/data/orders.del.12345.1700000000.3"; got != want {
+	if got, want := shardTempFile("/data/orders.del", "12345.tqusel", 3), "/data/orders.del.12345.tqusel.3"; got != want {
 		t.Errorf("shardTempFile = %q, want %q", got, want)
 	}
-	if got, want := mergeSumFile("/data/orders.del", "12345.1700000000"), "/data/orders.del.12345.1700000000.sum"; got != want {
+	if got, want := mergeSumFile("/data/orders.del", "12345.tqusel"), "/data/orders.del.12345.tqusel.sum"; got != want {
 		t.Errorf("mergeSumFile = %q, want %q", got, want)
 	}
 }

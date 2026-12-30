@@ -68,7 +68,7 @@ func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 				t.Fatalf("expected the fixture to split into >=2 parts, got %v", parts)
 			}
 
-			// Every part shares the same run tag "<pid>.<unix-second>" and uses
+			// Every part shares the same run tag "<pid>.<sec36>" and uses
 			// the same format as the default merge mode's temporary shards.
 			prefix := filepath.Base(output) + "."
 			runTag := ""
@@ -77,7 +77,7 @@ func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 				rest := strings.TrimPrefix(name, prefix)
 				fields := strings.Split(rest, ".")
 				if len(fields) != 3 || fields[2] != strconv.Itoa(i) {
-					t.Fatalf("part[%d] = %q, want %s<pid>.<unix-second>.%d", i, name, prefix, i)
+					t.Fatalf("part[%d] = %q, want %s<pid>.<sec36>.%d", i, name, prefix, i)
 				}
 				tag := fields[0] + "." + fields[1]
 				if runTag == "" {
@@ -161,8 +161,8 @@ func TestLive_NoMergeExportsStandaloneParts(t *testing.T) {
 	}
 }
 
-// listNoMergeParts returns the <output>.<pid>.<unix-second>.<idx> shard files
-// in dir, ordered by numeric shard index (not lexicographic file name).
+// listNoMergeParts returns the <output>.<pid>.<sec36>.<idx> shard
+// files in dir, ordered by numeric shard index (not lexicographic file name).
 func listNoMergeParts(t *testing.T, dir, output string) []string {
 	t.Helper()
 	prefix := filepath.Base(output) + "."
@@ -184,20 +184,22 @@ func listNoMergeParts(t *testing.T, dir, output string) []string {
 		if len(fields) != 3 {
 			continue
 		}
-		allDigits := true
-		for _, f := range fields {
+		valid := true
+		for i, f := range fields {
 			if f == "" {
-				allDigits = false
+				valid = false
 				break
 			}
-			for i := 0; i < len(f); i++ {
-				if f[i] < '0' || f[i] > '9' {
-					allDigits = false
+			for j := 0; j < len(f); j++ {
+				c := f[j]
+				ok := (c >= '0' && c <= '9') || (i < 2 && c >= 'a' && c <= 'z')
+				if !ok {
+					valid = false
 					break
 				}
 			}
 		}
-		if !allDigits {
+		if !valid {
 			continue
 		}
 		idx, err := strconv.Atoi(fields[2])

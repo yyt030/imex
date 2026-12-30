@@ -87,7 +87,7 @@ func registerExportFlags(cmd *cobra.Command) {
 		"Hard cap on parallel export ranges (--threads>1 only)")
 
 	f.BoolVar(&exportCfg.NoMerge, "no-merge", false,
-		"With --threads>1, keep one file per shard (<output>.<pid>.<unix-second>.<idx>)")
+		"With --threads>1, keep one file per shard (<output>.<pid>.<sec36>.<idx>)")
 
 	// Deprecated alias: --min-parallel-rows was renamed to --shard-rows because
 	// the value is the per-shard step, not a minimum. Both write through to the

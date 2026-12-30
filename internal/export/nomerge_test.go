@@ -13,7 +13,25 @@ import (
 	"github.com/imex/internal/config"
 )
 
-const testNoMergeRunTag = "12345.1700000000"
+const testNoMergeRunTag = "12345.tqusak"
+
+func TestMakeRunTagBase36(t *testing.T) {
+	cases := []struct {
+		pid     int
+		unixSec int64
+		want    string
+	}{
+		{12345, 1798625468, "12345.tqusak"},
+		{1, 0, "1.0"},
+		{0, 35, "0.z"},
+		{4194304, 1798625468, "4194304.tqusak"},
+	}
+	for _, tc := range cases {
+		if got := makeRunTag(tc.pid, tc.unixSec); got != tc.want {
+			t.Errorf("makeRunTag(%d, %d) = %q, want %q", tc.pid, tc.unixSec, got, tc.want)
+		}
+	}
+}
 
 func TestNoMergeUsesSharedShardTempFileName(t *testing.T) {
 	cases := []struct {
@@ -22,8 +40,8 @@ func TestNoMergeUsesSharedShardTempFileName(t *testing.T) {
 		idx    int
 		want   string
 	}{
-		{"/data/orders.del", testNoMergeRunTag, 0, "/data/orders.del.12345.1700000000.0"},
-		{"/data/orders.del", testNoMergeRunTag, 12, "/data/orders.del.12345.1700000000.12"},
+		{"/data/orders.del", testNoMergeRunTag, 0, "/data/orders.del.12345.tqusak.0"},
+		{"/data/orders.del", testNoMergeRunTag, 12, "/data/orders.del.12345.tqusak.12"},
 		{"/data/archive.tar.sql", "7.42", 3, "/data/archive.tar.sql.7.42.3"},
 		{"/data/orders", "7.42", 7, "/data/orders.7.42.7"},
 	}
@@ -38,14 +56,16 @@ func TestNoMergePartFilesFiltersAndSorts(t *testing.T) {
 	dir := t.TempDir()
 	output := filepath.Join(dir, "orders.del")
 	for _, name := range []string{
-		"orders.del.12345.1700000000.2",
-		"orders.del.12345.1700000000.10",
-		"orders.del.12345.1700000000.0",
-		"orders.del.99999.1700000001.0", // another run
+		"orders.del.12345.tqusak.2",
+		"orders.del.12345.tqusak.10",
+		"orders.del.12345.tqusak.0",
+		"orders.del.4194304.tqusan.0",   // another run
+		"orders.del.12345.1700000000.0", // legacy decimal run tag stays recognised
 		"orders.del.part-notes",         // non-numeric suffix: not ours
-		"orders.del.12345.1700000000.x", // non-numeric index: not ours
+		"orders.del.abc.tqusak.0",       // non-numeric pid: not ours
+		"orders.del.12345.tqusak.x",     // non-numeric index: not ours
 		"orders.del",                    // the default single-file target
-		"other.del.12345.1700000000.0",
+		"other.del.12345.tqusak.0",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
@@ -54,9 +74,9 @@ func TestNoMergePartFilesFiltersAndSorts(t *testing.T) {
 
 	got := noMergePartFiles(output, testNoMergeRunTag)
 	want := []string{
-		filepath.Join(dir, "orders.del.12345.1700000000.0"),
-		filepath.Join(dir, "orders.del.12345.1700000000.10"),
-		filepath.Join(dir, "orders.del.12345.1700000000.2"),
+		filepath.Join(dir, "orders.del.12345.tqusak.0"),
+		filepath.Join(dir, "orders.del.12345.tqusak.10"),
+		filepath.Join(dir, "orders.del.12345.tqusak.2"),
 	}
 	if len(got) != len(want) {
 		t.Fatalf("noMergePartFiles(runTag) = %v, want %v", got, want)
@@ -66,8 +86,8 @@ func TestNoMergePartFilesFiltersAndSorts(t *testing.T) {
 			t.Errorf("part[%d] = %q, want %q", i, got[i], want[i])
 		}
 	}
-	if all := noMergePartFiles(output, ""); len(all) != 4 {
-		t.Fatalf("noMergePartFiles(all) = %v, want 4 files", all)
+	if all := noMergePartFiles(output, ""); len(all) != 5 {
+		t.Fatalf("noMergePartFiles(all) = %v, want 5 files", all)
 	}
 }
 
@@ -99,7 +119,7 @@ func TestRemoveNoMergeOutputsRemovesOnlyOwnRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	concurrent := shardTempFile(output, "99999.1700000001", 0)
+	concurrent := shardTempFile(output, "4194304.tqusan", 0)
 	if err := os.WriteFile(concurrent, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +161,7 @@ func TestFinishNoMergeKeepsOtherRunsAndWritesNoManifest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	other := shardTempFile(output, "99999.1700000001", 0)
+	other := shardTempFile(output, "4194304.tqusan", 0)
 	if err := os.WriteFile(other, []byte("other"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +212,7 @@ func TestFinishNoMergeDiscardsSetOnMissingShard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	other := shardTempFile(output, "99999.1700000001", 0)
+	other := shardTempFile(output, "4194304.tqusan", 0)
 	if err := os.WriteFile(other, []byte("other"), 0o644); err != nil {
 		t.Fatal(err)
 	}
