@@ -26,7 +26,20 @@ type ParquetWriter struct {
 	// pending buffers rows so the underlying generic writer is invoked in
 	// batches rather than per-row (a single-row Write pays full call overhead).
 	pending []map[string]interface{}
+	// arena holds the copied cell bytes for the current batch. parquet-go copies
+	// every value into its column buffers during writer.Write, so after a flush
+	// the arena and row maps can be reused by the next batch instead of
+	// allocating one []byte and one map per row.
+	arena []byte
+	// freeRows keeps the cleared row maps from the last flush for reuse; the
+	// batch writer only ever needs parquetWriteBatch of them.
+	freeRows []map[string]interface{}
 }
+
+// emptyParquetBytes is a non-nil zero-length payload for an empty string/blob.
+// parquet-go's map writer distinguishes a non-nil empty []byte (empty value)
+// from nil (SQL NULL), so slicing a nil arena must not collapse the two.
+var emptyParquetBytes = []byte{}
 
 // parquetWriteBatch is how many rows to accumulate before handing them to the
 // underlying parquet writer.
@@ -135,10 +148,10 @@ func (p *ParquetWriter) WriteHeader(columns []string) error {
 
 // WriteRow writes a single row to the Parquet file (buffered).
 func (p *ParquetWriter) WriteRow(values []interface{}) error {
-	row := make(map[string]interface{}, len(p.columns))
+	row := p.takeRow()
 	for i, col := range p.columns {
 		if i < len(values) {
-			row[col] = parquetStringValue(values[i])
+			row[col] = p.copyParquetValue(values[i])
 		} else {
 			row[col] = nil
 		}
@@ -154,20 +167,62 @@ func (p *ParquetWriter) WriteRow(values []interface{}) error {
 // round-trip fidelity for empty string/varchar/blob columns. Passing []byte
 // preserves both empty (len==0, non-nil) and null (nil) values distinctly.
 func (p *ParquetWriter) WriteRawRow(values []sql.RawBytes) error {
-	row := make(map[string]interface{}, len(p.columns))
+	row := p.takeRow()
 	for i, col := range p.columns {
 		if i < len(values) && values[i] != nil {
-			// []byte(values[i]) allocates a fresh backing array (values[i] is
-			// the driver's internal buffer that will be reused on next Scan);
-			// the writer must retain the bytes past this call.
-			b := make([]byte, len(values[i]))
-			copy(b, values[i])
-			row[col] = b
+			row[col] = p.copyBytes(values[i])
 		} else {
 			row[col] = nil
 		}
 	}
 	return p.append(row)
+}
+
+// takeRow returns a cleared row map from the last flush, or allocates one.
+func (p *ParquetWriter) takeRow() map[string]interface{} {
+	if n := len(p.freeRows); n > 0 {
+		m := p.freeRows[n-1]
+		p.freeRows = p.freeRows[:n-1]
+		return m
+	}
+	return make(map[string]interface{}, len(p.columns))
+}
+
+// copyBytes copies b into the current batch arena. The driver reuses its scan
+// buffer on the next row, so each cell's bytes must be copied before the next
+// Scan; batching the copies into one growing arena avoids one heap allocation
+// per cell.
+func (p *ParquetWriter) copyBytes(b []byte) []byte {
+	if len(b) == 0 {
+		return emptyParquetBytes
+	}
+	start := len(p.arena)
+	p.arena = append(p.arena, b...)
+	return p.arena[start:len(p.arena)]
+}
+
+// copyParquetValue is parquetStringValue with the cell bytes copied into the
+// batch arena instead of a fresh allocation per value.
+func (p *ParquetWriter) copyParquetValue(val interface{}) interface{} {
+	if val == nil {
+		return nil
+	}
+	switch v := val.(type) {
+	case []byte:
+		if v == nil {
+			return v
+		}
+		return p.copyBytes(v)
+	case string:
+		if len(v) == 0 {
+			return emptyParquetBytes
+		}
+		start := len(p.arena)
+		p.arena = append(p.arena, v...)
+		return p.arena[start:len(p.arena)]
+	default:
+		return p.copyBytes([]byte(fmt.Sprintf("%v", v)))
+	}
 }
 
 // append adds a row to the pending buffer and flushes it once the batch
@@ -180,7 +235,10 @@ func (p *ParquetWriter) append(row map[string]interface{}) error {
 	return nil
 }
 
-// flushPending hands the buffered rows to the underlying writer.
+// flushPending hands the buffered rows to the underlying writer, then recycles
+// the row maps and resets the byte arena. parquet-go's column buffers copy every
+// value during Write, so neither the maps nor the arena slices are referenced
+// once Write returns.
 func (p *ParquetWriter) flushPending() error {
 	if len(p.pending) == 0 {
 		return nil
@@ -188,7 +246,13 @@ func (p *ParquetWriter) flushPending() error {
 	if _, err := p.writer.Write(p.pending); err != nil {
 		return err
 	}
+	for i, row := range p.pending {
+		clear(row)
+		p.freeRows = append(p.freeRows, row)
+		p.pending[i] = nil
+	}
 	p.pending = p.pending[:0]
+	p.arena = p.arena[:0]
 	return nil
 }
 
@@ -200,20 +264,10 @@ func (p *ParquetWriter) WriteFooter() error {
 	return p.writer.Close()
 }
 
-// parquetStringValue converts an arbitrary driver value to a Parquet value.
-// SQL NULL -> nil; strings and byte slices are passed through as []byte so
-// the parquet-go map writer preserves the empty-string case (an empty Go
-// string is silently encoded as null on map[string]interface{} writes).
-func parquetStringValue(val interface{}) interface{} {
-	if val == nil {
-		return nil
-	}
-	switch v := val.(type) {
-	case []byte:
-		return v
-	case string:
-		return []byte(v)
-	default:
-		return []byte(fmt.Sprintf("%v", v))
-	}
+// Release drops the writer's reusable buffers once the file is finished (or
+// the run failed). The writer is not usable afterwards.
+func (p *ParquetWriter) Release() {
+	p.arena = nil
+	p.freeRows = nil
+	p.pending = nil
 }

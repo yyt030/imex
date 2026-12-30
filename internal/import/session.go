@@ -265,6 +265,9 @@ func (s *writeSession) commit() error {
 	common.WarnIfSlow(slowCommitThreshold, "slow commit", time.Since(start),
 		"session", s.label, "rows", rows)
 	s.rowsInTx = 0
+	for _, p := range s.pending {
+		releaseBatchValues(p.values)
+	}
 	s.pending = nil
 	s.pendingBytes = 0
 	return nil

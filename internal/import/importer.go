@@ -1053,7 +1053,7 @@ loop:
 		}
 
 		// 构建批量插入的参数
-		batchValues := make([]interface{}, 0, len(batch.data)*len(columns))
+		batchValues := acquireBatchValues(len(batch.data) * len(columns))
 		for _, row := range batch.data {
 			batchValues = appendRowValues(batchValues, row, imp.projection)
 		}
@@ -1314,7 +1314,7 @@ func (imp *Importer) importParallel(ctx context.Context, reader Reader, columns 
 					continue
 				}
 
-				flat := make([]interface{}, 0, len(batch.data)*len(columns))
+				flat := acquireBatchValues(len(batch.data) * len(columns))
 				for _, row := range batch.data {
 					flat = appendRowValues(flat, row, imp.projection)
 				}

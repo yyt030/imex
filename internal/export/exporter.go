@@ -391,6 +391,8 @@ func (e *Exporter) exportSingle(ctx context.Context, startTime time.Time) (err e
 		return errors.Errorf("unsupported format: %s", e.config.Format)
 	}
 
+	defer releaseWriter(writer)
+
 	// Write header/columns
 	if err := writer.WriteHeader(columns); err != nil {
 		return errors.Wrap(err, "failed to write header")
@@ -1085,6 +1087,7 @@ func (e *Exporter) exportShard(ctx context.Context, workerID int, shardIdx int, 
 	default:
 		return 0, errors.Errorf("unsupported format: %s", e.config.Format)
 	}
+	defer releaseWriter(writer)
 	if standalone {
 		if err := writer.WriteHeader(columns); err != nil {
 			return 0, errors.Wrap(err, "failed to write header")
@@ -1332,6 +1335,7 @@ func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag
 			if err := w.Flush(); err != nil {
 				return errors.Wrap(err, "failed to flush header")
 			}
+			w.Release()
 		}
 	case "sql":
 		tableName, err := e.sqlParser.ExtractTableName(e.config.Query)
@@ -1345,6 +1349,7 @@ func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag
 		if err := w.Flush(); err != nil {
 			return errors.Wrap(err, "failed to flush header")
 		}
+		w.Release()
 		// SQL's footer is buffered INSERT bytes; render it the same way and
 		// append it after all shard data below.
 		var fb bytes.Buffer
@@ -1352,6 +1357,7 @@ func (e *Exporter) mergeShardsToSum(tempFiles []string, columns []string, runTag
 		if err := fw.WriteFooter(); err != nil {
 			return errors.Wrap(err, "failed to render footer")
 		}
+		fw.Release()
 		footer = fb.Bytes()
 	}
 	if compressed {

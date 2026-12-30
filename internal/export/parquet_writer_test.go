@@ -1,8 +1,12 @@
 package export
 
 import (
+	"database/sql"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/parquet-go/parquet-go"
@@ -140,4 +144,93 @@ func TestParquetWriterRejectsUnknownCodec(t *testing.T) {
 	if _, err := NewParquetWriter(f, []string{"id"}, nil, "gzip"); err == nil {
 		t.Fatal("NewParquetWriter accepted an unknown codec: a silent fall back to uncompressed would hide the typo")
 	}
+}
+
+// TestParquetWriterReusesArenaAcrossBatches writes more than one parquetWriteBatch
+// of rows whose values are unique, including empty strings and NULLs. The writer
+// reuses its arena and row maps after every flush; a value that was not copied
+// out of the arena before the reset would surface here as a later row's payload.
+func TestParquetWriterReusesArenaAcrossBatches(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "reuse.parquet")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewParquetWriter(f, []string{"id", "note", "empty", "nullable"}, nil, config.CompressionNone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const total = parquetWriteBatch*2 + 37
+	for i := 0; i < total; i++ {
+		nullable := []byte("blob-" + strconv.Itoa(i))
+		if i%7 == 0 {
+			nullable = nil
+		}
+		if err := w.WriteRawRow([]sql.RawBytes{
+			sql.RawBytes("id-" + strconv.Itoa(i)),
+			sql.RawBytes("payload-" + strconv.Itoa(i) + "-" + strings.Repeat("x", i%31)),
+			sql.RawBytes(""),
+			nullable,
+		}); err != nil {
+			t.Fatalf("write row %d: %v", i, err)
+		}
+	}
+	if err := w.WriteFooter(); err != nil {
+		t.Fatalf("WriteFooter: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	pf, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pf.Close()
+	reader := parquet.NewReader(pf)
+	defer reader.Close()
+
+	buf := make([]parquet.Row, total)
+	n, err := reader.ReadRows(buf)
+	if err != nil && err != io.EOF {
+		t.Fatalf("ReadRows: %v", err)
+	}
+	if n != total {
+		t.Fatalf("rows = %d, want %d", n, total)
+	}
+	colIndex := make(map[string]int)
+	for i, f := range reader.Schema().Fields() {
+		colIndex[f.Name()] = i
+	}
+	for i := 0; i < n; i++ {
+		row := make(map[int]parquet.Value, len(buf[i]))
+		for _, v := range buf[i] {
+			row[v.Column()] = v
+		}
+		wantID := "id-" + strconv.Itoa(i)
+		wantNote := "payload-" + strconv.Itoa(i) + "-" + strings.Repeat("x", i%31)
+		if got := parquetCellText(row[colIndex["id"]]); got != wantID {
+			t.Fatalf("row %d id = %q, want %q", i, got, wantID)
+		}
+		if got := parquetCellText(row[colIndex["note"]]); got != wantNote {
+			t.Fatalf("row %d note = %q, want %q", i, got, wantNote)
+		}
+		if v := row[colIndex["empty"]]; v.IsNull() || len(v.ByteArray()) != 0 {
+			t.Fatalf("row %d empty = %#v, want an empty non-null value", i, v)
+		}
+		if i%7 == 0 {
+			if v, ok := row[colIndex["nullable"]]; ok && !v.IsNull() {
+				t.Fatalf("row %d nullable = %#v, want null", i, v)
+			}
+		} else if got := parquetCellText(row[colIndex["nullable"]]); got != "blob-"+strconv.Itoa(i) {
+			t.Fatalf("row %d nullable = %q", i, got)
+		}
+	}
+}
+
+func parquetCellText(v parquet.Value) string {
+	if v.IsNull() {
+		return "<null>"
+	}
+	return string(v.ByteArray())
 }

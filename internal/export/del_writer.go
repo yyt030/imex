@@ -45,7 +45,7 @@ type DelWriter struct {
 // case every value is treated as an opaque string (legacy behavior).
 func NewDelWriter(w io.Writer, mod *config.DelModifier, writeColumns bool, kinds []common.ColumnKind) *DelWriter {
 	return &DelWriter{
-		bw:         bufio.NewWriterSize(w, 256*1024),
+		bw:         acquireBufioWriter(w),
 		mod:        mod,
 		writeCols:  writeColumns,
 		kinds:      kinds,
@@ -152,6 +152,14 @@ func (d *DelWriter) WriteRawRow(values []sql.RawBytes) error {
 // WriteFooter flushes the buffered writer
 func (d *DelWriter) WriteFooter() error {
 	return d.bw.Flush()
+}
+
+// Release returns the writer's pooled buffers. It is called by the exporter
+// once the file is complete (or failed) and the writer will not be used again.
+func (d *DelWriter) Release() {
+	releaseBufioWriter(d.bw)
+	d.bw = nil
+	d.hexBuf = nil
 }
 
 // writeHex appends the hex encoding of val to the output, reusing the scratch

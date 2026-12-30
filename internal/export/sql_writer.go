@@ -85,10 +85,11 @@ func (s *SQLWriter) SetBooleanFlags(flags []bool) { s.boolFlags = flags }
 // result set as INSERT statements and nothing else.
 func NewSQLWriter(w io.Writer, tableName string, columns []string, statementSize int) *SQLWriter {
 	return &SQLWriter{
-		bw:            bufio.NewWriterSize(w, 256*1024),
+		bw:            acquireBufioWriter(w),
 		tableName:     tableName,
 		columns:       columns,
 		statementSize: statementSize,
+		row:           common.GetBytes(1024),
 	}
 }
 
@@ -299,8 +300,10 @@ func (s *SQLWriter) growBatch(n int) []byte {
 	if size < want {
 		size = want
 	}
-	b := make([]byte, len(s.batch), size)
+	b := common.GetBytes(size)
+	b = b[:len(s.batch)]
 	copy(b, s.batch)
+	common.PutBytes(s.batch)
 	return b
 }
 
@@ -377,6 +380,19 @@ func (s *SQLWriter) WriteFooter() error {
 	}
 
 	return s.bw.Flush()
+}
+
+// Release returns the writer's pooled buffers. Called after WriteFooter once
+// the writer is finished, so the next shard can reuse the 256 KiB bufio buffer
+// and the statement scratch without reallocating them.
+func (s *SQLWriter) Release() {
+	releaseBufioWriter(s.bw)
+	s.bw = nil
+	common.PutBytes(s.batch)
+	s.batch = nil
+	common.PutBytes(s.row)
+	s.row = nil
+	s.colList = nil
 }
 
 // appendSQLValue appends the SQL literal for one value to dst. Numeric columns
