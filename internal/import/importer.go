@@ -301,17 +301,18 @@ func (imp *Importer) Import(ctx context.Context) error {
 	// headers carry the original result-set column names, so an unaliased
 	// expression column exported via --query (e.g. "SELECT 1, name ...")
 	// would otherwise surface as a cryptic server error 1054 during INSERT —
-	// and in replace mode only after the table had already been emptied. Every
+	// and on engines that clear the table first, only after the clear. Every
 	// mode now writes into an existing table, so this pre-flight check applies
 	// to all three formats.
 	if err := imp.validateTargetColumns(ctx, targetColumns); err != nil {
 		return err
 	}
 
-	// insert_update relies on a UNIQUE key to decide insert-vs-update. On a
-	// table without one every ON DUPLICATE KEY clause degenerates to plain
-	// INSERT and re-imports silently duplicate rows, so make that visible
-	// before any data is written.
+	// insert_update and MySQL's REPLACE INTO both rely on a UNIQUE key to decide
+	// insert-vs-update. On a table without one every ON DUPLICATE KEY clause
+	// degenerates to plain INSERT, and REPLACE INTO never replaces a row;
+	// repeated imports then silently duplicate rows, so make that visible before
+	// any data is written.
 	if imp.cfg.Mode == config.ImportModeInsertUpdate {
 		if err := imp.resolveUpsertTarget(ctx); err != nil {
 			return err
@@ -322,12 +323,21 @@ func (imp *Importer) Import(ctx context.Context) error {
 			msg := fmt.Sprintf("table %q has no PRIMARY or UNIQUE key: insert_update mode degenerates to plain INSERT and repeated imports will duplicate rows", imp.cfg.Table)
 			common.Logger.Warn(msg)
 		}
+	} else if imp.cfg.Mode == config.ImportModeReplace && imp.backend().ReplaceIntoVerb() != "" {
+		if n, err := imp.countUniqueKeys(ctx); err != nil {
+			common.Logger.Warn("failed to verify unique keys for replace mode", "error", err)
+		} else if n == 0 {
+			msg := fmt.Sprintf("table %q has no PRIMARY or UNIQUE key: replace mode uses REPLACE INTO without a key to match and repeated imports will duplicate rows", imp.cfg.Table)
+			common.Logger.Warn(msg)
+		}
 	}
 
-	// Handle import modes
-	switch imp.cfg.Mode {
-	case config.ImportModeReplace:
-		// Disable foreign key checks for replace mode, where the engine has a
+	// Engines without REPLACE INTO clear the table first so --mode replace is a
+	// full refresh. MySQL (and its MariaDB / OceanBase dialects) instead sends
+	// batched REPLACE INTO: no full-table DELETE, no secondary-index rebuild for
+	// unchanged keys, and referential checks stay in force for the whole run.
+	if imp.cfg.Mode == config.ImportModeReplace && imp.backend().ReplaceIntoVerb() == "" {
+		// Disable foreign key checks for the clear, where the engine has a
 		// setting for it. PostgreSQL does not: referential integrity there is a
 		// property of each constraint, so the clear runs with checks in force and
 		// a dependent row answers SQLSTATE 23503 rather than coming loose.
@@ -803,8 +813,12 @@ func (imp *Importer) columnInfoFor(ctx context.Context, cols []string) ([]common
 // / unchanged counters using MySQL's affected-rows semantics. Measured against
 // MariaDB with the go driver (no CLIENT_FOUND_ROWS), for a batch of `rows` rows:
 //
-//   - plain INSERT (insert / create modes) and REPLACE (this tool empties the
-//     table first, so every row is a genuine insert): affected == rows.
+//   - plain INSERT (insert mode) and MySQL's REPLACE INTO (--mode replace):
+//     affected == rows on the common path, where each row is a fresh insert
+//     or a REPLACE the server applies in place, so every row is counted as
+//     inserted — matching the older clear-then-insert accounting. A server
+//     that reports 2 for a delete-then-insert replacement is still covered by
+//     the surplus rule below, which charges it to updated.
 //   - INSERT ... ON DUPLICATE KEY UPDATE (insert_update mode): 1 per new row,
 //     2 per existing row whose stored values actually changed, 0 per existing
 //     row set to identical values. So affected = inserted + 2*updated and
@@ -1560,15 +1574,25 @@ func (imp *Importer) buildBatchInsertSQL(columns []string, rowCount int) (string
 		colListLen += 2 * (len(targetColumns) - 1) // ", " between names
 	}
 
+	// MySQL's --mode replace sends REPLACE INTO instead of clearing the table
+	// first; every other engine keeps the plain INSERT after its DELETE.
+	verb := "INSERT INTO"
+	if imp.cfg.Mode == config.ImportModeReplace {
+		if v := be.ReplaceIntoVerb(); v != "" {
+			verb = v
+		}
+	}
+
 	var sb strings.Builder
 	into := be.QuoteIdent(imp.cfg.Table)
-	sb.Grow(len(tag) + 1 + len("INSERT INTO ") + len(into) + len(" (") +
+	sb.Grow(len(tag) + 1 + len(verb) + 1 + len(into) + len(" (") +
 		colListLen + len(") VALUES ") + len(groups) + separators + len(onDup) + len(returning))
 	if tag != "" {
 		sb.WriteString(tag)
 		sb.WriteByte(' ')
 	}
-	sb.WriteString("INSERT INTO ")
+	sb.WriteString(verb)
+	sb.WriteByte(' ')
 	sb.WriteString(into)
 	sb.WriteString(" (")
 

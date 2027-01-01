@@ -432,6 +432,10 @@ func (postgresBackend) UpsertNeedsTarget() bool { return true }
 // silently detached.
 func (postgresBackend) FKCheckToggle() (off, on string) { return "", "" }
 
+// ReplaceIntoVerb is empty: PostgreSQL has no REPLACE INTO, so --mode replace
+// clears the table with DELETE and then inserts.
+func (postgresBackend) ReplaceIntoVerb() string { return "" }
+
 // SnapshotSteps opens the read transaction. PostgreSQL has no
 // START TRANSACTION WITH CONSISTENT SNAPSHOT (it is a MySQL/MariaDB extension),
 // but a plain BEGIN at REPEATABLE READ already gives the same guarantee: the

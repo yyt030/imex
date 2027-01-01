@@ -124,12 +124,21 @@ func (b mysqlBackend) UpsertSuffix(table string, columns, conflictTarget []strin
 // server, which matches whatever unique key a row collides with.
 func (mysqlBackend) UpsertNeedsTarget() bool { return false }
 
-// FKCheckToggle is the pair --mode replace has always sent. MariaDB and MySQL
-// both take it as a session setting; the re-enable is issued on the way out even
-// when the run failed, which is why the caller defers it.
+// FKCheckToggle is the pair a clearing --mode replace sends on engines without
+// REPLACE INTO. MariaDB and MySQL both take it as a session setting; the
+// re-enable is issued on the way out even when the run failed, which is why the
+// caller defers it. MySQL's own --mode replace no longer clears the table, so
+// this pair is no longer emitted for it.
 func (mysqlBackend) FKCheckToggle() (off, on string) {
 	return "SET FOREIGN_KEY_CHECKS=0", "SET FOREIGN_KEY_CHECKS=1"
 }
+
+// ReplaceIntoVerb is what --mode replace uses on MySQL: one batched REPLACE INTO
+// handles both new and conflicting rows without a full-table DELETE, which on
+// InnoDB avoids deleting and rebuilding every secondary-index entry for rows
+// whose indexed values did not change. MariaDB and OceanBase MySQL mode share
+// the same dialect.
+func (mysqlBackend) ReplaceIntoVerb() string { return "REPLACE INTO" }
 
 func (mysqlBackend) SnapshotSteps() []SnapshotStep {
 	return []SnapshotStep{

@@ -1976,3 +1976,13 @@ done
 - **验证**：`gofmt`/`go vet`/`git diff --check` 净，`CGO_ENABLED=1 go test -race ./...` 17 包全绿；MySQL 8.0.46 真机 DEL-none 与 SQL-zstd 每片独立压缩帧/独立导入通过，60 行逐片回读与源表一致，`--no-overwrite` 拒绝覆盖且 manifest 不变；MySQL 8.0.46 + OceanBase CE 4.4.2.1 全量 E2E 165/165 PASS（0 PANIC、0 预期不符）；oracle 48 段中 45 段逐字节一致，剩余 `import`/`exec`/`version` 为既有历史快照漂移。性能实测首轮默认合并 1.79 s → 0.78 s、no-merge 0.75 s，后续轮次受脏页回写影响有波动，不宣称稳定加速比。
 - **记账回填**：上版 v0.101.0 收口真值 `13589bc`（全 `13589bc0ea88c7aa807d4c72bf0e62ee079d4252`）＋轻量 tag `v0.101.0` 已随本轮回填；本版收口真值（release commit hash + 轻量 tag `v0.102.0`）待 push 后随下一轮回填。
 - **状态**：本轮发版收口后更新。
+
+## 发版快照 — v0.107.0（2027-01-01，MySQL 系 `--mode replace` 切 `REPLACE INTO`，Y 档 minor）
+
+- **触发**：用户「那选择性能好的实现」→ 确认卡「MySQL 切 REPLACE INTO」→「发版」。
+- **内容**：`internal/backend/backend.go` 新增 `ReplaceIntoVerb() string`（仅 `mysqlBackend` 返回 `"REPLACE INTO"`，其余四引擎空串、gauss 继承 pg）；`internal/import/importer.go` 的 replace 分支仅在 `ReplaceIntoVerb()==""` 时发 `FKCheckToggle` 与 `deleteTable`，`buildBatchInsertSQL` 在 MySQL replace 时改前缀为 `REPLACE INTO`，无主键/唯一键时写 WARN，更新 `addBatchResult` 计数注释；`cmd/import_flags.go` 与 `cmd/help_zh_text.go` 同步 `--mode` 描述；`docs/cli-oracle.txt` note 78 + `## import` 重基线；README 与 `docs/requirements.md` 2.2.4 模式表、语义段、计数说明同步；新增 `TestReplaceIntoVerb`、`TestBuildBatchInsertSQLReplaceVerb`，更新 `live_mysql_test.go` 的 replace 按键覆盖与计数断言。
+- **实测**：MySQL 8.0.46 全量覆盖 20 万行 / 10 列 / 57 MB、批 1000 单线程，二级索引 0/3/6 个时旧实现 42.54/135.15/183.01 s vs `REPLACE INTO` 15.59/15.73/15.34 s（2.73×/8.59×/11.93×）；收益来自省掉全表 DELETE，限于主键冲突且二级索引键值未变的幂等覆盖场景。
+- **契约**：面①帮助文本变、面⑤ MySQL `--mode replace` 服务端语句变；面②其余产物字节、面③退出码、面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.106.0 → 0.107.0`。
+- **验证**：`gofmt -l .`、`git diff --check`、`go vet ./...` 净，`go test -race -count=1 ./...` 17 包全绿；真机 MySQL 8.0.46 general_log 确认只发 `/* imex:84ab3a8 */ REPLACE INTO`，不再发 `SET FOREIGN_KEY_CHECKS` 与 `DELETE FROM`，导入与重复导入计数验证通过；带 `IMEX_ENGINE=mysql` 的 live 回归 34 PASS / 23 SKIP / 1 FAIL（唯一 FAIL 为既有 `TestLive_ShowCompareKindParity` 帮助行渲染差异，与本轮无关）。
+- **记账回填**：上版 v0.106.0 收口真值 `84ab3a8`（全 `84ab3a8d1a6889197e8711e332402bf680f1ac3a`）＋轻量 tag `v0.106.0` 已随本轮回填；本版收口真值待 push 后随下一轮回填。
+- **状态**：v0.107.0 发版收口后更新。

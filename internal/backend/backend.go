@@ -236,10 +236,18 @@ type Backend interface {
 	UpsertNeedsTarget() bool
 
 	// FKCheckToggle returns the two statements that turn referential checks off
-	// and back on around a --mode replace run, or empty strings for an engine
-	// with no such session setting. The caller emits neither when they are empty:
-	// a run must not log and retry a statement the server cannot parse.
+	// and back on around a --mode replace run that clears the table, or empty
+	// strings for an engine with no such session setting. The caller emits
+	// neither when they are empty: a run must not log and retry a statement the
+	// server cannot parse. Engines with ReplaceIntoVerb do not clear the table
+	// and therefore do not toggle checks either.
 	FKCheckToggle() (off, on string)
+
+	// ReplaceIntoVerb returns the statement verb --mode replace uses to replace
+	// a conflicting row in place, or "" for engines that have no such syntax and
+	// must clear the table with DELETE before inserting. MySQL and its MariaDB /
+	// OceanBase dialects answer "REPLACE INTO"; every other engine answers "".
+	ReplaceIntoVerb() string
 
 	// SnapshotSteps lists, in order, the statements that open a repeatable-read
 	// consistent read on a fresh connection, and the wording the tool has always

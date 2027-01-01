@@ -316,9 +316,22 @@ func TestUpsertSuffix(t *testing.T) {
 	}
 }
 
-// TestFKCheckToggle pins the one session statement pair --mode replace wraps
-// around the clear: MySQL's own two statements, byte for byte, and nothing at all
-// where the engine has no such setting.
+// TestReplaceIntoVerb pins which engines can replace a conflicting row in place
+// instead of clearing the table with DELETE before inserting.
+func TestReplaceIntoVerb(t *testing.T) {
+	if got := Must(EngineMySQL).ReplaceIntoVerb(); got != "REPLACE INTO" {
+		t.Fatalf("mysql ReplaceIntoVerb = %q", got)
+	}
+	for _, e := range []Engine{EnginePG, EngineDM, EngineGauss, EngineMSSQL} {
+		if got := Must(e).ReplaceIntoVerb(); got != "" {
+			t.Errorf("%s ReplaceIntoVerb = %q, want empty (clears the table instead)", e, got)
+		}
+	}
+}
+
+// TestFKCheckToggle pins the one session statement pair a clearing --mode replace
+// wraps around the clear: MySQL's own two statements, byte for byte, and nothing
+// at all where the engine has no such setting.
 func TestFKCheckToggle(t *testing.T) {
 	off, on := Must(EngineMySQL).FKCheckToggle()
 	if off != "SET FOREIGN_KEY_CHECKS=0" || on != "SET FOREIGN_KEY_CHECKS=1" {

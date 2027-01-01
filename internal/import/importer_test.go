@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/imex/internal/backend"
 	"github.com/imex/internal/common"
 	"github.com/imex/internal/config"
 )
@@ -180,6 +181,45 @@ func TestBuildBatchInsertSQLTagged(t *testing.T) {
 	}
 	if n := strings.Count(taggedInsert, "?)"); n != 3 {
 		t.Errorf("placeholder groups: got %d, want 3 for 3 rows", n)
+	}
+}
+
+// TestBuildBatchInsertSQLReplaceVerb pins the engine split for --mode replace:
+// MySQL sends REPLACE INTO so a full-table DELETE is unnecessary, while every
+// other engine keeps INSERT INTO after its clear.
+func TestBuildBatchInsertSQLReplaceVerb(t *testing.T) {
+	commit := common.GitCommit
+	defer func() {
+		common.GitCommit = commit
+		common.ResetSQLTag()
+	}()
+	common.GitCommit = "9183226abcdef"
+	common.ResetSQLTag()
+
+	build := func(engine backend.Engine, mode config.ImportMode) string {
+		cfg := config.NewImportConfig()
+		cfg.Table = "t"
+		cfg.Mode = mode
+		imp := &Importer{cfg: cfg, be: backend.Must(engine)}
+		sql, err := imp.buildBatchInsertSQL([]string{"a", "b"}, 2)
+		if err != nil {
+			t.Fatalf("buildBatchInsertSQL(%s, %s): %v", engine, mode, err)
+		}
+		return sql
+	}
+
+	wantMySQL := "/* imex:9183226 */ REPLACE INTO `t` (`a`, `b`) VALUES (?,?),(?,?)"
+	if got := build(backend.EngineMySQL, config.ImportModeReplace); got != wantMySQL {
+		t.Errorf("mysql replace:\n got %q\nwant %q", got, wantMySQL)
+	}
+	if got := build(backend.EngineMySQL, config.ImportModeInsert); !strings.HasPrefix(got, "/* imex:9183226 */ INSERT INTO `t`") {
+		t.Errorf("mysql insert must keep INSERT INTO, got %q", got)
+	}
+	for _, e := range []backend.Engine{backend.EnginePG, backend.EngineDM, backend.EngineGauss, backend.EngineMSSQL} {
+		got := build(e, config.ImportModeReplace)
+		if !strings.Contains(got, "INSERT INTO") || strings.Contains(got, "REPLACE INTO") {
+			t.Errorf("%s replace must use INSERT INTO after DELETE, got %q", e, got)
+		}
 	}
 }
 
