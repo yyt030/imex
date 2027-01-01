@@ -677,17 +677,9 @@ func TestLive_ImportModes(t *testing.T) {
 		input:  writeDel("replace.del", [2]string{"2", "replaced"}),
 		format: "del", mode: config.ImportModeReplace, table: target, commitCount: 10,
 	})
-	// MySQL's replace mode sends REPLACE INTO: only key-conflicting rows are
-	// replaced and every other row survives.
-	if got := values(); len(got) != 3 || got["1"] != "updated" || got["2"] != "replaced" || got["3"] != "c" {
+	// Replace mode empties the table first, so only the file's rows survive.
+	if got := values(); len(got) != 1 || got["2"] != "replaced" {
 		t.Fatalf("replace mode: got %v", got)
-	}
-	env.importFile(t, importOptions{
-		input:  writeDel("replace_new.del", [2]string{"4", "d"}),
-		format: "del", mode: config.ImportModeReplace, table: target, commitCount: 10,
-	})
-	if got := values(); len(got) != 4 || got["1"] != "updated" || got["2"] != "replaced" || got["3"] != "c" || got["4"] != "d" {
-		t.Fatalf("replace mode with new key: got %v", got)
 	}
 
 	// A DDL+data dump imported into a differently named, pre-existing table: the
@@ -894,10 +886,9 @@ func TestLive_ImportCounters(t *testing.T) {
 	env.exec(t, "DELETE FROM `"+target+"` WHERE id IN (3, 4)")
 	check("insert_update with 2 new and 2 identical rows", run(config.ImportModeInsertUpdate), counters{2, 0, 2})
 
-	// MySQL's replace mode sends REPLACE INTO: InnoDB's in-place replacement
-	// reports 1 affected row per row, so it is counted as inserted just as if
-	// the table had been emptied first.
-	check("replace over existing rows", run(config.ImportModeReplace), counters{4, 0, 0})
+	// Replace mode empties the target first, so each row of the file is a new
+	// insert from the server's point of view.
+	check("replace after the table was emptied", run(config.ImportModeReplace), counters{4, 0, 0})
 }
 
 // growTable doubles the table `times` times server-side, which is how a test

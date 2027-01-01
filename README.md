@@ -15,7 +15,7 @@
 
 **历史版本记录**（已全部外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)，**不代表当前行为**）
 
-- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v01070--v0680共-46-版) — v0.107.0 → v0.68.0 共 46 版，最新在前
+- [版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v01080--v0680共-47-版) — v0.108.0 → v0.68.0 共 47 版，最新在前
 - [逐版修复／功能记录](docs/CHANGELOG.md) — v0.6.0 → v0.38.0 共 22 节
 - 每轮完整理由见 `docs/requirements.md` 十四节「变更记录」
 
@@ -401,11 +401,11 @@ imex import [连接选项] [导入选项] [修饰选项]
 |------|------|
 | `insert` | 追加数据到表 |
 | `insert_update` | 插入新行或更新主键匹配的行 |
-| `replace` | MySQL 系（含 MariaDB / OceanBase）：批量 `REPLACE INTO` 按键覆盖；其余引擎：清空表后普通 `INSERT` |
+| `replace` | 删除表所有数据后**普通 INSERT**（不是 MySQL 的 `REPLACE INTO`） |
 
 > 历史上的 `--mode create`（建表后导入）已从三个引擎整体移除——imex 导入不重放 DDL。给出 `--mode create` 在校验阶段（建连之前）即 `invalid --mode "create": must be one of insert/insert_update/replace`、退出 2。SQL 文件里的 `CREATE TABLE` 会被读取器跳过、只导 `INSERT`；要建表先用 `imex show tab` 取 DDL、用标准客户端执行，再以 `--mode insert` 导入。
 
-> `replace` 在 **MySQL 系**现在直接发批量 `/* imex:<commit> */ REPLACE INTO <表> (…) VALUES (…),(…)`，不再发 `SET FOREIGN_KEY_CHECKS=0` 与 `DELETE FROM <表>`。语义从「全量替换」改为「按键覆盖」：① 文件里没有的主键/唯一键对应的旧行会保留；② 冲突行按 `REPLACE INTO` 语义删除旧行再插入，文件内重复键最后一条生效而不报 `1062`；③ 全程保持外键检查开启，若被其它表引用，`REPLACE` 会触发外键约束或级联删除，`ON DELETE` 触发器与 `AUTO_INCREMENT` 也会被触发。性能上，全量覆盖同一批主键时 InnoDB 可对未变索引走原地更新，比 `DELETE FROM` + `INSERT` 快 2.7–11.9 倍（二级索引越多差距越大，见 `docs/requirements.md` 352）。表无主键/唯一键时 `REPLACE INTO` 无法匹配旧行、重复导入会静默翻倍，工具会写 WARN 提示。其余引擎（pg / dm / gauss / mssql）仍走旧路径：先 `DELETE FROM <表>`（MySQL 之外无会话级关外键开关，pg 侧还会因引用完整性报错）再普通 `INSERT`，是全量替换；该 `DELETE` 不在导入事务里，之后的失败会留下空表；用 `DELETE` 而非 `TRUNCATE` 是因为后者隐式提交、不能回滚，且表被外键引用时可能直接失败。
+> `replace` 是**全量替换**，不是按唯一键逐行覆盖：先 `SET FOREIGN_KEY_CHECKS=0`，再用一条 `DELETE FROM <表>` 清空目标表，随后数据行仍按普通的 `INSERT INTO … VALUES (…),(…)` 写入。与 MySQL 的 `REPLACE INTO` 有三处实质差别：① 文件里没有的行会被删掉（`REPLACE INTO` 只替换键冲突的行、其余保留）；② 文件内主键/唯一键重复时第二条仍然报 `1062`（`REPLACE INTO` 会静默删旧行再插入、最后一条生效）；③ 那条 `DELETE` 是自动提交的单条语句、不在导入事务里，因此**它之后的任何失败（列超长、断连等）都会留下一个空表**，需要重跑。需要"按键覆盖、不动其它行"时用 `--mode insert_update`。清空用 `DELETE` 而不是 `TRUNCATE`，是因为后者隐式提交、不能回滚，且表被外键引用时可能直接失败。
 
 **DEL 格式修饰选项（仅 `--format del` 生效，与 `--format sql`/`parquet` 组合时显式报错，退出码 2）：**
 
@@ -1236,7 +1236,7 @@ imex export -h 127.0.0.1 -u root -p password -D mydb \
   -q "SELECT * FROM users"
 ```
 
-导出/导入的运行日志同时打印**行数**与**文件字节数**，行数据全部来自服务端/驱动的真实反馈：导出侧行数按**实际写入文件的行数**统计；导入侧 `read` 按**进入写入管道的文件行数**统计（不含 `--skip-count` 跳过与被 `--row-count` 截断的行），并按每批的 `RowsAffected` 拆成互斥的 `inserted` / `updated` / `unchanged` 三个计数（`insert_update` 模式下一条新行贡献 1、一条被实际改动的已存在行贡献 2、一条写入相同值的行贡献 0，因此 `updated = max(0, affected - rows)`、`unchanged = max(0, rows - affected)`、`inserted = rows - updated - unchanged`，三者之和恒等于该批行数）；`insert`/`replace` 模式的 affected 通常等于行数，全部计入 `inserted`——MySQL 的 `replace` 走 `REPLACE INTO`（新行与原地覆盖的冲突行均报 1），其余引擎的 `replace` 先清空表再插入，文件里每一行都是新插入；若服务端对某次 `REPLACE` 报 2（删除后插入），多出的部分按上面的盈余规则计入 `updated`。批次执行失败的行计入 `failed`。导入、导出均每隔 `--progress-interval`（默认 **5 秒**）打印一次进度：`rate` 是**自开始以来的总速率**（已处理 ÷ 已用时长，平滑，反映整体快慢），`interval_rate` 是**上一个进度点到这一个进度点之间的区间速率**（两次快照之差，反映此刻吞吐与抖动；两者无倍率关系，长跑时看 `interval_rate` 判断当前快不快、看 `rate` 判断整体多少），另打印已处理条数与 `elapsed`。所有耗时字段（进度里的 `elapsed` 与汇总里的 `duration`）固定以**秒**为单位、保留**三位小数**（`842ms` 写成 `0.842s`、90 秒写成 `90.000s`），不再随量级在 `ms`/`s`/`m` 之间切换，跨记录可以直接相减比较。结束日志打印总条数、`bytes`、`duration` 与总速率；运行中止时打印 `import aborted` 汇总（含 `failed`）。**汇总恒为本次运行的最后一条记录**：写汇总之前先停掉进度计时器，而停止会等待正在写的那条进度落笔，因此不会再出现 `completed` 之后跟一条 `progress` 的读感。反过来说，**运行时长不足一个间隔时一条进度也不会打印**：首个计时点要等满一个间隔才触发，停止只等在写的那条记录、不空等剩余间隔，所以一个 3 行的小表 6 ms 就结束，日志里只有横幅、配置与汇总（实测），把间隔调成 `200ms` 后同一类长跑（100 万行）则每 200 ms 一条、共 29 条进度，最后一条仍是 `export completed`。
+导出/导入的运行日志同时打印**行数**与**文件字节数**，行数据全部来自服务端/驱动的真实反馈：导出侧行数按**实际写入文件的行数**统计；导入侧 `read` 按**进入写入管道的文件行数**统计（不含 `--skip-count` 跳过与被 `--row-count` 截断的行），并按每批的 `RowsAffected` 拆成互斥的 `inserted` / `updated` / `unchanged` 三个计数（`insert_update` 模式下一条新行贡献 1、一条被实际改动的已存在行贡献 2、一条写入相同值的行贡献 0，因此 `updated = max(0, affected - rows)`、`unchanged = max(0, rows - affected)`、`inserted = rows - updated - unchanged`，三者之和恒等于该批行数）；`insert`/`replace` 模式的 affected 恒等于行数，全部计入 `inserted`——`replace` 是先把目标表清空再插入，所以文件里每一行都是新插入。批次执行失败的行计入 `failed`。导入、导出均每隔 `--progress-interval`（默认 **5 秒**）打印一次进度：`rate` 是**自开始以来的总速率**（已处理 ÷ 已用时长，平滑，反映整体快慢），`interval_rate` 是**上一个进度点到这一个进度点之间的区间速率**（两次快照之差，反映此刻吞吐与抖动；两者无倍率关系，长跑时看 `interval_rate` 判断当前快不快、看 `rate` 判断整体多少），另打印已处理条数与 `elapsed`。所有耗时字段（进度里的 `elapsed` 与汇总里的 `duration`）固定以**秒**为单位、保留**三位小数**（`842ms` 写成 `0.842s`、90 秒写成 `90.000s`），不再随量级在 `ms`/`s`/`m` 之间切换，跨记录可以直接相减比较。结束日志打印总条数、`bytes`、`duration` 与总速率；运行中止时打印 `import aborted` 汇总（含 `failed`）。**汇总恒为本次运行的最后一条记录**：写汇总之前先停掉进度计时器，而停止会等待正在写的那条进度落笔，因此不会再出现 `completed` 之后跟一条 `progress` 的读感。反过来说，**运行时长不足一个间隔时一条进度也不会打印**：首个计时点要等满一个间隔才触发，停止只等在写的那条记录、不空等剩余间隔，所以一个 3 行的小表 6 ms 就结束，日志里只有横幅、配置与汇总（实测），把间隔调成 `200ms` 后同一类长跑（100 万行）则每 200 ms 一条、共 29 条进度，最后一条仍是 `export completed`。
 
 **阶段计时**：汇总里的 `duration` 不再是一个笼统总数。单线程导出拆成 `connect`（拨号 + ping，`--snapshot-consistency` 打开时还含一致性快照，在 `Export` 之前发生，故不计入 `duration`）、`setup`、`first_row`（发起查询到第一行返回，含建文件与写表头——大表的 filesort、锁等待、冷缓冲池都在这里现形）、`write`（第一行到写最后一行）、`finish`（footer + close，parquet 的末段编码也在这一段）；这四段相加即为 `duration`（毫秒取整）。单线程导入拆成 `connect`、`setup`、`header`（打开文件到解析完表头）、`read`（读文件并解析，不含等队列）、`send`（执行 INSERT）、`wait_empty`（写侧等数据）、`wait_full`（读侧等空位）：`read+wait_full` 是读协程的视角、`send+wait_empty` 是写侧的视角，两组各自接近 `duration`，**不能四段相加**。并行导出的每个分片记 `rows`/`duration`/`rate`，并行导入的每个 worker 同样记 `rows`/`duration`/`rate`。实测 20 万行 DEL：导出 `duration=0.160s connect=0.001s setup=0.000s first_row=0.004s write=0.152s finish=0.003s`；导入 `duration=1.875s read=0.409s send=1.391s wait_full=1.364s wait_empty=0.002s`（读侧 `0.409+1.364≈1.77s`，写侧 `1.391+0.002≈1.39s`）。
 
@@ -1427,9 +1427,9 @@ SQL 文件的默认布局是**每行一条 INSERT**（mysqldump `--skip-extended
 
 ## 历史版本记录
 
-> **全部版本历史已外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**：① 版本发布横幅归档（v0.107.0 → v0.68.0，共 46 版，最新在前）；② 逐版修复／功能记录（v0.6.0 → v0.38.0，共 22 节）。两批原文均一字未改、仅换载体，按「历史只追加」纪律保留，描述各版本**当时**的改动，**不代表当前行为**。旧版本里与当前实现不一致的口径属正常历史存档，不是待修错误；当前口径一律以本文上半部分的使用文档为准，每轮完整理由见 `docs/requirements.md` 十四节编号变更记录。
+> **全部版本历史已外迁至 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**：① 版本发布横幅归档（v0.108.0 → v0.68.0，共 47 版，最新在前）；② 逐版修复／功能记录（v0.6.0 → v0.38.0，共 22 节）。两批原文均一字未改、仅换载体，按「历史只追加」纪律保留，描述各版本**当时**的改动，**不代表当前行为**。旧版本里与当前实现不一致的口径属正常历史存档，不是待修错误；当前口径一律以本文上半部分的使用文档为准，每轮完整理由见 `docs/requirements.md` 十四节编号变更记录。
 
-下方保留旧记录（v0.6.0 → v0.38.0）的最近三版摘要作为导航样例；最近 46 版（v0.107.0 → v0.68.0）见 [`docs/CHANGELOG.md` 版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v01070--v0680共-46-版)：
+下方保留旧记录（v0.6.0 → v0.38.0）的最近三版摘要作为导航样例；最近 47 版（v0.108.0 → v0.68.0）见 [`docs/CHANGELOG.md` 版本发布横幅归档](docs/CHANGELOG.md#版本发布横幅归档v01080--v0680共-47-版)：
 
 | 版本 | 档位 | 一句话摘要 | 变更记录 |
 |---|---|---|---|

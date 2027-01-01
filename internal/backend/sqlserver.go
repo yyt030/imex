@@ -195,10 +195,6 @@ func (sqlserverBackend) UpsertNeedsTarget() bool { return false }
 // constraints in force, exactly as on PostgreSQL and Dameng.
 func (sqlserverBackend) FKCheckToggle() (off, on string) { return "", "" }
 
-// ReplaceIntoVerb is empty: SQL Server has no REPLACE INTO, so --mode replace
-// clears the table with DELETE and then inserts.
-func (sqlserverBackend) ReplaceIntoVerb() string { return "" }
-
 // SnapshotSteps opens a serializable transaction. SQL Server's SNAPSHOT
 // isolation additionally requires the database option ALLOW_SNAPSHOT_ISOLATION
 // to be ON, which imex does not set (it is a database-level DBA decision), so

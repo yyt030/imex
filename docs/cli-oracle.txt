@@ -781,6 +781,14 @@
 # description text is unchanged. No option, artifact, exit code, IMEX_* env or
 # server statement changed. Y-档 minor, pending release. See requirements.md 345.
 
+# Re-baselined note 79 (2027-01-01): reverted note 78 — --mode replace on every engine,
+# including MySQL (MariaDB / OceanBase MySQL mode), again clears the target table with
+# SET FOREIGN_KEY_CHECKS=0 (MySQL only) + DELETE FROM before batched INSERT INTO;
+# ReplaceIntoVerb() was removed from backend.Backend and all five implementations.
+# Help CHANGED: the `## import` section was regenerated verbatim under LC_ALL=C
+# (--mode description back to "clears the table"); help_zh_text.go map updated.
+# Server statements CHANGED back for MySQL --mode replace; exit codes, IMEX_* env and
+# non-replace artifacts unchanged. Y-档 minor, pending release. See requirements.md 354.
 # Re-baselined note 78 (2027-01-01): --mode replace on MySQL (including MariaDB and
 # OceanBase MySQL mode) now sends batched REPLACE INTO instead of clearing the table
 # with SET FOREIGN_KEY_CHECKS=0 + DELETE FROM + INSERT INTO. Unmatched rows survive,
@@ -1567,7 +1575,7 @@ Flags:
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
   -m, --messages string                 Redirect the command log to this file; with it, nothing is printed to stderr
-  -M, --mode string                     insert, insert_update, replace (MySQL: REPLACE INTO) (default "insert")
+  -M, --mode string                     insert, insert_update, replace (clears the table) (default "insert")
   -p, --password string                 Database password (also IMEX_PASSWORD)
       --pipeline-buffer int             Hand-off queue depth in batches (0 = synchronous) (default 10)
   -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)

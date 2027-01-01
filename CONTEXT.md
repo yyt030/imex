@@ -1984,5 +1984,14 @@ done
 - **实测**：MySQL 8.0.46 全量覆盖 20 万行 / 10 列 / 57 MB、批 1000 单线程，二级索引 0/3/6 个时旧实现 42.54/135.15/183.01 s vs `REPLACE INTO` 15.59/15.73/15.34 s（2.73×/8.59×/11.93×）；收益来自省掉全表 DELETE，限于主键冲突且二级索引键值未变的幂等覆盖场景。
 - **契约**：面①帮助文本变、面⑤ MySQL `--mode replace` 服务端语句变；面②其余产物字节、面③退出码、面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.106.0 → 0.107.0`。
 - **验证**：`gofmt -l .`、`git diff --check`、`go vet ./...` 净，`go test -race -count=1 ./...` 17 包全绿；真机 MySQL 8.0.46 general_log 确认只发 `/* imex:84ab3a8 */ REPLACE INTO`，不再发 `SET FOREIGN_KEY_CHECKS` 与 `DELETE FROM`，导入与重复导入计数验证通过；带 `IMEX_ENGINE=mysql` 的 live 回归 34 PASS / 23 SKIP / 1 FAIL（唯一 FAIL 为既有 `TestLive_ShowCompareKindParity` 帮助行渲染差异，与本轮无关）。
-- **记账回填**：上版 v0.106.0 收口真值 `84ab3a8`（全 `84ab3a8d1a6889197e8711e332402bf680f1ac3a`）＋轻量 tag `v0.106.0` 已随本轮回填；本版收口真值待 push 后随下一轮回填。
-- **状态**：v0.107.0 发版收口后更新。
+- **记账回填**：上版 v0.106.0 收口真值 `84ab3a8`（全 `84ab3a8d1a6889197e8711e332402bf680f1ac3a`）＋轻量 tag `v0.106.0` 已随本轮回填；本版收口真值 `08e87e8`（全 `08e87e8805909ed124f96d1d6701ba7e0772dde2`）＋轻量 tag `v0.107.0` 已随 v0.108.0 轮回填。
+- **状态**：v0.107.0 已发版，其 `REPLACE INTO` 改动已由 v0.108.0 回退；真值已回填。
+
+## 发版快照 — v0.108.0（2027-01-01，回退 MySQL `REPLACE INTO`，`--mode replace` 全引擎恢复清空表后 INSERT，Y 档 minor）
+
+- **触发**：用户「imp 模式区别」后裁定「replace insert 模式下，应该首先清空表，再insert」→「发版」。
+- **内容**：回退 v0.107.0 的 352/353 改动：从 `internal/backend/backend.go` 与 5 个后端实现移除 `ReplaceIntoVerb()`，恢复 `FKCheckToggle()` 原注释与 `TestFKCheckToggle`；`internal/import/importer.go` 的 replace 分支无条件取 `FKCheckToggle()` 并执行 `deleteTable`，`buildBatchInsertSQL` 固定拼 `INSERT INTO`，移除 MySQL replace 无唯一键 WARN，恢复 `addBatchResult` 计数注释；`cmd/import_flags.go` 与 `cmd/help_zh_text.go` 恢复 `--mode` 文案 `insert, insert_update, replace (clears the table)`；`internal/import/importer_test.go` 与 `test/integration/live_mysql_test.go` 恢复对应断言；`docs/cli-oracle.txt` note 79 + `## import` 重基线；README 与 `docs/requirements.md` 2.2.4 模式表、语义段、计数说明与记录 354 同步。代码、测试与帮助文本与 v0.106.0（`84ab3a8`）逐字节一致。
+- **契约**：相对 v0.107.0，面①帮助文本变、面⑤ MySQL `--mode replace` 服务端语句变回 `SET FOREIGN_KEY_CHECKS=0/1` + `DELETE FROM` + `INSERT INTO`；面②其余产物字节、面③退出码、面④ `IMEX_*` 不变 ⇒ Y 档 minor `0.107.0 → 0.108.0`。
+- **验证**：`gofmt -l .`、`git diff --check`、`go vet ./...` 净，`CGO_ENABLED=1 go test -race -count=1 ./...` 17 包全绿；oracle `## import` 段与二进制逐字节一致；真机 MySQL 8.0.46 general_log 确认 `SET FOREIGN_KEY_CHECKS=0` → `DELETE FROM` → `INSERT INTO` → `SET FOREIGN_KEY_CHECKS=1`，无 `REPLACE INTO`，导入后仅剩文件行、`inserted=2`，`TestLive_ImportModes` 与 `TestLive_ImportCounters` 通过。性能代价（0/3/6 索引下较 `REPLACE INTO` 慢 2.53×／4.17×／6.97×）已记录并由用户接受。
+- **记账回填**：上版 v0.107.0 收口真值 `08e87e8`（全 `08e87e8805909ed124f96d1d6701ba7e0772dde2`）＋轻量 tag `v0.107.0` 已随本轮回填；本版收口真值待 push 后随下一轮回填。
+- **状态**：本轮发版收口后更新。

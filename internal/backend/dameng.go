@@ -123,10 +123,6 @@ func (damengBackend) UpsertNeedsTarget() bool { return false }
 // that disables referential integrity for the current session.
 func (damengBackend) FKCheckToggle() (off, on string) { return "", "" }
 
-// ReplaceIntoVerb is empty: Dameng in Oracle-compatible mode has no REPLACE
-// INTO, so --mode replace clears the table with DELETE and then inserts.
-func (damengBackend) ReplaceIntoVerb() string { return "" }
-
 // SnapshotSteps opens a serializable transaction. Oracle-mode DM understands
 // SET TRANSACTION ISOLATION LEVEL SERIALIZABLE as the transaction starter.
 func (damengBackend) SnapshotSteps() []SnapshotStep {
