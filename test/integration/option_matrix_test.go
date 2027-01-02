@@ -1080,7 +1080,7 @@ func TestOptionMatrixDataOnlySQLExport(t *testing.T) {
 		}
 		dst := env.liveTable(t, "skip_dst")
 		env.exec(t, fmt.Sprintf("CREATE TABLE `%s` LIKE `%s`", dst, src))
-		env.cliImport(t, dst, "sql", file, "--mode", "replace")
+		env.cliImport(t, dst, "sql", file, "--mode", "truncate")
 		assertSameRows(t, env.snapshotTable(t, src), env.snapshotTable(t, dst))
 	})
 
@@ -1094,7 +1094,7 @@ func TestOptionMatrixDataOnlySQLExport(t *testing.T) {
 		if code != 2 {
 			t.Fatalf("--mode create must exit 2 (invalid mode), got %d\n%s", code, out)
 		}
-		if !strings.Contains(out, "must be one of insert/insert_update/replace") {
+		if !strings.Contains(out, "must be one of insert/insert_update/truncate") {
 			t.Errorf("error must reject create as an invalid mode, got:\n%s", firstLines(out, 4))
 		}
 		var exists int

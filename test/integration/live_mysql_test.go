@@ -675,7 +675,7 @@ func TestLive_ImportModes(t *testing.T) {
 
 	env.importFile(t, importOptions{
 		input:  writeDel("replace.del", [2]string{"2", "replaced"}),
-		format: "del", mode: config.ImportModeReplace, table: target, commitCount: 10,
+		format: "del", mode: config.ImportModeTruncate, table: target, commitCount: 10,
 	})
 	// Replace mode empties the table first, so only the file's rows survive.
 	if got := values(); len(got) != 1 || got["2"] != "replaced" {
@@ -692,7 +692,7 @@ func TestLive_ImportModes(t *testing.T) {
 	sqlFile := filepath.Join(dir, "create.sql")
 	env.dumpWithDDL(t, src, sqlFile)
 	env.importFile(t, importOptions{
-		input: sqlFile, format: "sql", mode: config.ImportModeReplace, table: created, commitCount: 4,
+		input: sqlFile, format: "sql", mode: config.ImportModeTruncate, table: created, commitCount: 4,
 	})
 	assertSameRows(t, env.snapshotTable(t, src), env.snapshotTable(t, created))
 }
@@ -888,7 +888,7 @@ func TestLive_ImportCounters(t *testing.T) {
 
 	// Replace mode empties the target first, so each row of the file is a new
 	// insert from the server's point of view.
-	check("replace after the table was emptied", run(config.ImportModeReplace), counters{4, 0, 0})
+	check("replace after the table was emptied", run(config.ImportModeTruncate), counters{4, 0, 0})
 }
 
 // growTable doubles the table `times` times server-side, which is how a test

@@ -236,7 +236,7 @@ type Backend interface {
 	UpsertNeedsTarget() bool
 
 	// FKCheckToggle returns the two statements that turn referential checks off
-	// and back on around a --mode replace run, or empty strings for an engine
+	// and back on around a --mode truncate run, or empty strings for an engine
 	// with no such session setting. The caller emits neither when they are empty:
 	// a run must not log and retry a statement the server cannot parse.
 	FKCheckToggle() (off, on string)

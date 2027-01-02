@@ -145,7 +145,7 @@
 | 36 | opts | export -f sql --extended-insert | exit0 | 0 |
 | 37 | opts | export --no-overwrite 重复 | exit1 | 1 |
 | 38 | opts | import -M insert_update | exit0 | 0 |
-| 39 | opts | import -M replace | exit0 | 0 |
+| 39 | opts | import -M truncate | exit0 | 0 |
 | 40 | opts | import --row-count 2 | exit0 | 0 |
 | 41 | opts | import --format sql | exit0 | 0 |
 | 42 | opts | exec --output 文件 | exit0 | 0 |

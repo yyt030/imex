@@ -781,6 +781,18 @@
 # description text is unchanged. No option, artifact, exit code, IMEX_* env or
 # server statement changed. Y-档 minor, pending release. See requirements.md 345.
 
+# Re-baselined note 80 (2027-01-02): --mode replace is renamed to --mode truncate, and
+# the clear-then-insert path now uses TRUNCATE TABLE instead of DELETE FROM on all
+# engines. MySQL keeps SET FOREIGN_KEY_CHECKS=0/1 around the TRUNCATE because MySQL
+# rejects TRUNCATE on a table referenced by a foreign key (error 1701); engines with
+# no session setting keep referential checks in force. Passing --mode replace now
+# fails in option validation with exit code 2 and must be one of
+# insert/insert_update/truncate. Help CHANGED: the `## import` section was regenerated
+# verbatim under LC_ALL=C (--mode description now "(truncates the table)");
+# help_zh_text.go map updated. Server statements CHANGED for --mode truncate;
+# exit codes for valid modes, IMEX_* env and non-truncate artifacts unchanged.
+# Y-档 minor, pending release. See requirements.md 356.
+
 # Re-baselined note 79 (2027-01-01): reverted note 78 — --mode replace on every engine,
 # including MySQL (MariaDB / OceanBase MySQL mode), again clears the target table with
 # SET FOREIGN_KEY_CHECKS=0 (MySQL only) + DELETE FROM before batched INSERT INTO;
@@ -1575,7 +1587,7 @@ Flags:
       --log-format string               Log layout: console or text; also IMEX_LOG_FORMAT (default "console")
       --log-level string                Log level (debug/info/warn/error) (default "info")
   -m, --messages string                 Redirect the command log to this file; with it, nothing is printed to stderr
-  -M, --mode string                     insert, insert_update, replace (clears the table) (default "insert")
+  -M, --mode string                     insert, insert_update, truncate (truncates the table) (default "insert")
   -p, --password string                 Database password (also IMEX_PASSWORD)
       --pipeline-buffer int             Hand-off queue depth in batches (0 = synchronous) (default 10)
   -P, --port int                        TCP/IP port(s): 1 or one per host (also IMEX_PORT) (default 3306)

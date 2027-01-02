@@ -184,14 +184,14 @@ func (sqlserverBackend) BatchWords() BatchWords {
 // the CLI refusal) keeps a library caller that bypasses cmd from emitting an
 // INSERT with a clause SQL Server cannot parse. See the type comment.
 func (sqlserverBackend) UpsertSuffix(string, []string, []string) (string, string, error) {
-	return "", "", errors.New("upsert is not supported with --engine mssql in this build: use --mode insert or --mode replace")
+	return "", "", errors.New("upsert is not supported with --engine mssql in this build: use --mode insert or --mode truncate")
 }
 
 func (sqlserverBackend) UpsertNeedsTarget() bool { return false }
 
 // FKCheckToggle returns empty strings. SQL Server's NOCHECK CONSTRAINT is a
 // per-table operation and cannot be expressed through this engine-agnostic,
-// table-free pair; a --mode replace run therefore empties the table with its
+// table-free pair; a --mode truncate run therefore empties the table with its
 // constraints in force, exactly as on PostgreSQL and Dameng.
 func (sqlserverBackend) FKCheckToggle() (off, on string) { return "", "" }
 

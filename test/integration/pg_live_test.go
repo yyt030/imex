@@ -646,7 +646,7 @@ func firstLineDiff(a, b string) string {
 }
 
 // ---------------------------------------------------------------------------
-// The ported class: --mode replace, --mode insert_update and --threads.
+// The ported class: --mode truncate, --mode insert_update and --threads.
 //
 // Every case here exists because the option used to be a refusal whose reason was
 // "has not been measured". A live bed is the only place the reason can be settled,
@@ -765,7 +765,7 @@ func TestPGLive_ReplaceModeIsDeleteOnly(t *testing.T) {
 
 	file := env.export(t, src, "del", "rep.del")
 	out, code := env.runCLI(t, append(append([]string{"import"}, env.base...),
-		"-i", file, "-t", dst, "-f", "del", "--mode", "replace", "--log-level", "info")...)
+		"-i", file, "-t", dst, "-f", "del", "--mode", "truncate", "--log-level", "info")...)
 	if code != 0 {
 		t.Fatalf("replace import failed: exit %d\n%s", code, out)
 	}
@@ -785,7 +785,7 @@ func TestPGLive_ReplaceModeIsDeleteOnly(t *testing.T) {
 		t.Fatalf("count leftover: %v", err)
 	}
 	if leftover != 0 {
-		t.Error("--mode replace kept a row the file does not contain")
+		t.Error("--mode truncate kept a row the file does not contain")
 	}
 }
 
@@ -806,7 +806,7 @@ func TestPGLive_ReplaceRespectsForeignKey(t *testing.T) {
 		t.Fatalf("write parent.del: %v", err)
 	}
 	out, code := env.runCLI(t, append(append([]string{"import"}, env.base...),
-		"-i", path, "-t", parent, "-f", "del", "--mode", "replace")...)
+		"-i", path, "-t", parent, "-f", "del", "--mode", "truncate")...)
 	if code != 1 {
 		t.Fatalf("a replace that breaks a foreign key must exit 1, got %d\n%s", code, out)
 	}

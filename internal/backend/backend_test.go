@@ -316,7 +316,7 @@ func TestUpsertSuffix(t *testing.T) {
 	}
 }
 
-// TestFKCheckToggle pins the one session statement pair --mode replace wraps
+// TestFKCheckToggle pins the one session statement pair --mode truncate wraps
 // around the clear: MySQL's own two statements, byte for byte, and nothing at all
 // where the engine has no such setting.
 func TestFKCheckToggle(t *testing.T) {

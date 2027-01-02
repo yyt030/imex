@@ -301,7 +301,7 @@ func (imp *Importer) Import(ctx context.Context) error {
 	// headers carry the original result-set column names, so an unaliased
 	// expression column exported via --query (e.g. "SELECT 1, name ...")
 	// would otherwise surface as a cryptic server error 1054 during INSERT —
-	// and in replace mode only after the table had already been emptied. Every
+	// and in truncate mode only after the table had already been truncated. Every
 	// mode now writes into an existing table, so this pre-flight check applies
 	// to all three formats.
 	if err := imp.validateTargetColumns(ctx, targetColumns); err != nil {
@@ -326,11 +326,12 @@ func (imp *Importer) Import(ctx context.Context) error {
 
 	// Handle import modes
 	switch imp.cfg.Mode {
-	case config.ImportModeReplace:
-		// Disable foreign key checks for replace mode, where the engine has a
-		// setting for it. PostgreSQL does not: referential integrity there is a
-		// property of each constraint, so the clear runs with checks in force and
-		// a dependent row answers SQLSTATE 23503 rather than coming loose.
+	case config.ImportModeTruncate:
+		// Disable foreign key checks for truncate mode, where the engine has a
+		// setting for it. MySQL rejects TRUNCATE TABLE on a table referenced by a
+		// foreign key with error 1701 unless checks are off; PostgreSQL has no
+		// such session setting and keeps referential integrity in force, so a
+		// dependent row answers SQLSTATE 0A000 rather than coming loose.
 		off, on := imp.backend().FKCheckToggle()
 		if off != "" {
 			common.LogInteractionSQL(off)
@@ -345,8 +346,8 @@ func (imp *Importer) Import(ctx context.Context) error {
 			}()
 		}
 
-		if err := imp.deleteTable(ctx); err != nil {
-			return errors.Wrap(err, "failed to delete table data")
+		if err := imp.truncateTable(ctx); err != nil {
+			return errors.Wrap(err, "failed to truncate table data")
 		}
 	}
 
@@ -803,8 +804,8 @@ func (imp *Importer) columnInfoFor(ctx context.Context, cols []string) ([]common
 // / unchanged counters using MySQL's affected-rows semantics. Measured against
 // MariaDB with the go driver (no CLIENT_FOUND_ROWS), for a batch of `rows` rows:
 //
-//   - plain INSERT (insert / create modes) and REPLACE (this tool empties the
-//     table first, so every row is a genuine insert): affected == rows.
+//   - plain INSERT (insert / truncate modes; truncate empties the table first,
+//     so every row is a genuine insert): affected == rows.
 //   - INSERT ... ON DUPLICATE KEY UPDATE (insert_update mode): 1 per new row,
 //     2 per existing row whose stored values actually changed, 0 per existing
 //     row set to identical values. So affected = inserted + 2*updated and
@@ -1394,8 +1395,8 @@ func (imp *Importer) importParallel(ctx context.Context, reader Reader, columns 
 	return nil
 }
 
-func (imp *Importer) deleteTable(ctx context.Context) error {
-	query := "DELETE FROM " + imp.backend().QuoteIdent(imp.cfg.Table)
+func (imp *Importer) truncateTable(ctx context.Context) error {
+	query := "TRUNCATE TABLE " + imp.backend().QuoteIdent(imp.cfg.Table)
 	common.LogInteractionSQL(query)
 	_, err := imp.db.ExecContext(ctx, common.TagSQL(query))
 	return err

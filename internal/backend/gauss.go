@@ -98,7 +98,7 @@ ORDER BY (tc.constraint_type = 'PRIMARY KEY') DESC,
 // caller that bypasses the CLI from emitting a statement the server cannot
 // parse either.
 func (gaussBackend) UpsertSuffix(string, []string, []string) (string, string, error) {
-	return "", "", errors.New("upsert is not supported on the GaussDB / openGauss engine: the server has no ON CONFLICT; use --mode insert or --mode replace")
+	return "", "", errors.New("upsert is not supported on the GaussDB / openGauss engine: the server has no ON CONFLICT; use --mode insert or --mode truncate")
 }
 
 func (gaussBackend) UpsertNeedsTarget() bool { return false }
@@ -129,7 +129,7 @@ func (g gaussBackend) Refusals(c Command) []Refusal {
 		return []Refusal{
 			{
 				Option:  static("--mode insert_update"),
-				Reason:  "the GaussDB / openGauss server has no ON CONFLICT, so an upsert cannot be built; use --mode insert or --mode replace",
+				Reason:  "the GaussDB / openGauss server has no ON CONFLICT, so an upsert cannot be built; use --mode insert or --mode truncate",
 				Applies: func(o RunOptions) bool { return o.Mode == string(config.ImportModeInsertUpdate) },
 			},
 		}

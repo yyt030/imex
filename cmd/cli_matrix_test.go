@@ -171,7 +171,13 @@ func TestCLIMatrix(t *testing.T) {
 			name:      "mode create is now an invalid mode",
 			args:      []string{"import", "-h", "127.0.0.1", "-u", "root", "-p", "pass", "-D", "mydb", "-i", "/tmp/in.del", "-t", "users", "--mode", "create", "-f", "del"},
 			wantErr:   true,
-			errSubstr: `invalid --mode "create": must be one of insert/insert_update/replace`,
+			errSubstr: `invalid --mode "create": must be one of insert/insert_update/truncate`,
+		},
+		{
+			name:      "mode replace is now an invalid mode",
+			args:      []string{"import", "-h", "127.0.0.1", "-u", "root", "-p", "pass", "-D", "mydb", "-i", "/tmp/in.del", "-t", "users", "--mode", "replace", "-f", "del"},
+			wantErr:   true,
+			errSubstr: `invalid --mode "replace": must be one of insert/insert_update/truncate`,
 		},
 		{
 			name:      "global log-format bogus rejected",

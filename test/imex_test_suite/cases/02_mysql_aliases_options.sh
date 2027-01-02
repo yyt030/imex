@@ -73,7 +73,7 @@ run opts "export --threads 2" "exit0" $IME export -D "$DB" -q "SELECT * FROM use
 run opts "export -f sql --extended-insert" "exit0" $IME export -D "$DB" -q "SELECT * FROM users" -o "$OUTDIR/c_ext.sql" -f sql --extended-insert "${CONN[@]}" --log-level error
 run opts "export --no-overwrite 重复" "exit1" $IME export -D "$DB" -q "SELECT * FROM users" -o "$OUTDIR/c.zst" --no-overwrite "${CONN[@]}" --log-level error
 run opts "import -M insert_update" "exit0" $IME import -D "$DB" -t users_imp -i "$OUTDIR/users.del" -M insert_update "${CONN[@]}" --log-level error
-run opts "import -M replace" "exit0" $IME import -D "$DB" -t users_imp -i "$OUTDIR/users.del" -M replace "${CONN[@]}" --log-level error
+run opts "import -M truncate" "exit0" $IME import -D "$DB" -t users_imp -i "$OUTDIR/users.del" -M truncate "${CONN[@]}" --log-level error
 "${my_cli[@]}" -e "TRUNCATE TABLE $DB.users_imp;" 2>/dev/null
 run opts "import --row-count 2" "exit0" $IME import -D "$DB" -t users_imp -i "$OUTDIR/users.del" --row-count 2 "${CONN[@]}" --log-level error
 "${my_cli[@]}" -e "TRUNCATE TABLE $DB.users_imp;" 2>/dev/null

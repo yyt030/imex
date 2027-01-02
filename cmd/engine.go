@@ -168,7 +168,7 @@ func checkExportEngineOptions(cmd *cobra.Command, e backend.Engine, cfg *config.
 // parseSessionVars), --format sql is read by the dialect-blind reader, --mode
 // create is gone engine-blind, and the two remaining modes are what the port
 // measures. What is deliberately still allowed by design is the modes
-// themselves: --mode replace empties the table with DELETE, which both engines
+// themselves: --mode truncate empties the table with TRUNCATE TABLE, which both engines
 // parse, and the referential-check toggle around it is the backend's to supply or
 // omit; --mode insert_update builds an ON CONFLICT whose target the importer
 // reads out of the catalogue instead of guessing.

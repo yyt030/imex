@@ -21,7 +21,7 @@ func ImportModes() []string {
 	return []string{
 		string(ImportModeInsert),
 		string(ImportModeInsertUpdate),
-		string(ImportModeReplace),
+		string(ImportModeTruncate),
 	}
 }
 

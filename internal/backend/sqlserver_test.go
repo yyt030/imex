@@ -119,7 +119,7 @@ func TestMSSQLRefusals(t *testing.T) {
 		{CmdExport, RunOptions{Format: "del", Threads: 4}, true, "--threads greater than 1"},
 		{CmdExport, RunOptions{Format: "del"}, false, ""},
 		{CmdImport, RunOptions{Format: "parquet", Mode: "insert"}, false, ""},
-		{CmdImport, RunOptions{Format: "del", Mode: "replace"}, false, ""},
+		{CmdImport, RunOptions{Format: "del", Mode: "truncate"}, false, ""},
 		{CmdImport, RunOptions{Format: "del", Mode: "insert_update"}, true, "--mode insert_update"},
 		{CmdImport, RunOptions{Format: "sql", Mode: "insert"}, true, "--format sql"},
 		{CmdList, RunOptions{Object: "events"}, true, "list events"},

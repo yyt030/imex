@@ -8,7 +8,7 @@ type ImportMode string
 const (
 	ImportModeInsert       ImportMode = "insert"
 	ImportModeInsertUpdate ImportMode = "insert_update"
-	ImportModeReplace      ImportMode = "replace"
+	ImportModeTruncate     ImportMode = "truncate"
 )
 
 // SQLDialect is the value of --sql-dialect: the SQL grammar a `-f sql` dump is

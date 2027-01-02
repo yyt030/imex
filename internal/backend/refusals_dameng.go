@@ -51,7 +51,7 @@ func (damengBackend) Refusals(c Command) []Refusal {
 		return []Refusal{
 			{
 				Option:  static("--mode insert_update"),
-				Reason:  "the Dameng backend does not implement upsert in this MVP, use --mode insert or --mode replace",
+				Reason:  "the Dameng backend does not implement upsert in this MVP, use --mode insert or --mode truncate",
 				Applies: func(o RunOptions) bool { return o.Mode == string(config.ImportModeInsertUpdate) },
 			},
 		}

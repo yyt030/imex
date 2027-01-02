@@ -41,7 +41,7 @@ func (postgresBackend) Refusals(c Command) []Refusal {
 		// existing table and replays no DDL, so schema creation is left to pg_dump
 		// or your own migrations); --format sql is read by the dialect-blind reader
 		// and re-bound through this engine's own INSERT builder rather than replayed;
-		// --mode replace empties the table with DELETE, which both engines parse, and
+		// --mode truncate empties the table with TRUNCATE TABLE, which both engines parse, and
 		// the referential-check toggle MySQL wraps around it is the backend's to
 		// supply — PostgreSQL has no such session setting and gets no statement
 		// rather than a failing one; --mode insert_update builds an ON CONFLICT whose

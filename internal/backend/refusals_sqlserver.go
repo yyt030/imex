@@ -39,7 +39,7 @@ func (sqlserverBackend) Refusals(c Command) []Refusal {
 			},
 			{
 				Option:  static("--mode insert_update"),
-				Reason:  "upsert is not supported with --engine mssql in this build: it needs a MERGE statement; use --mode insert or --mode replace",
+				Reason:  "upsert is not supported with --engine mssql in this build: it needs a MERGE statement; use --mode insert or --mode truncate",
 				Applies: func(o RunOptions) bool { return o.Mode == string(config.ImportModeInsertUpdate) },
 			},
 		}

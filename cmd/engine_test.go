@@ -132,7 +132,7 @@ func TestEngineRefusalMatrix(t *testing.T) {
 			name: "dm_import_mode_insert_update",
 			sub:  "import",
 			args: dmImportFlags("--mode", "insert_update"),
-			want: "--mode insert_update is not supported with --engine dm: the Dameng backend does not implement upsert in this MVP, use --mode insert or --mode replace",
+			want: "--mode insert_update is not supported with --engine dm: the Dameng backend does not implement upsert in this MVP, use --mode insert or --mode truncate",
 		},
 
 		// --engine gauss (released in round 185). The refusals are the engine's
@@ -165,7 +165,7 @@ func TestEngineRefusalMatrix(t *testing.T) {
 			name: "gauss_import_mode_insert_update",
 			sub:  "import",
 			args: gaussImportFlags("--mode", "insert_update"),
-			want: "--mode insert_update is not supported with --engine gauss: the GaussDB / openGauss server has no ON CONFLICT, so an upsert cannot be built; use --mode insert or --mode replace",
+			want: "--mode insert_update is not supported with --engine gauss: the GaussDB / openGauss server has no ON CONFLICT, so an upsert cannot be built; use --mode insert or --mode truncate",
 		},
 	}
 
@@ -347,7 +347,7 @@ func TestPGExportOptionsAreAccepted(t *testing.T) {
 // TestPGImportOptionsAreAccepted pins the other half of the import matrix: the
 // options --engine pg now serves. A refusal case deleted from the table above has
 // to reappear here, or nothing at all says which side the option belongs on.
-// --threads, --mode replace and --mode insert_update were refusals until the port
+// --threads, --mode truncate and --mode insert_update were refusals until the port
 // round measured them against a real 14.24 server.
 func TestPGImportOptionsAreAccepted(t *testing.T) {
 	type optCase struct {
@@ -356,8 +356,8 @@ func TestPGImportOptionsAreAccepted(t *testing.T) {
 	}
 	cases := []optCase{
 		{"import_threads", pgImportFlags("--threads", "8")},
-		{"import_replace", pgImportFlags("--mode", "replace")},
-		{"import_replace_with_threads", pgImportFlags("--mode", "replace", "--threads", "4")},
+		{"import_truncate", pgImportFlags("--mode", "truncate")},
+		{"import_truncate_with_threads", pgImportFlags("--mode", "truncate", "--threads", "4")},
 		{"import_insert_update", pgImportFlags("--mode", "insert_update")},
 		{"import_insert_update_with_threads", pgImportFlags("--mode", "insert_update", "--threads", "4")},
 		{"import_parquet", pgImportFlags("-f", "parquet", "-i", "/tmp/imex-engine-test.parquet")},
@@ -386,7 +386,7 @@ func TestPGImportOptionsAreAccepted(t *testing.T) {
 // and on pg. A mode that once mapped to a real code path must not linger as a
 // silently-accepted no-op; giving it has to fail at validation, before any dial.
 func TestCreateModeIsGone(t *testing.T) {
-	want := `invalid --mode "create": must be one of insert/insert_update/replace`
+	want := `invalid --mode "create": must be one of insert/insert_update/truncate`
 	cases := []struct {
 		name string
 		sub  string
@@ -446,8 +446,8 @@ func TestMySQLOptionsAreUntouched(t *testing.T) {
 	}{
 		{"export_sql_threads_sessionvar", "export", append(append([]string{}, base...), "-o", "/tmp/x.sql", "-q", "SELECT 1", "-f", "sql", "--threads", "4", "--session-var", "sql_mode=ALL", "--blob-encoding", "raw")},
 		{"export_default_engine", "export", append(append([]string{}, base...), "-o", "/tmp/x.sql", "-q", "SELECT 1", "-f", "sql", "--threads", "4")},
-		{"import_modes", "import", append(append([]string{}, base...), "-i", "/tmp/x.sql", "-t", "rt", "-f", "sql", "--mode", "replace")},
-		{"import_replace_threads", "import", append(append([]string{}, base...), "-i", "/tmp/x.del", "-t", "rt", "--mode", "replace", "--threads", "8", "--session-var", "sql_mode=ALL")},
+		{"import_modes", "import", append(append([]string{}, base...), "-i", "/tmp/x.sql", "-t", "rt", "-f", "sql", "--mode", "truncate")},
+		{"import_truncate_threads", "import", append(append([]string{}, base...), "-i", "/tmp/x.del", "-t", "rt", "--mode", "truncate", "--threads", "8", "--session-var", "sql_mode=ALL")},
 		{"import_insert_update", "import", append(append([]string{}, base...), "-i", "/tmp/x.del", "-t", "rt", "--mode", "insert_update")},
 	}
 	for _, c := range cases {
@@ -861,7 +861,7 @@ func TestDMOptionsAreAccepted(t *testing.T) {
 		{"export_blob_encoding_hex", "export", dmExportFlags("--blob-encoding", "hex")},
 		{"export_session_var", "export", dmExportFlags("--session-var", "SORT_BUF_SIZE=2", "--session-var", "RESULT_SET_LIMIT=100")},
 		{"import_insert", "import", dmImportFlags()},
-		{"import_replace", "import", dmImportFlags("--mode", "replace")},
+		{"import_truncate", "import", dmImportFlags("--mode", "truncate")},
 		{"import_parquet", "import", dmImportFlags("-f", "parquet", "-i", "/tmp/imex-engine-test.parquet")},
 		{"import_session_var", "import", dmImportFlags("--session-var", "HAGR_HASH_SIZE=2000000")},
 	}

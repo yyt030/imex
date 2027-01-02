@@ -149,7 +149,7 @@ func TestGaussUpsertIsRefused(t *testing.T) {
 	if !refused {
 		t.Error("gauss CmdImport must refuse --mode insert_update before dialling")
 	}
-	for _, mode := range []config.ImportMode{config.ImportModeInsert, config.ImportModeReplace} {
+	for _, mode := range []config.ImportMode{config.ImportModeInsert, config.ImportModeTruncate} {
 		for _, r := range gauss.Refusals(CmdImport) {
 			if r.Applies(RunOptions{Mode: string(mode)}) {
 				t.Errorf("gauss must allow --mode %s", mode)

@@ -124,7 +124,8 @@ func (b mysqlBackend) UpsertSuffix(table string, columns, conflictTarget []strin
 // server, which matches whatever unique key a row collides with.
 func (mysqlBackend) UpsertNeedsTarget() bool { return false }
 
-// FKCheckToggle is the pair --mode replace has always sent. MariaDB and MySQL
+// FKCheckToggle is the pair --mode truncate needs: MySQL refuses TRUNCATE TABLE
+// on a table referenced by a foreign key (error 1701) unless checks are off. MariaDB and MySQL
 // both take it as a session setting; the re-enable is issued on the way out even
 // when the run failed, which is why the caller defers it.
 func (mysqlBackend) FKCheckToggle() (off, on string) {
